@@ -20,7 +20,7 @@ Ran the published crisp-diacritics WebAssembly engine under Node 24.22.1 with ea
 | Bayan saved specialist vote | 92/97 | 3 / 2 | — | — |
 | Bayan saved final readings | 93/97 | 3 / 1 | — | — |
 
-Bayan's saved Market predictions were rescored with the same `score_line` function. Its paired practice predictions were outside the saved Market data. This is a published practice set with a provisional answer key. Treat the results as evidence for which integration to try first. In particular, Ichkil and Bayan both picked Oman where the key intended Amman in the first Market line. The font and the contextual exporter have their own results above. [Bayan scoring protocol](https://github.com/Amawawdeh/bayan-arabic-tts/blob/d97a3640e05f588f6c92aed44385b9d02e76864a/bench/fair/README.md)
+Bayan's saved Market predictions were rescored with the same `score_line` function. Its paired practice predictions were outside the saved Market data. This is a published practice set with a provisional answer key. Treat the results as evidence for which integration to try first. In particular, Ichkil and Bayan both picked Oman where the key intended Amman in the first Market line. See the [separate comparison](#font-and-unicode-export-comparison) for the font and Unicode exporter. [Bayan scoring protocol](https://github.com/Amawawdeh/bayan-arabic-tts/blob/d97a3640e05f588f6c92aed44385b9d02e76864a/bench/fair/README.md)
 
 ## Actual synthesis smoke check
 
@@ -97,6 +97,26 @@ source instead of Prose, the corresponding ceilings were 93/97, 47/66 and
 | Deployed `prose.cdr` | `18fca532df76153a49c7fd0827dcfca7f0d54444d425b76e7a0d3e572cfe4067` |
 | Deployed `arabic.cdr` | `5efe15ba0099dde67ab90a406cdcee25c20b2dc4517202bcb65c2f7879c45a1a` |
 
+## Larger paired comparison
+
+The [SadeedDiac-25 reader study](https://github.com/CrispStrobe/crisp-diacritics/blob/2817583fb9c96b20c20b2f582f4d33cfba2d1bc4/experiments/arabic-context/hierarchical.md#independent-external-benchmark-sadeeddiac-25)
+used the [same Q8 model and WASM digests](https://github.com/CrispStrobe/crisp-diacritics/blob/2817583fb9c96b20c20b2f582f4d33cfba2d1bc4/experiments/arabic-context/q8_local.mjs)
+as the practice check. These published counts cover exact words across
+1,200 paragraphs, including unmarked reference positions.
+
+| Reader | Classical / 23,530 | Modern standard / 21,850 | News / 6,321 | Total / 51,701 |
+|---|---:|---:|---:|---:|
+| Crisp Tashkeel Prose | 17,402 | 16,251 | 5,017 | 38,670 |
+| Tashkeel Kitab | 17,363 | 16,251 | 5,027 | 38,641 |
+| Crisp Tashkeel Q8_0 | 15,911 | 13,103 | 3,546 | 32,560 |
+
+Prose gained 39 classical words over Kitab, tied on modern standard prose
+and lost ten on news. The larger gap is between Prose and the neural pilot.
+The study has no matched Ichkil or Bayan row. Keep it separate from Market
+and the partially marked edition checks. Historical exposure is uncertain.
+This panel is evaluation-only. The [later correction trial](https://github.com/CrispStrobe/crisp-diacritics/blob/2817583fb9c96b20c20b2f582f4d33cfba2d1bc4/experiments/arabic-context/residual.md)
+failed its validation and control checks, so the existing defaults stand.
+
 ## Where to integrate and how to improve the model
 
 CrispEmbed is the right owner for an opt-in comparison and reranker. Start
@@ -127,7 +147,7 @@ promoting it. [Crisp Tashkeel training extensions and tradeoffs](https://github.
 
 ## Integration checkpoint
 
-The three source branches are local. The selector checks whether a second
+The table records the original local branches. The selector checks whether a second
 Arabic GGUF agrees with an existing doubtful alternative at the same UTF-8
 span. The Folio integration exposes the corroboration in opt-in
 `folio marks --second-opinion=yes` review, with edition readings and reader
@@ -142,12 +162,19 @@ reserved for evaluation.
 | CrispEmbed training recipe | `7ecf0e26f30a5676e80e1c01bc057865cb117a0e` | `4a07b267d8eba6330e716095265220ec45ce9554` | `fbabd99a48605b19ea08a7a1ece8803b9249b9a6` |
 | CrispFolio marks review | `a85e772b1b6cda5eccea87db362e63ec91ca62d0` | `41cc466e86a21ef90bbd1e697eb540508db4561a` | `3e29591e59a255f26e296964004b18bf867868dd` |
 
-All three scoped diff checks passed. The training recipe's three pure Python
+The [updated training recipe](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/docs/validation/nlp/vowels/arabic-candidate.md)
+builds on CrispEmbed `d281be26b`. Manifest v2 requires explicit editorial
+credits. Four of the six new [Folio translations](https://github.com/CrispStrobe/CrispFolio/blob/52c911739ea809db4effea0570f5133ade675854/docs/hq-arabic-etexts.md)
+are connected by translators and reviewers and must stay in the same split.
+A lone shadda in a partially marked edition is masked for the joint vowel
+label. Four Python tests and a metadata-only identity check passed. Human
+vowel review, new training and native comparison remain open.
+
+At the initial checkpoint, all three scoped diff checks passed. The training recipe's three pure Python
 tests passed, covering provenance and split guards, missing-label masking,
 punctuation, and grammatical-ending positions before alif. Those tests use
-synthetic fixtures. The selector's native and CLI tests, Folio Dart tests,
-Folio-to-CrispEmbed real model check, new training, and comparative Arabic
-evaluation are pending.
+synthetic fixtures. See the [later Ubuntu result](#single-ubuntu-fallback)
+for the native CLI, Dart and incomplete Folio integration checks.
 
 The Colab usage request succeeded. The CPU allocation request for
 `crisp-arabic-review-20261228` returned a failed precondition before running
@@ -205,6 +232,21 @@ Unicode rules used by the Prose font, with prior HarfBuzz evidence recorded
 above. The [per-case receipt](arabic-reader-prose-20261228.json) includes the
 exact compiled exporter and rule pack hashes.
 
+The [offline preservation audit](arabic-reader-prose-preservation-20261228.json)
+compared marks on each letter of those 50 premarked words. Prose kept
+**92/92 supplied signs**. It added 128 signs to 46 words, left four words
+verbatim, and produced no conflicting vowel pairs on those words. The
+additions have no independent correctness labels. Keep whole-word protection
+when reproducing an edition or a reader choice. Both hosted validation
+paths still require verbatim output from Ichkil and Crisp Tashkeel.
+
+Reproduce the check with the three cached files `qatr.csv`, `export-dart.js`
+and `prose.cdr`. The command checks all three hashes before executing Node.
+
+```sh
+python3 tools/validation/arabic_reader_cases.py CACHE_DIR
+```
+
 Python source checks and bounded controls passed for the two input hashes,
 mixed-pointing counts, speech grouping, grammar labels, protected-word
 mutation, UTF-8 previews, and suggestion gains and losses. The lightweight
@@ -217,8 +259,8 @@ trees from the integration checkpoint, with the new `--reader-cases` option.
 The exact submitted payload SHA-256 was
 `e52f424f41a1b60f820755aa56dbe7f1aac4165ec5112b8eee49411af8848573`.
 The Kaggle account inventory returned no verified offline source and dependency
-bundle for the two native and Dart builds. Ichkil, CrispTashkeel, and Folio
-runtime checks remain pending on these fixtures.
+bundle for the two native and Dart builds. The [later native run](#single-ubuntu-fallback)
+covered both models. The Folio end-to-end smoke still needs a hosted run.
 
 After hosted CPU admission, run the pinned contract and reader cases. Keep
 the number of suggestions, corrected positions, and regressed positions
@@ -256,16 +298,14 @@ linking, and running the selector remain part of the hosted job.
 | CrispEmbed standalone subset | `ab59f40cc0e70d8100cea07c18d3c5cf1e30d556` | `41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4` |
 | ggml build input | `1954f130d2ba20a40cd026b321edb61603b67906` | `c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169` |
 
-The kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
+The initial kernel submission for `crisp-arabic-reader-cpu-20261228` was rejected
 with `Maximum batch CPU session count of 5 reached`. No version was
-queued by this submission. The standalone build and model tests remain
-unrun. The data slug is `crisp-arabic-reader-input-20261228` under the
+queued by that submission. [Version 2](#kaggle-v2-and-whole-word-agreement) later completed. The data slug is `crisp-arabic-reader-input-20261228` under the
 configured account. The prepared single-file payload has SHA-256
 `e5378d26e04ea089b79d326bf9e4b209105fd07a57ae5290f031dc501dd25393`.
 Colab also refused one allocation for its high-memory CPU shape.
 
-When a CPU slot is available, submit the prepared script using the existing
-private dataset. To recreate the script, replace `READER_TEXT = None` and
+For the historical script, replace `READER_TEXT = None` and
 `CONTRACT_TEXT = None` in the worker template with the Python string
 representations of `arabic_reader_cases.py` and
 `arabic_second_opinion_remote.py` from this checkpoint. Run with internet,
@@ -357,6 +397,141 @@ attributed to one offer remain visible for review.
 The archived Ubuntu run still reports nine aggregate-only offers, one
 correction, and one regression. Its receipt remains byte-for-byte identical
 to the artifact. Seven lightweight tests cover the archived format, coverage,
-individual outcomes, and inconsistent receipt counts. The latest offline
-worker uses the existing dataset, with payload SHA-256
+individual outcomes, and inconsistent receipt counts. An earlier offline
+worker was staged with payload SHA-256
 `14c49aaca7284f44d60b70bff643f457e3fdbb1f5cee4fd89a6dc375de7aaa69`.
+
+### Kaggle v2 and whole-word agreement
+
+The private CPU kernel `crisp-arabic-reader-cpu-20261228`, version 2,
+completed with [this native receipt](arabic-reader-kaggle-v2-20261228.json)
+(SHA-256 `55fcae39253e483d8ff35ba87482fa9732ab70ca8e1dd756b47c81900a700f64`).
+It built the standalone native library and thin CLI, passed the C++
+contract, and ran both Q8 models. It reproduced the Ubuntu results for
+four CLI probes, protected words on all three Qaṭr passages, and every
+shared method and score transition on the 12 scored inputs. The models
+preserved all 50 premarked words. The Prose exporter was outside this job.
+
+Version 1 stopped before compilation. The dataset listing showed expanded
+source directories where the worker expected Git archives. Dataset v2
+stores those same archives as `embed-candidate.bin` and `ggml-cpu-source.bin`.
+All six original digests and both Git revision checks passed. To reproduce
+the submitted file, use the worker template with the two opaque filenames
+and embed both Python modules from `7ea57d7548a7e8955f413727d383387a43b3a386`
+as described under [offline Kaggle CPU](#offline-kaggle-cpu). The resulting
+script SHA-256 is `c7f2e5024212cce9ea092401ffbfa49858c1ae52cdb9d50c5285df9829964933`.
+
+Five of nine suggestions fell on words without reference positions, including
+both offers on the knowledge fixture. On Nahw rows 5 and 6, the proposals for
+الهدية and جميلة changed no scored position. Neither word had a unanimous
+transcript reading. The other two suggestions changed one scored mark each.
+
+| Nahw row | Ichkil | Offered | Unanimous transcript | Effect |
+|---|---|---|---|---|
+| 6 | وُجِدَ | وَجِدَ | وَجَدَ | First vowel improved, second vowel still incorrect |
+| 13 | النَّمْلَةُ | النَّمْلَةَ | النَّمْلَةُ | Correct final vowel lost |
+
+All eight aligned speakers agreed on each of the two words above.
+Accepting the suggestions would reduce exact agreement from 1/2 to 0/2 on
+that small subset. This measures agreement with the pinned Nahw transcripts.
+It cannot establish general accuracy or pronunciation quality. Preserve
+the primary reading and keep the optional reader panel on hold.
+
+For the whole-word breakdown, supply the original Nahw JSONL from the
+[reader fixtures](../../tools/validation/arabic_reader_cases.py). The offline
+review checks its digest against the receipt and pin, matches word indices
+and UTF-8 byte spans, and compares NFC readings. It requires a marked
+reference shared by all aligned transcripts and at least three speakers.
+See the [Nahw source and attribution](https://github.com/CrispStrobe/crisp-diacritics/blob/eca51fee066d65bfac9ac5b975b65e78211ffba4/experiments/arabic-context/speech.md).
+
+```sh
+python3 tools/validation/arabic_reader_review.py docs/validation/arabic-reader-kaggle-v2-20261228.json --nahw CACHE_DIR/nahw.jsonl
+python3 -B -m unittest discover -s tools/validation -p 'test_arabic_reader_*.py'
+```
+
+### Additional Nahw prompts
+
+On 29 December 2026, version 3 of the same offline Kaggle CPU kernel
+passed the native contract and evaluated the remaining 123 prompts
+with at least three aligned speakers. It excluded the eight original
+prompts before inference. The 53 matching prompts have four to eight
+words, multiple distinct transcriptions and agreed marks at both internal
+and final positions. The other 70 meet the speaker requirement but fall
+outside at least one of those conditions.
+
+| Prompts | Measure | Ichkil | Crisp Tashkeel | Ichkil accepting all offers |
+|---|---|---:|---:|---:|
+| 53 matching | Exact marked words | 104/174 | 85/174 | 103/174 |
+| | Internal positions | 532/541 | 471/541 | 531/541 |
+| | Final positions | 122/141 | 111/141 | 120/141 |
+| 70 broader | Exact marked words | 82/151 | 58/151 | 76/151 |
+| | Internal positions | 476/494 | 409/494 | 471/494 |
+| | Final positions | 99/107 | 86/107 | 97/107 |
+
+Exact agreement requires identical NFC word readings across every aligned
+transcript and at least one supplied sign. Extra marks can break that
+agreement while still recovering every supplied sign. A transcript can
+be partially marked. These counts describe the transcripts and cannot
+establish pronunciation quality or grammatical correctness.
+
+Of 27 offers, 10 lacked a unanimous word reference and six missed it
+with both readings. The matching set had two corrections and three
+regressions. The broader set had zero corrections and six regressions.
+Across the two sets, the two corrections were لَسْتَ → لَسْتُ and
+تَكَلَّمَ → تَكَلَّمْ. On agreed positions, accepting all offers fixed
+four and spoiled 14. Keep Ichkil preferred and the panel on hold.
+
+The [native receipt](arabic-reader-kaggle-v3-20261229.json) has SHA-256
+`df4de391faec81a6c78e5c9455aff220aa490f456dbc4f6f730c793a43c3162d`.
+All six input hashes, source revisions and CPU settings match v2.
+Set `FOLLOWUP = True` in the Kaggle template and embed the reader and
+remote modules as above. The submitted script SHA-256 was
+`ae4e00f85e3e30580ee553543dc52a21a9b419cd058b382b2a13e20869ed5ca2`.
+Run the offline review with this receipt and the same pinned Nahw file
+to check each offered word. No Folio, GPU or training job ran here.
+
+### Folio integration gate
+
+The [networked worker](../../tools/validation/arabic_second_opinion_remote.py)
+accepts `--folio-cli` with `--embed-source` and `--folio-source`. Use the
+original selector and Folio trees from the integration checkpoint. The
+worker builds `crispembed-shared`, checks the marker and word-reader symbols
+in the Dart process and invokes the package CLI. A forwarding helper records
+the actual UTF-8 input and JSON response. A displayed opinion must match a
+native offer at that exact occurrence and be among the displayed doubtful
+alternatives. Baseline drift fails the check. The knowledge probe requires
+a native offer. Folio abstentions are recorded separately.
+
+Colab refused the CPU allocation before execution. Twenty lightweight tests
+passed, including mock forwarding and comparison with the Kaggle artifact.
+The full Folio command with real native inference still awaits hosted proof.
+
+### Blind review of the nine offers
+
+Download the [Arabic form](arabic-reader-blind.html) and open it locally in a
+browser. Give each independent reviewer only that file. It contains nine
+source passages with the specific occurrence highlighted, including separate
+questions for two words in one sentence. It contains neither model's answers.
+The reviewer supplies a code and a complete reading in connected speech, or
+marks the case ambiguous or skipped. The form generates a local JSON download.
+Keep the answers private. Unsaved entries disappear on reload.
+
+Score a returned file from the repository root with Python 3.11 or newer.
+
+```sh
+python3 tools/validation/arabic_reader_blind.py arabic-review.json
+```
+
+The scorer checks the frozen Kaggle receipt digest, requires a decision for
+each distinct UTF-8 occurrence and compares NFC readings with both candidates.
+It reports ambiguity and skips separately. A reviewer can supply a third
+reading. The tool checks spelling and basic mark consistency. Completeness
+and grammatical quality still require a human. Compare reviewers independently
+before resolving disagreements. These nine selected examples cannot estimate
+general accuracy or qualify training data.
+
+All nine passages matched the pinned source texts. The 23 reader tests
+passed. A Node DOM mock exercised incomplete, invalid and completed forms
+through the JSON scorer. Browser and human review remain pending. The
+[commentary review tool](https://github.com/CrispStrobe/crisp-diacritics/blob/202dfe01488b20ec137c49ec5ad48664965adaf7/experiments/arabic-context/adjudicate_review.mjs)
+handles a separate set of letter-level annotations.

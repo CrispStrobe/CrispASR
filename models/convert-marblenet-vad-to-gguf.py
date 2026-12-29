@@ -7,7 +7,7 @@ Input: 80-bin mel at 16kHz. Output: per-frame speech probability (20ms).
 Usage:
     python models/convert-marblenet-vad-to-gguf.py \
         --input nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0 \
-        --output marblenet-vad.gguf
+        --output marblenet-vad-r2.gguf
 """
 
 import argparse
@@ -57,7 +57,12 @@ def load_nemo(path: str):
     return sd, cfg
 
 
-def fuse_bn(conv_w, bn_weight, bn_bias, bn_mean, bn_var, eps=1e-5):
+# NeMo's JasperBlock builds its BatchNorm with 1e-3, not with PyTorch's 1e-5. Many of the variances are smaller than that:
+# with 1e-5 the probabilities of samples/jfk.wav are off by 0.32 on average.
+BN_EPS = 1e-3
+
+
+def fuse_bn(conv_w, bn_weight, bn_bias, bn_mean, bn_var, eps=BN_EPS):
     """Fuse BatchNorm into convolution weights: W_fused = W * gamma/sqrt(var+eps),
     b_fused = gamma * (0 - mean) / sqrt(var+eps) + beta."""
     std = torch.sqrt(bn_var + eps)
@@ -111,6 +116,9 @@ def main():
     writer.add_uint32("marblenet.hop_length", hop_len)
     writer.add_uint32("marblenet.n_blocks", len(jasper))
     writer.add_uint32("marblenet.num_classes", dec.get("num_classes", 2))
+
+    # Files without this key were fused with 1e-5; the runtime refuses them.
+    writer.add_float32("marblenet.batch_norm_eps", BN_EPS)
 
     # Store block configs as metadata
     for i, j in enumerate(jasper):

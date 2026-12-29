@@ -101,7 +101,8 @@ These are not tied to a single backend.
 | `CRISPASR_FAST_CONV=0\|1` | CPU only: the long convolutions of `core/cpu_fast_conv1d.h`, which need a third to a half of the multiplications. On by default in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind and in the audio decoders of Dia, Parler, Zonos, OmniVoice, Irodori and Sidon; `0` turns them off, `1` turns them on in every model with tiled convolutions. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA, VibeVoice TTS and Mini-Omni2 read the F16 matrices of their flow, prediction and output heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B, 180 MB for Mini-Omni2 Q4_K) and halve the time of the head. |
-| `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
+| `CRISPASR_Q5_AS_Q8` | CPU only: `0` keeps the matrices of `q5_0` and `q5_1` files as they are. By default they become `q8_0` while loading where ggml can pack that (Whisper and the models with packed weights): faster, for half as much memory again. On Macs only with `1`. |
+| `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster, some by the kind of CPU (AMX, VNNI or AVX2 alone); a layout this CPU lacks leaves weights plain. |
 | `CRISPASR_MLOCK` | mlock model weights into RAM. |
 | `CRISPASR_IGNORE_CPU_ISA` | `=1` exactly (no other value works) continues past the startup build-vs-host CPU instruction-set check (#380) instead of exiting; the process will SIGILL at the first compute op the CPU can't run. |
 
@@ -1961,8 +1962,6 @@ end-to-end cosine cannot do.
 
 ### Whisper (Tiron speaker attribution)
 
-- `CRISPASR_WHISPER_Q5_AS_Q8` — `0` keeps the matrices of `q5_0` and `q5_1` files as they are on a CPU. By default they become `q8_0` while
-  loading where ggml can pack that: two to three times as fast, for half as much memory again. On Macs only with `1`.
 - `CRISPASR_WHISPER_REUSE_ENCODING` — `0` encodes the first window again after automatic language detection, for A/B. By default the
   transcription uses the encoding that the detection made, if its input is the same.
 - `CRISPASR_WHISPER_STREAM_AUDIO_CTX` — bounds Whisper encoder audio context during streaming (in 20 ms frames, e.g. `1024` for 33% speedup, `1` for adaptive window bounds; default: `0` = full 1500 padding / 30s).

@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -93,32 +92,11 @@ int main(int argc, char** argv) {
         const int total = (int)ids.size(), max_new = 96;
         require(granite_speech_kv_init(ctx, total + max_new), "KV allocation");
         int nt = 0, nv = 0;
-        // The size of a quantized model's logits scatters by half a percent with the last bits of its input, so with the
-        // kernels of the CPU. 32 copies of the input with 0.01 % of noise measure the model instead.
-        auto save_varied = [&](const char* name, const float* input) {
-            std::mt19937 bits(5);
-            std::normal_distribution<float> noise(0.0f, 1e-4f);
-            std::vector<float> varied(size_t(total) * dp), all;
-            for (int k = 0; k < 32; k++) {
-                for (size_t i = 0; i < varied.size(); i++)
-                    varied[i] = input[i] * (1.0f + noise(bits));
-                granite_speech_kv_reset(ctx);
-                auto* out = granite_speech_run_llm_kv(ctx, varied.data(), total, 0, &nt, &nv);
-                require(out && nt == 1 && nv > 0, "prefill of a varied input");
-                all.insert(all.end(), out, out + nv);
-                std::free(out);
-            }
-            save(name, all.data(), all.size() * sizeof(float));
-        };
         auto* logits = granite_speech_run_llm_kv(ctx, embeds, total, 0, &nt, &nv);
+        std::free(embeds);
         require(logits && nt == 1 && nv > 0, "native pipeline prefill");
         save("pipeline_prefill_logits.bin", logits, size_t(nv) * sizeof(float));
         std::free(logits);
-        if (!cp.use_gpu) {
-            save_varied("pipeline_prefill_logits_varied.bin", embeds);
-            save_varied("llm_prefill_logits_varied.bin", static_cast<const float*>(original_embeds->data));
-        }
-        std::free(embeds);
         granite_speech_kv_reset(ctx);
         logits = granite_speech_run_llm_kv(ctx, static_cast<float*>(original_embeds->data), total, 0, &nt, &nv);
         require(logits && nt == 1 && nv > 0, "original-input prefill");

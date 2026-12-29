@@ -1,0 +1,886 @@
+{
+  "source": "ab59f40cc0e70d8100cea07c18d3c5cf1e30d556",
+  "ggml": "1954f130d2ba20a40cd026b321edb61603b67906",
+  "inputs": {
+    "arabic-q8_0.gguf": "9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae",
+    "embed-candidate.bin": "41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4",
+    "ggml-cpu-source.bin": "c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169",
+    "ichkil-q8_0.gguf": "58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd",
+    "nahw.jsonl": "eb03d8c4be104aa807205b25083b1e06c9e71c2c01ca6ca523439fd07737f0bb",
+    "qatr.csv": "f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f"
+  },
+  "probes": [
+    {
+      "text": "قَال محمد، عَلَم وعلم.",
+      "offered": [],
+      "primary_preserved": true
+    },
+    {
+      "text": "تحت سماء عمان، يرفع الناس علم البلاد.",
+      "offered": [],
+      "primary_preserved": true
+    },
+    {
+      "text": "شرح المعلم معنى البيت.\nأين تقع عمان؟",
+      "offered": [],
+      "primary_preserved": true
+    },
+    {
+      "text": "مرّ بالباب ٢٠٢٦، ثم قال: هذا كتاب.",
+      "offered": [],
+      "primary_preserved": true
+    }
+  ],
+  "qatr": [
+    {
+      "ref": "24.1",
+      "protected_total_and_unchanged": {
+        "ichkil": [
+          15,
+          15
+        ],
+        "tashkeel": [
+          15,
+          15
+        ]
+      },
+      "mark_preservation": {
+        "ichkil": {
+          "words": 15,
+          "verbatim": 15,
+          "equivalent": 0,
+          "additions_only": 0,
+          "lost_or_replaced": 0,
+          "supplied_marks": 25,
+          "missing_marks": 0,
+          "added_marks": 0,
+          "conflicting_vowels": 0
+        },
+        "tashkeel": {
+          "words": 15,
+          "verbatim": 15,
+          "equivalent": 0,
+          "additions_only": 0,
+          "lost_or_replaced": 0,
+          "supplied_marks": 25,
+          "missing_marks": 0,
+          "added_marks": 0,
+          "conflicting_vowels": 0
+        }
+      },
+      "suggestions": 0,
+      "offered": []
+    },
+    {
+      "ref": "94.1",
+      "protected_total_and_unchanged": {
+        "ichkil": [
+          5,
+          5
+        ],
+        "tashkeel": [
+          5,
+          5
+        ]
+      },
+      "mark_preservation": {
+        "ichkil": {
+          "words": 5,
+          "verbatim": 5,
+          "equivalent": 0,
+          "additions_only": 0,
+          "lost_or_replaced": 0,
+          "supplied_marks": 5,
+          "missing_marks": 0,
+          "added_marks": 0,
+          "conflicting_vowels": 0
+        },
+        "tashkeel": {
+          "words": 5,
+          "verbatim": 5,
+          "equivalent": 0,
+          "additions_only": 0,
+          "lost_or_replaced": 0,
+          "supplied_marks": 5,
+          "missing_marks": 0,
+          "added_marks": 0,
+          "conflicting_vowels": 0
+        }
+      },
+      "suggestions": 1,
+      "offered": [
+        {
+          "input": [
+            31,
+            6
+          ],
+          "word_index": 3,
+          "reference_positions": {},
+          "original": "نحو",
+          "primary": "نَحْوُ",
+          "suggestion": "نَحْوٌ"
+        }
+      ]
+    },
+    {
+      "ref": "230.1",
+      "protected_total_and_unchanged": {
+        "ichkil": [
+          30,
+          30
+        ],
+        "tashkeel": [
+          30,
+          30
+        ]
+      },
+      "mark_preservation": {
+        "ichkil": {
+          "words": 30,
+          "verbatim": 30,
+          "equivalent": 0,
+          "additions_only": 0,
+          "lost_or_replaced": 0,
+          "supplied_marks": 62,
+          "missing_marks": 0,
+          "added_marks": 0,
+          "conflicting_vowels": 0
+        },
+        "tashkeel": {
+          "words": 30,
+          "verbatim": 30,
+          "equivalent": 0,
+          "additions_only": 0,
+          "lost_or_replaced": 0,
+          "supplied_marks": 62,
+          "missing_marks": 0,
+          "added_marks": 0,
+          "conflicting_vowels": 0
+        }
+      },
+      "suggestions": 0,
+      "offered": []
+    }
+  ],
+  "comparison": {
+    "grammar_fixture": [
+      {
+        "ref": "flag",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              7,
+              12
+            ],
+            "word_index": 1,
+            "reference_positions": {},
+            "original": "الطالب",
+            "primary": "الطَّالِبُ",
+            "suggestion": "الطَّالِبِ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "grammatical": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "grammatical": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "knowledge",
+        "suggestions": 2,
+        "offered": [
+          {
+            "input": [
+              0,
+              6
+            ],
+            "word_index": 0,
+            "reference_positions": {},
+            "original": "طلب",
+            "primary": "طَلَبَ",
+            "suggestion": "طَلَبُ"
+          },
+          {
+            "input": [
+              7,
+              12
+            ],
+            "word_index": 1,
+            "reference_positions": {},
+            "original": "الطالب",
+            "primary": "الطَّالِبُ",
+            "suggestion": "الطَّالِبِ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "grammatical": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "grammatical": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "books",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              9,
+              10
+            ],
+            "word_index": 1,
+            "reference_positions": {},
+            "original": "صفحات",
+            "primary": "صَفَحَاتٌ",
+            "suggestion": "صَفَحَاتُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            },
+            "grammatical": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "grammatical": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "teacher",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "grammatical": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "grammatical": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      }
+    ],
+    "speech_agreement": [
+      {
+        "ref": "5",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              35,
+              12
+            ],
+            "word_index": 3,
+            "reference_positions": {
+              "internal": 3
+            },
+            "original": "الهدية",
+            "primary": "الْهَدِيَّةُ",
+            "suggestion": "الْهَدِيَّةَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 11
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "6",
+        "suggestions": 2,
+        "offered": [
+          {
+            "input": [
+              0,
+              6
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 2,
+              "final": 1
+            },
+            "original": "وجد",
+            "primary": "وُجِدَ",
+            "suggestion": "وَجِدَ"
+          },
+          {
+            "input": [
+              45,
+              10
+            ],
+            "word_index": 5,
+            "reference_positions": {
+              "internal": 2
+            },
+            "original": "جميلة",
+            "primary": "جَمِيلَةً",
+            "suggestion": "جَمِيلَةٌ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 12,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 1,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 0,
+            "scope": "internal",
+            "reference_marks": [
+              "َ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": false,
+            "suggested_hit": true
+          }
+        ]
+      },
+      {
+        "ref": "7",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 12,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "8",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "9",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "final": {
+              "hit": 3,
+              "total": 4
+            },
+            "internal": {
+              "hit": 7,
+              "total": 7
+            }
+          },
+          "tashkeel": {
+            "final": {
+              "hit": 4,
+              "total": 4
+            },
+            "internal": {
+              "hit": 3,
+              "total": 7
+            }
+          },
+          "suggestions_preview": {
+            "final": {
+              "hit": 3,
+              "total": 4
+            },
+            "internal": {
+              "hit": 7,
+              "total": 7
+            }
+          }
+        },
+        "suggestion_effect": {
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "11",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      },
+      {
+        "ref": "13",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              9,
+              12
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "internal": 3,
+              "final": 1
+            },
+            "original": "النملة",
+            "primary": "النَّمْلَةُ",
+            "suggestion": "النَّمْلَةَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 4,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 1
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 1,
+            "letter_index": 5,
+            "scope": "final",
+            "reference_marks": [
+              "ُ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ]
+      },
+      {
+        "ref": "18",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": []
+      }
+    ]
+  },
+  "scope": "Standalone native dispatch and real models. Full CLI and Folio are separate."
+}

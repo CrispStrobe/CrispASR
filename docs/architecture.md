@@ -833,8 +833,10 @@ know the language, so the decoder settles for one script per text, plus Latin
 (`src/core/ctc_script.h`); `-l` helps where the audio leaves it open.
 
 **LLM variant** (`omniasr-llm-300m-v2`): Encoder projection (1024→4096)
-+ language conditioning (1694 FLORES-200 codes) + autoregressive decode.
-Best quality for the 1600+ language family.
++ language conditioning (1693 languages, `src/core/omniasr_langs.h`) +
+autoregressive decode. `-l` takes `de`, `deu` or `deu_Latn`; without a
+language the model gets none and goes by the audio. Best quality for the
+1600+ language family.
 
 **Unlimited variant** (`omniasr-llm-unlimited-300m-v2`): Same architecture
 but trained with a streaming segment-token protocol. Audio is split into
@@ -1267,6 +1269,12 @@ head_dim 128, SwiGLU 3072, RoPE θ=1M, tied embeddings). ~0.9B params,
 a start/end timestamp in seconds and a speaker label (`[S01]`, `[S02]`,
 etc.). The CLI adapter parses these into `crispasr_segment` entries with
 native timestamps and speaker IDs.
+
+**Long recordings:** up to 5 minutes are decoded in one pass, so speakers keep
+their number and no sentence is cut at a 30 s mark. Longer ones are split at
+quiet points, and the speaker numbers start again in each part. `--chunk-seconds 0`
+forces one pass (the model takes 90 minutes; about 0.2 GB of memory per minute,
+and it leaves out more sentences), `--chunk-seconds N` smaller pieces.
 
 **Prompt format:** ChatML with a system instruction requesting timestamped,
 speaker-labelled transcription. Hotwords are injected into the system prompt

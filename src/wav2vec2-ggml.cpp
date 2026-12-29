@@ -175,12 +175,19 @@ bool wav2vec2_load(const char* fname, wav2vec2_model& model) {
         return false;
     }
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(fname, model.backend, "wav2vec2", wl)) {
+    // Only matrix products read the matrices of the layers.
+    const auto is_layer_matrix = [](const char* name, void*) {
+        const size_t n = std::strlen(name);
+        return std::strncmp(name, "enc.", 4) == 0 && (std::strstr(name, ".attn.") || std::strstr(name, ".ffn.")) &&
+               n > 7 && std::strcmp(name + n - 7, ".weight") == 0;
+    };
+    if (!core_gguf::load_weights_repack_if_faster(fname, model.backend, is_layer_matrix, nullptr, "wav2vec2", wl)) {
         fprintf(stderr, "[wav2vec2] failed to load weights from: %s\n", fname);
         return false;
     }
     model.ctx = wl.ctx;
     model.buf = wl.buf;
+    model.buf_plain = wl.buf_cpu;
     model.tensors = std::move(wl.tensors);
     model.convs = std::make_shared<core_cpu_conv1d::PackedConvs>();
     model.convs->on_cpu = core_conformer::fc_cpu_ops(model.backend);

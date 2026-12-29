@@ -486,8 +486,8 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
                 return core_conformer_ibm::is_matrix(t);
             return t == "output.weight" || t.rfind("blk.", 0) == 0;
         };
-        if (!core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "granite_speech", wl, nullptr,
-                                            /*prefer_amx=*/true)) {
+        if (!core_gguf::load_weights_repack_if_faster(path, backend, is_matrix, nullptr, "granite_speech", wl, nullptr,
+                                                      /*on_others=*/true)) {
             return false;
         }
     } else {

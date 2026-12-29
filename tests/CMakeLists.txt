@@ -4491,6 +4491,30 @@ catch_discover_tests(test-euphon-vadr
     PROPERTIES LABELS "unit;euphon-vadr"
 )
 
+# ─── test-marblenet-vad — MarbleNet VAD against a plain calculation of a tiny
+# random model, and every VAD with unusable files; the published model with
+# CRISPASR_MODEL_MARBLENET_VAD.
+add_executable(test-marblenet-vad
+    test-marblenet-vad.cpp
+)
+target_include_directories(test-marblenet-vad PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/ggml/include
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_compile_definitions(test-marblenet-vad PRIVATE
+    CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+target_link_libraries(test-marblenet-vad PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-lib
+    marblenet-vad
+)
+catch_discover_tests(test-marblenet-vad
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;marblenet-vad"
+)
+
 # ─── test-vad-load-failure — #311 follow-up: a VAD model that fails to DOWNLOAD
 # was indistinguishable from "no VAD requested", so --strict-pipeline could not
 # fire on it. Source-level contract pin; no network, no model.
@@ -8363,10 +8387,10 @@ if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-parler-quant-policy.py
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(parler-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
-    add_test(NAME ctc-tdt-head-quant-policy
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-ctc-tdt-head-quant-policy.py
+    add_test(NAME quant-floor-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-quant-floor-policy.py
             $<TARGET_FILE:crispasr-quantize>)
-    set_tests_properties(ctc-tdt-head-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
+    set_tests_properties(quant-floor-policy PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES AND BUILD_SHARED_LIBS)
     add_test(NAME scnet-surface

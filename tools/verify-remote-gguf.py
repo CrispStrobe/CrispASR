@@ -17,6 +17,7 @@ does a file whose tensors are not the dtype it claims.
 
     python tools/verify-remote-gguf.py URL [URL ...]
     python tools/verify-remote-gguf.py --expect-dominant F16 --min-tensors 400 URL
+    python tools/verify-remote-gguf.py --repo OWNER/NAME   # every GGUF file in it
     python tools/verify-remote-gguf.py --self-test      # controls, no network
 
 Exit 0 only if every URL parsed, matched every --expect/--min constraint, and
@@ -32,9 +33,11 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import struct
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # ── ggml type table ─────────────────────────────────────────────────────────
@@ -260,6 +263,23 @@ def http_size(url: str, timeout: float) -> tuple[int, str]:
     return int(cl), final
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def linked_size(url: str, timeout: float) -> int | None:
+    """The size in HuggingFace's own record of the file. Its library fetches this many bytes and no more, even where the
+    server has the whole file. None for other servers."""
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(
+                urllib.request.Request(url, method="HEAD", headers=_UA), timeout=timeout) as r:
+            headers = r.headers
+    except urllib.error.HTTPError as e:  # the redirect to the storage
+        headers = e.headers
+    return int(headers["X-Linked-Size"]) if headers.get("X-Linked-Size") else None
+
+
 def make_http_fetch(url: str, timeout: float):
     def fetch(start: int, end: int) -> bytes:
         req = urllib.request.Request(
@@ -321,6 +341,12 @@ def verify_url(url: str, *, expect_dominant: str | None, min_tensors: int | None
     else:
         print(f"  FAIL  size mismatch ......... header implies {exp:,}, "
               f"server serves {size:,} (delta {delta:+,})")
+        ok = False
+
+    linked = linked_size(url, timeout)
+    if linked is not None and linked != size:
+        print(f"  FAIL  size on record ........ {linked:,}, server serves {size:,}: the HuggingFace library cuts it off. "
+              f"Upload it again.")
         ok = False
 
     if min_tensors is not None:
@@ -444,10 +470,19 @@ def self_test() -> int:
     return 1 if fails else 0
 
 
+def repo_urls(repo: str, timeout: float) -> list[str]:
+    with urllib.request.urlopen(urllib.request.Request(f"https://huggingface.co/api/models/{repo}", headers=_UA),
+                                timeout=timeout) as r:
+        names = [f["rfilename"] for f in json.load(r)["siblings"]]
+    return [f"https://huggingface.co/{repo}/resolve/main/{urllib.parse.quote(n)}" for n in names if n.endswith(".gguf")]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("urls", nargs="*", help="HuggingFace resolve/main URLs")
+    ap.add_argument("--repo", action="append", default=[], metavar="OWNER/NAME",
+                    help="check every GGUF file of this HuggingFace repository (repeatable)")
     ap.add_argument("--expect-dominant", metavar="DTYPE",
                     help="require the most common tensor dtype to be this (e.g. F16)")
     ap.add_argument("--min-tensors", type=int, help="require at least this many tensors")
@@ -458,6 +493,8 @@ def main() -> int:
     ap.add_argument("--self-test", action="store_true",
                     help="run offline controls proving the checks can fail")
     args = ap.parse_args()
+    for repo in args.repo:
+        args.urls += repo_urls(repo, args.timeout)
 
     if args.self_test:
         rc = self_test()

@@ -141,6 +141,7 @@ struct cc_model {
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed, if some are
 
     // F32 conv_dw_w copies (created during BN fold, avoids per-forward F16→F32 cast)
     ggml_context* ctx_f32 = nullptr;
@@ -556,11 +557,13 @@ static bool cc_load_model(cc_model& model, canary_ctc_vocab& vocab, const char* 
     }
 
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "canary_ctc", wl)) {
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, core_conformer::is_matrix_to_pack, nullptr,
+                                                  "canary_ctc", wl)) {
         return false;
     }
     model.ctx = wl.ctx;
     model.buf = wl.buf;
+    model.buf_plain = wl.buf_cpu;
     model.tensors = std::move(wl.tensors);
 
     // Bind tensors
@@ -722,6 +725,8 @@ extern "C" void canary_ctc_free(struct canary_ctc_context* ctx) {
         ggml_free(ctx->model.ctx_f32);
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_plain)
+        core_gguf::release_weight_buffer(ctx->model.buf_plain);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend_cpu && ctx->backend_cpu != ctx->backend)

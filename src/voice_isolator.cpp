@@ -896,17 +896,16 @@ voice_isolator_context* voice_isolator_init_from_file(const char* path, voice_is
         }
         if (!m->backend)
             m->backend = m->cpu;
-            // On x86 only AMX is faster than ggml's ordinary products for Q8_0.
 #if defined(__aarch64__) || defined(_M_ARM64)
-        const bool pack = true;
+        const bool on_others = true;
 #else
-        const bool pack = core_gguf::amx_available();
+        const bool on_others = false;
 #endif
         const bool loaded =
-            m->backend != m->cpu ? core_gguf::load_weights_fit(path, m->backend, m->cpu, "voice_isolator", m->weights)
-            : pack ? core_gguf::load_weights_repack(path, m->cpu, only_multiplied, nullptr, "voice_isolator",
-                                                    m->weights, nullptr, /*prefer_amx=*/true)
-                   : core_gguf::load_weights(path, m->cpu, "voice_isolator", m->weights);
+            m->backend != m->cpu
+                ? core_gguf::load_weights_fit(path, m->backend, m->cpu, "voice_isolator", m->weights)
+                : core_gguf::load_weights_repack_if_faster(path, m->cpu, only_multiplied, nullptr, "voice_isolator",
+                                                           m->weights, nullptr, on_others);
         if (!loaded)
             throw std::runtime_error("weight load failed");
         bind_weights(*m);

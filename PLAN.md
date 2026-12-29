@@ -1,32 +1,31 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
-- The [offline report](docs/validation/bayan-arabic-frontend-20261228.md#offline-suggestion-review)
-  groups corrections and regressions by offer and distinguishes words with
-  no reference marks. It reproduces the older Ubuntu receipt's aggregate
-  results. Per-offer model evidence is pending a hosted run.
-- The reader receipt now records exact suggestion spans and changed
-  reference positions. The next Folio smoke will use the grammar passage
-  with the most native offers and check that Folio only displays eligible
-  doubtful alternatives. Hosted validation of the new receipt is pending.
-- The [reader controls](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
-  pin three Qaṭr al-nadā passages, eight Nahw speech prompts, and four
-  grammar fixtures. The pinned Prose export ran. Colab refused the refreshed
-  CPU request before the native and Dart checks. The
-  [offline Kaggle worker](docs/validation/bayan-arabic-frontend-20261228.md#offline-kaggle-cpu)
-  has ready private inputs. Kaggle blocked submission at five concurrent
-  CPU batch sessions. The [Ubuntu fallback run](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
-  passed native validation and five Folio Dart tests. Its Folio CLI smoke
-  stopped at a missing shared-library build target. The nine suggestions
-  produced one measured correction and one regression. Hold the reader
-  panel for a demonstrated benefit on reviewed passages.
-- Implemented the opt-in CrispEmbed selector, CrispFolio marks review, and
-  provenance-gated training recipe. The
-  [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
-  records the three exact source commits, the CPU validation payload, and the
-  provider and corpus blockers. Colab refused CPU allocation before any
-  build or runtime check. The next hosted run should use the existing pinned
-  payload when CPU capacity is available. Model training requires reviewed
-  modern MSA and classical reference text first.
+- Run the [Arabic Q8 adaptation trial](docs/validation/arabic-prose-trial.md) when CPU admission resumes. The pinned payload and private inputs are ready. Kaggle returned HTTP 429 and Colab CPU allocation returned Service Unavailable.
+- [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
+  found two exact word corrections and nine regressions across 123
+  additional prompts. Keep the selector experimental. Require separate
+  reviewed evidence for any future selection rule.
+- Collect independent Arabic readings using the [blind review form](docs/validation/bayan-arabic-frontend-20261228.md#blind-review-of-the-nine-offers).
+  Keep decisions separate from speech agreement and training.
+- [Kaggle v2](docs/validation/bayan-arabic-frontend-20261228.md#kaggle-v2-and-whole-word-agreement)
+  passed the standalone C++ contract and reproduced all shared Ubuntu
+  reader scores. Of nine offers, one improved a vowel without correcting
+  the word and one spoiled a unanimous reading. Keep Ichkil preferred.
+  Hold the panel until independent review shows a benefit.
+- Exercise the full Folio CLI with `--folio-cli` on a networked CPU worker.
+  Colab refused allocation before execution. The [Ubuntu job](https://github.com/CrispStrobe/CrispASR/actions/runs/52262604042)
+  passed the full native CLI and five Dart tests but stopped before the
+  integration step. The new smoke builds the shared target, checks native
+  symbols and verifies each displayed alternative against the real helper.
+- [Qaṭr review](docs/validation/bayan-arabic-frontend-20261228.md#reader-validation)
+  found all 92 original signs still present and 128 additions in 46 words.
+  Keep the reader's whole-word lock. For training, review vowel provenance
+  and hold shared translators and reviewers together under the
+  [new audit](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/docs/validation/nlp/vowels/arabic-candidate.md).
+- Keep Nahw and the new partial editions out of the training gold set.
+  The [handoff](docs/validation/bayan-arabic-frontend-20261228.md#integration-checkpoint)
+  records the three original source candidates and later training audit.
+  Model training requires reviewed modern MSA and classical references.
 
 ### Arabic Tiny‑Voca and vowel front end (2026-12-28)
 
@@ -259,9 +258,13 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **TTS13 — Read back the published speech models that nobody gets by default (done 2026-12-28, same branch).** That gap hid the
   broken Parler file. Found and fixed: Kartoffelbox, Turbo and Nano got lower case, Pocket TTS made noise without a voice. Results in
   HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
-- [ ] **ASR01 — Run the published recognition files that nobody gets by default (P2, claimed 2026-12-28, same branch).** Done: 61 files up to
-  1.3 GB that speak English and 82 for 20 other languages; see HISTORY for what was broken. Left: files over 1.3 GB; new Q4_K files on
-  Hugging Face for `stt-uz-fastconformer-hybrid-ctc-large`, `parakeet-tdt-0.6b-ja` and `parakeet-ctc-1.1b-ja`.
+- [x] **ASR01 — Run the published recognition files that nobody gets by default (P2, done 2026-12-28).** 193 files up to 2.7 GB, see HISTORY
+  for what was broken. Left: the files over 2.7 GB.
+- [x] **VAD01 — VADs other than Silero with Whisper models, MarbleNet, unusable files (done 2026-12-28, branch
+  `claude/lucid-gates-0j00hn`).** Open: publish `marblenet-vad-r2.gguf`; until then `-vm marblenet` warns and cuts fixed chunks.
+- [ ] **HF01 — Granite Speech 8B on Hugging Face (P2).** 3.2 `q5_0`, 3.3 `q5_0` and `q8_0`: the size on record is wrong and Hugging Face's library
+  cuts them off (HISTORY, 2026-12-28). The same bytes again end in 403: they need other bytes, for example one more metadata key. Try one file first
+  and download it before the next. **DoD:** `tools/verify-remote-gguf.py --repo` passes for both.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.
@@ -274,14 +277,14 @@ In this order. Other lanes stay with the sessions that hold them.
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
-- [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
+- [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Canary, the Canary CTC aligner, Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
   (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR, ArkTTS. Fun-ASR-Nano, Ark-ASR, Canary-Qwen, Hojo ASR,
   MOSS-Audio, both MOSS-Transcribe, Cohere (convolutions), Mini-Omni2 and Granite NAR: encoder converted to Q8_0
   (HISTORY, 2026-12-28; LFM2-Audio, 0.2 GB of F16 in its encoder, is open). The headers of all 234 published quantized files
   were read for other matrices in F16 or F32: what is left is VibeVoice's and TADA's heads, MOSS-TTS's output matrices, Hy-MT3 30B
-  (1 GB in BF16, needs 24 GB of memory to measure) and OmniASR-LLM's output matrix (80 MB, at most a few percent). Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MiMo-ASR (no gain), MADLAD (a second more
+  (1 GB in BF16, needs 24 GB of memory to measure) and OmniASR-LLM's output matrix (80 MB, at most a few percent). Nemotron: no difference. wav2vec2 and with it HuBERT and data2vec: done, too, since loading got faster. Tried, stays off: MiMo-ASR (no gain), MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). ggml
   now reads weights ahead (HISTORY, 2026-12-27), which helps plain weights more than packed ones, so the choices
@@ -297,8 +300,7 @@ In this order. Other lanes stay with the sessions that hold them.
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
   ARM64 are measured: 63.6 s against 64.6 for Chatterbox on a Neoverse-N2, so little to gain there (HISTORY, 2026-12-28).
 - [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
-  something are safe; F5-TTS and T5 only claimed in their messages to use a GPU, and no longer do. Pocket TTS still says so (one line, once #806 has
-  landed). About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
+  something are safe; F5-TTS, T5 and Pocket TTS only claimed in their messages to use a GPU, and no longer do. About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC; in blocks, with one table for all heads, in Granite Speech and Granite NAR (HISTORY, 2026-12-28). LFM3-Audio
@@ -322,10 +324,9 @@ In this order. Other lanes stay with the sessions that hold them.
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. ggml
   itself now uses fewer threads then (CPU23), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
-- [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
-  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
-  large-v3-turbo; make it the default there if none is slower. On ARM Linux it is
-  1.3 to 1.6 times as fast.
+- [ ] **CPU09 — Q5 files on Macs without a GPU.** On other CPUs the matrices of Whisper, Cohere Transcribe, Parakeet, Canary, wav2vec2 and Granite Speech become Q8_0 while loading, two to three times as fast
+  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for Whisper tiny, small and
+  large-v3-turbo and for Parakeet; make it the default there if none is slower. On ARM Linux the Whisper conversion was 1.3 to 1.6 times as fast.
 - [x] **CPU08 — Activations that ggml computes on one thread (closed 2026-12-28, nothing changed).** They do not: when a graph is
   computed, every operation gets all threads, and the kernels split the rows. `ggml_get_n_tasks()` only sizes memory. Only `repeat` and
   `leaky_relu` run on one thread, at 0.2 to 0.3 ns per value. Slow are `tanh`, `elu` and `softplus`, 9 to 21 ns per value through the C
@@ -358,6 +359,26 @@ In this order. Other lanes stay with the sessions that hold them.
   own files.
 
 ### Native speculative ASR decoding (2026-12-23)
+
+**2026-12-29 integration and CI reconciliation (claimed here).** #748 and #754
+are merged; the four SPEC-08 external draft jobs and three Cohere shadow jobs
+were individually green on #748's final head. #754's final focused native
+reference run [51739327384](https://github.com/CrispStrobe/CrispASR/actions/runs/51739327384)
+passed; its repository-wide WASM/CI runs were not all green. Do not blanket
+qualify a merged commit from PR status alone. #810 fixed the hosted Granite
+Speech 5.0 regression's CPU baseline at AVX2 without changing its numerical
+limits. This is a different model from the Granite TurboCTC SPEC-08 draft.
+
+- [ ] **CI-GRANITE5-VNNI — independent native ISA qualification.** Reproduce the
+  Q4_K unperturbed logits norm ratio 1.0127 (allowed 0.99–1.01) on AVX-512
+  VNNI; AVX2 was 1.0058. See [failed main run](https://github.com/CrispStrobe/CrispASR/actions/runs/52405255885)
+  and [contributor reproducer](https://github.com/CrispStrobe/CrispASR/pull/810#issuecomment-8158879595).
+  Identify the precision-sensitive stage/tensors, compare F16, Q8 and Q4
+  on both ISA paths with fixed prompts, and preserve the original exact
+  numerical/token/text gates. Noise-averaged norm is diagnostic only; avoid
+  replacing the unperturbed gate. No VNNI acceptance or production speed
+  claim until a matched native replay passes. Use one targeted free CPU
+  job when a matching worker is available.
 
 **SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
 alignment head as an accelerator for the two tested languages. All 32
@@ -663,10 +684,14 @@ Production CrispASR is unchanged; no third-party source or weights are vendored.
 - [x] Add standalone resident ABI probe, model/source/licence integrity gates,
   EN/DE input attribution, exact transcript comparison and CI workflow.
   Local linked CPU build and 7/7 controls passed, including FLEURS float32 conversion.
-- [ ] Hosted EN/DE real-model parity and measured draft time; retain report and
-  actual source/model digests. Never treat a failed or missing result as green.
-- [ ] If qualified, use reference stage fixtures for a CrispASR-owned ggml
-  port and repeat both Granite-target combinations; measure total cost.
+- [x] Hosted EN/DE real-model parity on the isolated native reference; see
+  [final focused run](https://github.com/CrispStrobe/CrispASR/actions/runs/51739327384).
+  Scope is two CPU clips, not production quality or throughput.
+- [x] Use reference stage fixtures for the independent CrispASR-owned ggml
+  probe and repeat both Granite-target combinations; measured total cost
+  was above break-even (see SPEC-08 native Granite CPU receipt above).
+- [ ] Product backend integration/resource and wider corpus qualification only
+  if a faster draft demonstrates an end-to-end win.
   See [native reference protocol](tools/spec-granite-native/README.md).
 
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)

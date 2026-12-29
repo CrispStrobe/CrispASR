@@ -116,17 +116,6 @@ def session_child(args):
     args.output.write_text(json.dumps(outputs, indent=2) + '\n')
 
 
-def varied_gate(expected, result, varied):
-    """Quantized logits: the direction limit holds for each of the varied inputs, the size limit for their mean."""
-    if not len(varied) or len(varied) % len(expected):
-        raise ValueError('Incomplete logits of the varied inputs')
-    runs = [metrics(expected, v) for v in varied.reshape(-1, len(expected))]
-    ratio = float(np.mean([r['norm_ratio'] for r in runs]))
-    return dict(result, varied_cosines=[r['cosine'] for r in runs], varied_norm_ratios=[r['norm_ratio'] for r in runs],
-                varied_norm_ratio_mean=ratio,
-                **{'pass': min(r['cosine'] for r in runs + [result]) >= .99 and .99 <= ratio <= 1.01})
-
-
 def validate_case(model, reference, instruction, bundle, python_root, wav, out, device, environment, quant):
     """All stages, teacher/pipeline logits, prompt IDs, two decodes, Session and CLI."""
     from gguf import GGUFReader
@@ -157,8 +146,6 @@ def validate_case(model, reference, instruction, bundle, python_root, wav, out, 
         result = metrics(arrays[key], values)
         if name == 'llm_inputs_embeds' and quant == 'f16':
             result['pass'] = result['pass'] and result['cosine'] >= .99999
-        if name.endswith('prefill_logits') and quant != 'f16' and device == 'cpu':
-            result = varied_gate(arrays[key], result, np.fromfile(out / (name + '_varied.bin'), dtype='<f4'))
         receipt['stages'][name] = result
         save()
         if not result['pass']:

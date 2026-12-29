@@ -37,12 +37,11 @@ Found while reading back Zonos, which gets the same phonemes as Piper and Kokoro
 
 Words equal to the original Piper's, 300 sentences of FLEURS: 89.0 % before, 89.8 % with the old dictionary, 92.3 % with both.
 
-## 2026-12-28 — The check of Granite Speech 5.0 measures its Q4_K file, not the CPU of the runner
+## 2026-12-28 — Granite Speech 5.0 Q4_K CPU-kernel variability experiment (not a qualification gate)
 
 The job `granite5` failed on some runners: the size of the Q4_K logits after the prompt was 1.0127 of the original's, with 1.01 as the limit, and the
 transcript correct. One such value scatters by half a percent with the last bits of the input, so with the CPU kernels in use (VNNI 1.0127, AVX2
-1.0058). The probe now also computes the logits of 32 copies of the input with 0.01 % of noise. On CPUs, for quantized files, the size limit (0.99 to
-1.01) holds for their mean, and the direction limit (cosine 0.99) for each of them. The F16 file and the CUDA checks are as they were. Means for the
+1.0058). The experiment also computed the logits of 32 copies of the input with 0.01 % of noise. The proposed mean-based size criterion was not adopted in the integration: it could hide a failure of the original unperturbed input. The existing strict per-stage gates remain unchanged, and the regression uses the reproducible AVX2 baseline from #810. VNNI parity remains open. Means for the
 original's input and for our own: 1.0038 and 1.0066 with VNNI, 1.0057 and 1.0065 with AVX2. One minute more on 4 vCPUs.
 
 The same probe on the matrices that a CPU converts from F16 to Q8_0 while loading (`CRISPASR_GRANITE_LLM_Q8`), own input, 32 copies: size 1.0066 with
@@ -147,6 +146,123 @@ Found because the registered voice `de_DE-thorsten-high` could not speak. Compar
 Before the change the three with several speakers had 1 to 18 frames of 256 samples more. Qwen3-ASR reads the test sentences of
 the voices back, except `ramona-low`: it is as unclear with the original file.
 
+## 2026-12-28 — VADs other than Silero: MarbleNet found no speech, and Whisper models could not use them
+
+- **MarbleNet** never worked: no speech in `samples/jfk.wav` at any threshold down to 0.1. The mel bands and frames were swapped on the way
+  into the network, the pre-emphasis was missing, the window was not in the middle of its frame, the logarithm's floor was 1e-5 for 2^-24, and
+  in blocks with a residual connection the ReLU came before the sum. The converter fused BatchNorm with 1e-5 where NeMo has 1e-3, which
+  alone moves the probabilities by 0.32 on average, so it takes a new file, `marblenet-vad-r2.gguf` (on Hugging Face); the old one is refused with a message.
+  The probabilities agree with the original in PyTorch to 0.01 now. Jfk.wav and 8 FLEURS recordings with noise around them: the same answer
+  as Silero for 97.6 % of the time, nothing in the noise. Its segments come from Silero's rules, so `-vp` counts.
+- **`crispasr -m <Whisper model> --vad -vm ...`** without `--backend` runs whisper.cpp's own code, which knows Silero alone. MarbleNet and
+  Whisper-VAD ended the run without text, FireRedVAD was left out with a warning and WebRTC without one. All go through the dispatch now,
+  as Euphon VAD-R did.
+- **A VAD file that cannot be used** (cut off, not a model): the audio is cut into fixed chunks, with a warning, and `--strict-pipeline` is
+  an error, for every VAD. Before, the CLI said "no speech detected" and ended well with no text; FireRedVAD, MarbleNet and Whisper-VAD did not count as
+  failed, and the last two went on with zeros for the missing part. Streaming tries the VAD once at the start and goes on without it.
+- **Whisper models for English only** do not detect a language any more. They named Hindi or Persian at p = 0.01, at the cost of one more pass
+  of the encoder. `-np` silences whisper.cpp's log in the dispatch as well.
+- `tests/test-marblenet-vad.cpp`; `tools/verify-remote-gguf.py --repo OWNER/NAME` checks all files of a repository.
+
+## 2026-12-28 — MOSS-Transcribe-Diarize: whole recordings
+
+The model was handed 30 s pieces, which cut sentences and numbered the speakers anew each time. Now up to 5 minutes go through in one pass
+(`moss_diarize_set_window_seconds`); longer recordings are split at quiet points. Wrong characters on FLEURS clips joined to recordings of about 4
+minutes (`q4_k` with time markers every 5 s, CPU):
+
+| Recordings | 30 s | 60 s | 120 s | One pass |
+|---|---:|---:|---:|---:|
+| English, two orders | 12.7 / 22.5 % | 30.7 / 19.9 % | 35.7 / 6.0 % | 6.0 / 4.9 % |
+| German, two orders | 6.6 / 4.4 % | 6.2 / 3.6 % | 4.6 / 3.1 % | 2.8 / 2.2 % |
+| Japanese, two orders | 13.5 / 23.4 % | 10.0 / 10.8 % | 10.8 / 10.9 % | 10.5 / 11.4 % |
+
+- Longer passes leave out sentences: of 11 minutes, 48 % wrong characters with 10-minute passes, 33 % with 5 and 34 % with 30 s. That is the
+  model: the original in PyTorch leaves out the same sentences of the same 104 s and gives the same times (193 tokens, `q8_0` here 192).
+- After a German passage, Japanese and Chinese speech in the same pass is written in Latin letters.
+- The output stopped at 1,024 tokens without a word: 3:11 of 7:55 minutes with `--chunk-seconds 0`, and always so through the C ABI. The limit now
+  follows the length of the recording, and reaching it is reported. The limit of 256 segments is gone from the CLI.
+- The prompt is processed in blocks of 512: for 8 minutes in one piece, the attention matrix alone has 2.3 GB.
+- One long segment without a closing time crashed the parser (`std::regex` recurses). It is a scanner now, and text over 1,023 bytes goes on in a
+  second segment instead of being cut within a character.
+- Published `q4_k`, the default file: it says "time marker every 2 seconds", original and other files 5. With 2, times are off by up to 7.6 s
+  (with 5: 1.8 s). The file on Hugging Face is replaced.
+
+## 2026-12-28 — Headers of all published GGUF files compared
+
+Metadata and tensors of the files of each model against each other, and the size against what the header says, for 2,073 files.
+
+- Granite Speech 3.2 8B `q8_0` starts with zeros: it loads nowhere. Converted again and replaced.
+- Its `q4_k`, the recommended file, put in words nobody said, in 3 of 7 recordings: "my (my fellow a0 americans", or a paragraph about
+  cabbage juice. It is the rounding: the same without repacked weights, in a new file, and with 8 bits in the embedding and the output. With 6
+  bits in `ffn_down` and `attn_v` as well, 13 recordings of 13 are clean (6.7 for 6.0 GB). Replaced. Granite Speech 3.3 8B `q4_k` is clean as it is.
+- Granite Speech 3.2 8B `q5_0` and 3.3 8B `q5_0` and `q8_0` are whole on the server, and transcribe `samples/jfk.wav` without a mistake. But
+  Hugging Face has less than half of the size on record. Its library with Xet stores that part and reports success (checked with
+  3.2 `q5_0`: 2.99 of 7.01 GB), without Xet it stops with an error. Browsers, curl and `-m auto` get the whole file. Uploading the same bytes again
+  corrected the size, but then the server answered 403 for the files, so the earlier version is back and the cards say how to download.
+- The rest of what differs in the speech models looks harmless: older names the program knows, values it ignores or has by default.
+- `tools/verify-remote-gguf.py` compares the size on record too now.
+
+## 2026-12-28 — Languages that did not reach the model: Nemotron, Fun-ASR, SenseVoice, Dolphin, LFM2-Audio
+
+- **C API and bindings:** the language of a call wins over that of the session, and both reach every one of these models. Before, Nemotron
+  and LFM2-Audio got only that of a call, Fun-ASR, SenseVoice and Dolphin only that of the session. Nemotron without a language was
+  told English, and kept the language of the last call. It detects the language itself now, as in
+  streaming. SenseVoice, Dolphin and LFM2-Audio were changed the same way, but not measured.
+
+  Nemotron 3.5 Q4_K, language set for the session, wrong characters in FLEURS (6 recordings in German, 4 in the others):
+
+  | | before | no language, now | the language, now |
+  |---|---:|---:|---:|
+  | German | 20.9 % | 1.8 % | 1.7 % |
+  | Russian | 100.0 % | 12.7 % | 8.3 % |
+  | Hindi | 99.4 % | 8.8 % | 3.1 % |
+
+- **CLI and server without `-l`:** if the model that identifies the language is not there, they named English to all others. Ark-ASR,
+  Dolphin, Fun-ASR, Granite, Higgs-STT, Jais, MOSS-Audio, Nemotron and OmniASR go by the audio alone now (`language_optional()`).
+- **Fun-ASR MLT Nano Q4_K:** the published file lacks `funasr.use_low_frame_rate`, so the program took the value of the other model and
+  dropped most of the audio's frames. It goes by the name in the file now: Arabic 48.5 -> 9.8 %, Korean 22.3 -> 3.7 %, Japanese
+  5.0 -> 4.3 % (8 recordings each).
+- **Fun-ASR** gets the name of the language in Chinese, as the original asks for, instead of a code. Mostly the same text; with "hi" one
+  recording of eight had ended in numbers without end. Greek comes out in Latin letters most of the time, in the original as well.
+
+## 2026-12-28 — OmniASR LLM is told the right language
+
+It was told "English" for every recording, whatever `-l` said: converted files have placeholders instead of the names of the languages, or
+none, and then row 417 was used. The library has the original's list of 1,693 languages now (`core/omniasr_langs.h`), so the published
+files work as they are. Without a language the model gets none. The C API passes the language of a call on, not only that of the session.
+
+Wrong characters in FLEURS, 4 recordings, 6 for German and English:
+
+| | told English (before) | no language | the right one |
+|---|---:|---:|---:|
+| `omniasr-llm-300m-v2-q4_k`, the default: German | 2.3 % | 2.0 % | 2.3 % |
+| Russian | 64.6 % | 5.2 % | 5.2 % |
+| Hindi | 5.6 % | 4.4 % | 4.7 % |
+| `omniasr-llm-300m-v2-q8_0`: German | 25.0 % | 4.0 % | 4.4 % |
+| Russian | 56.9 % | 3.6 % | 2.8 % |
+| Hindi | 296.9 % | 27.0 % | 14.1 % |
+
+- English is unchanged. The Unlimited model hardly listens to the language: Russian 3.3 % in both cases, Hindi 20.7 and 21.9 %.
+- The Q8_0 file is another model than the Q4_K and F16 files next to it: other decoder, 10,288 instead of 9,812 tokens. These are the
+  numbers of Meta's v2 and first version, so probably only the Q8_0 file is v2.
+  With the right language the first version does better in English (6.3 against 11.3 %), German and Hindi, and v2 in Russian.
+  The Q8_0 file on Hugging Face was replaced by one made from the F16 file: English 6.6, German 2.3, Hindi 5.3, Russian 4.4 %.
+
+## 2026-12-28 — Gemma 4 E2B in 2 bits recognizes speech; the quantizer uses all cores
+
+- **Gemma 4 E2B Q2_K** answered jfk.wav with "How to (AI Voice).". Its layers need 4 bits, its two embedding tables (900 MB) do with 2.
+  `crispasr-quantize` keeps the layers and the audio encoder at Q4_K now. Wrong characters in 6 recordings of FLEURS, English and
+  German: 4.7 and 2.3 % with 2.14 GB, against 3.7 and 1.6 % for Q4_K with 2.79 GB. The file on Hugging Face
+  is replaced.
+- **`crispasr-quantize`** quantizes the rows of a tensor on all cores, the bytes are the same (`--threads N`). OmniASR CTC 300M on 4 vCPUs:
+  Q4_K 31 -> 10 s, Q2_K 29 -> 7 s, Q5_K 21 -> 9 s, IQ4_XS 11 -> 5 s.
+- **New Q4_K files on Hugging Face** for Uzbek FastConformer, Parakeet TDT 0.6B Japanese and Parakeet CTC 1.1B Japanese, with the
+  sensitive parts in 8 bits: wrong characters 35.5 -> 9.8, 133.6 -> 6.2 and 30.5 -> 22.4 %.
+- **The large recognition files** (50 of 1.3 to 2.7 GB, and smaller ones of models without a tag) read jfk.wav without an error, or with
+  one; except for the Gemma file and OmniASR LLM 300M v2 Q8_0.
+- **Two tests that count threads** failed on busy machines, because ggml's own threads compute with fewer there. They ask for the exact
+  number now.
+
 ## 2026-12-28 — The number of threads no longer changes a CPU product
 
 Since ggml keeps threads of its own on Linux, a graph goes on with fewer of them while another program needs a core.
@@ -172,10 +288,108 @@ into eight. Q5_1 has a minimum, too, and is rounded again. Whole command, 15.5 s
 - Together with the encoder run saved below, large-v3-turbo needs 4.5 s instead of 27.5.
 - Errors in 1,083 words, clean and with noise at 0 and 5 dB, before and after: tiny 116 and 113, base 127 and 127, small 88 and 87. The text of
   large-v3-turbo is the same.
-- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo. Loading takes up to 0.5 s longer.
+- Memory: 375 to 459 MB for small, 754 to 1,107 MB for large-v3-turbo.
 - Tried without a gain: the attention of the encoder on F32 keys and values, without the copy to half precision (tiny, base, large-v3-turbo).
 - The token embedding stays as it is, since it is also read row by row. GPUs, Macs (Accelerate was not compared) and 32-bit programs, browsers
-  included, keep Q5. `CRISPASR_WHISPER_Q5_AS_Q8=0` does everywhere.
+  included, keep Q5. `CRISPASR_Q5_AS_Q8=0` does everywhere.
+
+## 2026-12-28 — Sidon's decoder on a CPU: profiled, nothing left to gain cheaply
+
+15.5 s of sound, `q8_0`, 4 vCPUs with AVX-512: 3.3 of 3.9 s are the DAC decoder, 0.55 the transformer. The time is spread over all five
+levels of the decoder, and the convolutions run at 140 to 350 billion multiplications per second, with the fast ones of
+`core/cpu_fast_conv1d.h` already on (without: 4.5 s). Windows (`CRISPASR_SIDON_DECODER_CHUNK_FRAMES`): one for the whole file
+3.1 s, 512 frames (default) 3.3 s, 256 3.7 s, 128 4.0 s, 64 4.5 s, all equal to 3 steps of 16 bits. The default stays; it bounds the memory.
+Open and small: two of the transformer's matrices per layer are F16 and take 0.16 s; as Q8_0 about 0.1 s less.
+
+## 2026-12-28 — Speech recognition on CPUs without AMX: packed weights only where they are faster
+
+"Without AMX, packing Q4_K and Q8_0 is not faster" was measured on a CPU with VNNI, and holds only there. Products of 256 vectors with a
+1,280 x 1,280 matrix in ggml's plain and packed layout, 4 threads:
+
+| kernels | Q8_0 plain | packed | Q4_K plain | packed |
+|---|---:|---:|---:|---:|
+| AVX2 (AMD Zen 1 to 3, Intel before Ice Lake) | 5.4 ms | 3.7 ms | 3.4 ms | 2.1 ms |
+| AVX-512 VNNI | 1.3 ms | 1.6 ms | 1.5 ms | 1.4 ms |
+
+So `load_weights_repack_if_faster()` packs everything with AMX and with AVX2 alone, and only Q5 matrices with VNNI
+(it asks ggml's own detection). Whole command, 4 vCPUs, the CPU level set with `GGML_REPACK_X86_LEVEL`, medians:
+
+| | kernels | 2.5 s of speech | 15.5 s |
+|---|---|---:|---:|
+| Parakeet 0.6B v3 `q4_k` | AVX2 | 0.39 → 0.42 s | 1.60 → 1.20 s |
+| Parakeet 0.6B v3 `q8_0` | AVX2 | 0.52 → 0.58 s | 2.07 → 1.75 s |
+| wav2vec2 large `q8_0` | AVX2 | 0.79 → 0.71 s | 4.40 → 3.41 s |
+| Cohere Transcribe 2 Nano `q8_0` | AVX-512 VNNI | 0.41 → 0.29 s | 1.03 → 0.88 s |
+| Cohere Transcribe 2 Nano `q8_0` | AVX-VNNI | 0.43 → 0.29 s | 1.22 → 0.93 s |
+
+The same comparison for five more models, plain and packed; each now takes the better one:
+
+| `q8_0` | AVX2, 2.5 s | AVX2, 15.5 s | AVX-512 VNNI, 2.5 s | AVX-512 VNNI, 15.5 s |
+|---|---:|---:|---:|---:|
+| Nemotron 3.5 streaming 0.6B | 0.91, 0.91 s | 1.93, 1.81 s | 0.58, 0.68 s | 0.91, 1.05 s |
+| Dolphin dialect small | 0.73, 0.79 s | 2.12, 1.93 s | 0.52, 0.61 s | 1.24, 1.42 s |
+| GigaAM v3 CTC | 0.27, 0.28 s | 1.38, 1.03 s | 0.12, 0.19 s | 0.38, 0.55 s |
+| OmniASR CTC 300M v2 | 1.17, 1.04 s | 3.89, 3.03 s | 0.58, 0.70 s | 1.89, 2.19 s |
+| Voice isolator | 7.6, 5.1 s | not measured | 2.8, 3.0 s | not measured |
+
+And four that had always packed:
+
+| plain, packed | AVX2, 2.5 s | AVX2, 15.5 s | AVX-512 VNNI, 2.5 s | AVX-512 VNNI, 15.5 s |
+|---|---:|---:|---:|---:|
+| Granite Speech 4.0 1B `q4_k` | 3.51, 2.65 s | 12.0, 9.3 s | 1.85, 2.34 s | 6.2, 7.1 s |
+| Granite Speech 4.1 NAR `q4_k-mini` | 2.32, 2.16 s | 9.0, 6.9 s | 1.40, 1.74 s | 5.0, 5.0 s |
+| Gemma 4 E2B `q4_k` | 2.00, 2.08 s | 6.9, 6.7 s | 1.69, 2.13 s | 5.7, 5.6 s |
+| Sidon `q8_0`, the transformer | not measured alone | | | 0.85, 0.95 s |
+
+- Cohere Transcribe 2, Nemotron and Dolphin had always packed, too, the others above never without AMX. Canary, the CTC aligner and the first Cohere Transcribe use the same function;
+  not measured on AVX2 with these formats.
+- The 30 to 60 ms more for a short clip with AVX2 are spent once per start.
+- Errors in 1,083 words, clean and with noise, AVX2: Parakeet 145 before and 144 now, wav2vec2 264 and 264. GigaAM on 40 Russian
+  FLEURS clips (742 words): 42 with plain and 41 with packed weights. Granite Speech with
+  VNNI: 149 and 149 in 1,083 words.
+- `--separate --sep-output-dir` creates the folder, and says so before the separation if it cannot. Mel-Band RoFormer and HTDemucs now
+  return an error, like the other models, if no file could be written.
+- Not for speech synthesis: Qwen3-TTS computes one vector at a time and stays faster with packed weights, with VNNI too (54 to 64 instead of
+  64 to 74 ms per frame). Qwen3-ASR 0.6B `q4_k`: no difference.
+- Q5_K and Q6_K need no conversion to Q8_0: ggml's tiled products are about as fast (3.2 ms with AVX2, 1.8 with VNNI).
+
+## 2026-12-28 — The `granite5` check no longer depends on the runner's CPU
+
+The `q4_k` prompt logits had a norm ratio of 1.0127 (limit 1.01) on runners with AVX-512 VNNI and 1.0058 on those with AVX2, so the same commit
+passed or failed by chance, `main` included. Same transcript on both; single `q4_K` and `q8_0` products are equally close to the exact result and differ
+by at most 2e-7 between the two. The job now always uses the AVX2 kernels (`GGML_REPACK_X86_LEVEL=0`). The limits are unchanged; with this model
+the VNNI kernels are no longer checked against them.
+
+## 2026-12-28 — wav2vec2 with packed matrices on a CPU: `q5_0` in 1.6 instead of 3.8 s
+
+15.5 s of speech, `wav2vec2-large-xlsr-53-english`, 4 vCPUs with AMX; 2.5 s of speech: 0.41 instead of 0.71 s. `q4_k`: 1.8 instead of 2.0 s, and the same
+as before for 2.5 s. Same texts. The path of the next entry; HuBERT and data2vec load the same way.
+
+## 2026-12-28 — Q5 files of Cohere Transcribe, Parakeet, Canary and the CTC aligner: half the time on a CPU
+
+As in Whisper (next entry), the `q5_0` and `q5_1` matrices become Q8_0 while loading, now in the shared loader. Canary and the aligner had no packed
+weights before, Parakeet only in the feed-forward part. Whole command, 15.5 s of speech, 4 vCPUs with AMX:
+
+| | before | after |
+|---|---:|---:|
+| Cohere Transcribe 2, `q5_0` | 3.5 s | 1.5 s |
+| Cohere Transcribe 2 Nano, `q5_0` | 1.18 s | 0.61 s |
+| Canary 1B v2, `q5_0` | 1.9 s | 0.94 s |
+| Parakeet TDT 0.6B v3, `q5_0` | 1.1 s | 0.49 s |
+| Canary CTC aligner, `q5_0` | 1.6 s | 0.6 s |
+
+- With AVX2 only, 40 % less for the last four: Nano 1.6 → 0.98 s, Canary 2.65 → 1.6, Parakeet 1.85 → 1.02, the aligner 1.47 → 0.92 with a shorter text.
+- Granite Speech 4.0 1B, `q5_0`, language model included: 27.7 → 19.5 s for 62 s of speech, 7.1 → 5.9 s for 15.5 s, 1.8 → 1.6 s for 2.5 s. A
+  generated token takes 5 to 18 % longer, because more memory is read; the prompt gains far more. 2.9 instead of 2.2 GB. The 8B files were not measured.
+- 2.5 s of speech take as long as before with AMX. With AVX2 only it is 50 to 80 ms more, once per start: 0.31 → 0.39 s for Nano,
+  0.57 → 0.64 for Canary. The texts are the same; one word of 53 ends 80 ms later in the aligner. Canary's Q4_K file, whose encoder is
+  packed now, too, sets one comma more.
+- **Loading**: one thread converts and packs a matrix, several matrices at once. With all threads on one matrix, as before, the
+  threads that had just packed one still spun and took the cores from the conversion: 500 instead of 110 ms for Nano. Whisper converts with
+  one thread for the same reason: large-v3-turbo loads in 345 instead of 670 ms.
+- q, k and v of FastConformer are merged after loading. The merged matrix goes into the packed layout; the three stay plain.
+- Without AMX only Q5 matrices are packed. The entry above changes that.
+- Tried without a gain: huge pages for the packed weights.
 
 ## 2026-12-28 — Qwen3-TTS's codec with fast convolutions; vector versions of tanh, ELU and softplus were not worth it
 

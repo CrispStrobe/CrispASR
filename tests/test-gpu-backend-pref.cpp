@@ -83,6 +83,11 @@ TEST_CASE("gpu-backend-pref: empty pref still returns a backend", "[unit]") {
 
 namespace {
 
+#if defined(__linux__)
+// ggml's own threads (Linux) compute with fewer while the machine is busy. Read at the first backend.
+[[maybe_unused]] const int exact_threads = setenv("GGML_CPU_TEAM_ADAPT", "0", 1);
+#endif
+
 // How many threads `b` really computes with, asked from inside a graph.
 int threads_of(ggml_backend_t b) {
     ggml_init_params ip = {ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true};

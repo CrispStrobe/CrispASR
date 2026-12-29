@@ -639,8 +639,8 @@ static bool nemotron_load_model(nemotron_model& model, nemotron_vocab& vocab,
         return t.find(".ff1.") != std::string::npos || t.find(".ff2.") != std::string::npos ||
                t.find(".attn.") != std::string::npos || t.find(".conv.pw") != std::string::npos;
     };
-    if (!core_gguf::load_weights_repack(path, backend, is_matrix, nullptr, "nemotron", wl, nullptr,
-                                        /*prefer_amx=*/true)) {
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, is_matrix, nullptr, "nemotron", wl, nullptr,
+                                                  /*on_others=*/true)) {
         return false;
     }
     model.ctx = wl.ctx;

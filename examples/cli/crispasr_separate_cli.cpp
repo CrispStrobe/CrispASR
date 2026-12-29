@@ -17,8 +17,10 @@
 #include "voice_isolator.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -72,6 +74,15 @@ int crispasr_run_separate(const whisper_params& params) {
     if (params.fname_inp.empty()) {
         fprintf(stderr, "crispasr: --separate needs an input file (-f)\n");
         return 2;
+    }
+    if (!params.sep_output_dir.empty()) {
+        // Before the separation, which can take minutes
+        std::error_code ec;
+        std::filesystem::create_directories(params.sep_output_dir, ec);
+        if (!std::filesystem::is_directory(params.sep_output_dir, ec)) {
+            fprintf(stderr, "crispasr: error: cannot create the folder '%s'\n", params.sep_output_dir.c_str());
+            return 1;
+        }
     }
     // Resolve the model. A separation model must be named/pathed or auto-
     // resolved via a separation backend key (--backend htdemucs|mel-band-roformer).
@@ -296,7 +307,8 @@ int crispasr_run_separate(const whisper_params& params) {
             v.sample_rate = r->sample_rate;
             v.sources = r->sources;
             v.source_names = r->source_names;
-            write_stems(v, fname, params);
+            if (write_stems(v, fname, params) == 0)
+                rc = 1;
             mel_band_roformer_result_free(r);
             mel_band_roformer_free(ctx);
 
@@ -336,7 +348,8 @@ int crispasr_run_separate(const whisper_params& params) {
             v.sample_rate = r->sample_rate;
             v.sources = r->sources;
             v.source_names = r->source_names;
-            write_stems(v, fname, params);
+            if (write_stems(v, fname, params) == 0)
+                rc = 1;
             htdemucs_result_free(r);
             htdemucs_free(ctx);
 

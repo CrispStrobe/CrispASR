@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 import zipfile
 
@@ -227,14 +229,122 @@ def folio(work, sha):
         checked([dart, 'analyze', path], cwd=package)
 
 
+def check_folio_readings(text, baseline, reviewed, helper):
+    """Match Folio's words to the actual UTF-8 helper reply on the Arabic fixtures."""
+    def nfc(value):
+        return unicodedata.normalize('NFC', value)
+
+    require(helper['language'] == 'ar' and MARKS.sub('', helper['text']) == MARKS.sub('', text),
+            'Helper changed the input letters or punctuation')
+    offers = {}
+    for word in helper['words']:
+        if 'second_opinion' in word:
+            span = tuple(word['input'])
+            suggestion = word['second_opinion']
+            require(span not in offers and suggestion in word['readings'] and suggestion != word['text'],
+                    'Unexpected helper alternative')
+            offers[span] = nfc(suggestion)
+
+    reviewed = copy.deepcopy(reviewed)
+    require(reviewed['language'] == 'ar' and len(reviewed['passages']) == 1, 'Expected one Arabic passage')
+    passage = reviewed['passages'][0]
+    require(MARKS.sub('', passage['text']) == MARKS.sub('', text), 'Folio changed the input content')
+    source = list(re.finditer(r'[\u0621-\u063a\u0641-\u0652\u0670\u0671]+', text))
+    require(source and len(source) == len(passage['words']), 'Unexpected Folio word alignment')
+    shown = []
+    matched = set()
+    for match, word in zip(source, passage['words'], strict=True):
+        span = len(text[:match.start()].encode()), len(match[0].encode())
+        require(MARKS.sub('', word['text']) == MARKS.sub('', match[0]), 'Folio changed a source word')
+        if MARKS.search(match[0]):
+            require(word['text'] == match[0] and span not in offers, 'An edition reading changed')
+        if span in offers:
+            matched.add(span)
+            require(MARKS.sub('', offers[span]) == match[0], 'Helper changed a source word')
+        if 'second_opinion' not in word:
+            continue
+        opinion = word.pop('second_opinion')
+        require(span in offers and nfc(opinion) == offers[span], 'Folio suggestion differs from its helper span')
+        require(word['marks'] == 'modelled' and 'edition' not in word and word.get('doubtful') is True
+                and nfc(opinion) != nfc(word['text']) and opinion in [r['text'] for r in word.get('other', [])],
+                'Expected a displayed doubtful model alternative')
+        shown.append({'input': list(span), 'opinion': opinion})
+    require(matched == offers.keys(), 'Unaligned helper offer')
+    require(reviewed == baseline, 'Folio changed its baseline response')
+    return {'native_offers': len(offers), 'shown': shown, 'abstained': len(offers) - len(shown),
+            'baseline_preserved': True}
+
+
+def folio_cli(work):
+    """Run the actual Dart entry point with a checked native marker and trace its helper."""
+    build = work / 'build'
+    checked(['cmake', '--build', build, '--parallel', CPUS, '--target', 'crispembed-shared'])
+    cli, = (p for p in build.rglob('crispembed') if p.is_file() and os.access(p, os.X_OK))
+    library, = (p for p in build.rglob('libcrispembed.so') if p.is_file())
+    models = work / 'folio-library' / 'models'
+    models.mkdir(parents=True)
+    for name, model in [('ichkil', 'marks-arabic'), ('tashkeel', 'marks-tashkeel')]:
+        shutil.copyfile(work / MODELS[name][2], models / (model + '.gguf'))
+    repo = work / 'CrispFolio'
+    package = repo / 'packages/folio_tools'
+    dart = work / 'dart-sdk/bin/dart'
+    # Use the same library lookup as FolderLibrary.mark, in the same process.
+    entry = work / 'checked_folio.dart'
+    entry.write_text("""
+import 'dart:ffi';
+import 'dart:io';
+import 'package:folio_translate/native.dart' show NativeMarker, nativeLibrary;
+import '%s' as cli;
+Future<void> main(List<String> args) async {
+  final lib = nativeLibrary('crispembed');
+  if (lib == null || lib != Platform.environment['CRISPEMBED_LIBRARY'] ||
+      !NativeMarker.isIn(lib) ||
+      !DynamicLibrary.open(lib).providesSymbol('crispembed_diacritizer_read_words')) {
+    throw StateError('Expected the native CrispEmbed word reader');
+  }
+  await cli.main(args);
+}
+""" % (package / 'bin/folio.dart').as_uri())
+    trace = work / 'helper-trace.json'
+    helper = work / 'trace-helper'
+    helper.write_text("""#!/usr/bin/env python3
+import json, os, subprocess, sys
+data = sys.stdin.buffer.read()
+reply = subprocess.check_output([os.environ['REAL_CLI'], *sys.argv[1:]], input=data, timeout=50)
+with open(os.environ['HELPER_TRACE'], 'x') as out:
+    json.dump([data.decode(), json.loads(reply)], out)
+sys.stdout.buffer.write(reply)
+""")
+    helper.chmod(0o700)
+    env = dict(os.environ, FOLIO_HOME=str(models.parent), CRISPEMBED_EXECUTABLE=str(helper),
+               REAL_CLI=str(cli), HELPER_TRACE=str(trace), CRISPEMBED_LIBRARY=str(library),
+               CRISPEMBED_DIACRITIZER_SECOND_OPINION='1')
+    command = [dart, f'--packages={repo / ".dart_tool/package_config.json"}', entry,
+               'marks', '--json', '--model=marks-arabic']
+    receipts = []
+    for label, text in [('knowledge', 'طلب الطالب العلم في المدرسة.'), ('protected', 'قَال محمد، عَلَم وعلم.')]:
+        baseline = json.loads(capture([*command, text], cwd=package, env=env))
+        require(not trace.exists(), 'Folio baseline unexpectedly ran the helper')
+        reviewed = json.loads(capture([*command, '--second-opinion=yes', text], cwd=package, env=env))
+        require(trace.is_file(), 'Folio did not call the helper')
+        original, reply = json.loads(trace.read_text())
+        trace.unlink()
+        require(original == text, 'Folio changed the helper input')
+        receipts.append(dict(case=label, **check_folio_readings(text, baseline, reviewed, reply)))
+    require(receipts[0]['native_offers'] > 0, 'No native offer on the known positive grammar fixture')
+    return {'cli_sha256': digest(cli), 'library_sha256': digest(library), 'cases': receipts}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--embed-source', required=True, help='Full CrispStrobe/CrispEmbed commit')
     parser.add_argument('--folio-source', help='Full CrispStrobe/CrispFolio commit for the focused Dart tests')
+    parser.add_argument('--folio-cli', action='store_true', help='Check Folio CLI output against its actual native helper')
     parser.add_argument('--training-source', help='Full CrispStrobe/CrispEmbed commit for training input controls')
     parser.add_argument('--reader-cases', action='store_true', help='Compare the pinned reader control passages')
     parser.add_argument('--bundle', type=Path, help='Mounted Kaggle input with exact source and model files')
     args = parser.parse_args()
+    require(not args.folio_cli or args.folio_source, '--folio-cli requires --folio-source')
     for sha in (args.embed_source, args.folio_source, args.training_source):
         require(sha is None or re.fullmatch(r'[0-9a-f]{40}', sha), 'Use full commit SHAs')
     kaggle = Path('/kaggle/input').is_dir() and bool(os.environ.get('KAGGLE_KERNEL_RUN_TYPE'))
@@ -252,7 +362,12 @@ def main():
     if args.folio_source:
         steps.append(('folio', args.folio_source, lambda: folio(work, args.folio_source)))
     steps.insert(0, ('native', args.embed_source, lambda: native(work, args)))
+    if args.folio_cli:
+        steps.append(('folio_cli', args.folio_source, lambda: folio_cli(work)))
     for label, sha, run in steps:
+        if label == 'folio_cli' and any(report[key]['status'] != 'PASS' for key in ('native', 'folio')):
+            report[label] = {'source': sha, 'status': 'UNRUN', 'reason': 'Native or Dart prerequisite failed'}
+            continue
         try:
             report[label] = {'source': sha, 'status': 'PASS', 'result': run()}
         except Exception as error:

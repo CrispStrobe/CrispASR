@@ -10,10 +10,11 @@ import tarfile
 import types
 
 
+# Keep the Git tarballs opaque during upload. Kaggle expands .tar.gz files.
 EXPECTED = {
     'arabic-q8_0.gguf': '9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae',
-    'embed-candidate.tar.gz': '41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4',
-    'ggml-cpu-source.tar.gz': 'c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169',
+    'embed-candidate.bin': '41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4',
+    'ggml-cpu-source.bin': 'c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169',
     'ichkil-q8_0.gguf': '58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd',
     'nahw.jsonl': 'eb03d8c4be104aa807205b25083b1e06c9e71c2c01ca6ca523439fd07737f0bb',
     'qatr.csv': 'f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f',
@@ -22,6 +23,7 @@ SOURCE = 'ab59f40cc0e70d8100cea07c18d3c5cf1e30d556'
 GGML = '1954f130d2ba20a40cd026b321edb61603b67906'
 READER_TEXT = None
 CONTRACT_TEXT = None
+FOLLOWUP = False
 
 # Thin entry point for the standalone library. The source-owned parser,
 # inference, selector and JSON code compile directly from the pinned input.
@@ -81,12 +83,12 @@ def extract(archive, target, revision):
         package.extractall(target, filter='data')
 
 
-def run():
+def build_native():
     root = Path('/kaggle/input')
     output = Path('/kaggle/working')
     require(root.is_dir() and output.is_dir() and os.environ.get('KAGGLE_KERNEL_RUN_TYPE'),
             'This job runs on Kaggle CPU')
-    markers = list(root.rglob('embed-candidate.tar.gz'))
+    markers = list(root.rglob('embed-candidate.bin'))
     require(len(markers) == 1, 'Expected one pinned Arabic validation dataset')
     mount = markers[0].parent
     for name, expected in EXPECTED.items():
@@ -99,8 +101,8 @@ def run():
     work = Path('/kaggle/temp/crisp-arabic-reader')
     source = work / 'source'
     source.mkdir(parents=True, exist_ok=False)
-    extract(mount / 'embed-candidate.tar.gz', source, SOURCE)
-    extract(mount / 'ggml-cpu-source.tar.gz', source / 'ggml', GGML)
+    extract(mount / 'embed-candidate.bin', source, SOURCE)
+    extract(mount / 'ggml-cpu-source.bin', source / 'ggml', GGML)
     standalone = source / 'tools/diacritics'
     (standalone / 'reader_dispatch.cpp').write_text(DISPATCH)
     with (standalone / 'CMakeLists.txt').open('a') as buildfile:
@@ -117,23 +119,28 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
     command('cmake', '--build', build, '--parallel', '2', '--target', 'reader-cli', 'test-diacritizer')
     command(build / 'test-diacritizer', timeout=60)
     cli = build / 'reader-cli'
+    return mount, output, cli
+
+
+def run():
+    mount, output, cli = build_native()
     baseline = mount / 'ichkil-q8_0.gguf'
     secondary = mount / 'arabic-q8_0.gguf'
     contract = load('native_contract', CONTRACT_TEXT)
     reader = load('reader_cases', READER_TEXT)
-    probes = contract.operators(cli, baseline, secondary)
+    speech = (mount / 'nahw.jsonl').read_bytes()
+    panels = reader.speech_panels(speech)
+    groups = reader.speech_groups(speech)
+    probes = [] if FOLLOWUP else contract.operators(cli, baseline, secondary)
     controls = []
-    for ref, text in reader.qatr_passages((mount / 'qatr.csv').read_bytes()).items():
+    passages = {} if FOLLOWUP else reader.qatr_passages((mount / 'qatr.csv').read_bytes())
+    for ref, text in passages.items():
         one, two, marked, _ = contract.compare_readings(cli, baseline, secondary, text)
-        preserves = {name: reader.unchanged_marked_words(text, values['text'])
-                     for name, values in (('ichkil', one), ('tashkeel', two))}
-        require(all(total > 0 and total == count for total, count in preserves.values()),
-                f'Whole-word protection failed for Qaṭr {ref}')
+        protection = reader.protection_control(ref, text, {'ichkil': one['text'], 'tashkeel': two['text']})
         offered = reader.offered_readings(text, marked)
-        controls.append({'ref': ref, 'protected_total_and_unchanged': preserves, 'suggestions': len(offered),
-                         'offered': offered})
-    domains = {'grammar_fixture': reader.grammar_cases(),
-               'speech_agreement': reader.speech_cases((mount / 'nahw.jsonl').read_bytes())}
+        controls.append({'ref': ref, **protection, 'suggestions': len(offered), 'offered': offered})
+    pilot = panels.pop('pilot')
+    domains = panels if FOLLOWUP else {'grammar_fixture': reader.grammar_cases(), 'speech_agreement': pilot}
     comparison = {}
     for domain, cases in domains.items():
         results = []
@@ -143,14 +150,17 @@ target_link_libraries(reader-cli PRIVATE crispembed-diacritizer)
             offered = reader.offered_readings(text, marked, gold)
             effect, changes = reader.suggestion_effect(text, one['text'], preview, gold)
             methods = {'ichkil': one['text'], 'tashkeel': two['text'], 'suggestions_preview': preview}
+            extra = {'exact': reader.exact_speech_words(groups[text], methods)} if FOLLOWUP else {}
             results.append({'ref': ref, 'suggestions': len(offered), 'offered': offered,
                             'scores': {name: reader.scores(text, value, gold) for name, value in methods.items()},
-                            'suggestion_effect': effect, 'scored_mark_changes': changes})
+                            'suggestion_effect': effect, 'scored_mark_changes': changes, **extra})
         comparison[domain] = results
     receipt = {'source': SOURCE, 'ggml': GGML, 'inputs': EXPECTED, 'probes': probes, 'qatr': controls,
                'comparison': comparison, 'scope': 'Standalone native dispatch and real models. Full CLI and Folio are separate.'}
+    if FOLLOWUP:
+        receipt['excluded_pilot'] = [ref for ref, _, _ in pilot]
     (output / 'arabic-reader-native.json').write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + '\n')
-    print(json.dumps(receipt, ensure_ascii=False), flush=True)
+    print({name: len(rows) for name, rows in comparison.items()}, flush=True)
 
 
 if __name__ == '__main__':

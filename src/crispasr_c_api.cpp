@@ -6813,6 +6813,10 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                                                   const char* language) {
     const std::string lang = (language && *language) ? language : "en";
     const bool lang_set = (language && *language);
+    // The language of the call wins over that of the session. Empty if neither names one, or for "auto".
+    std::string source_lang = lang_set ? lang : s->source_language;
+    if (source_lang == "auto")
+        source_lang.clear();
 
     // §5.26.2 — Hotword injection for LLM backends. Temporarily prepend
     // the hotword phrasing to s->ask so every LLM dispatch path picks it
@@ -7469,11 +7473,11 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         // Dolphin's language is two-level: "zh" (region predicted) or "zh-SICHUAN"
         // (both forced); empty lets the decoder predict both, as upstream does.
         std::string lang, region;
-        if (!s->source_language.empty() && s->source_language != "auto") {
-            const size_t dash = s->source_language.find('-');
-            lang = s->source_language.substr(0, dash);
+        if (!source_lang.empty()) {
+            const size_t dash = source_lang.find('-');
+            lang = source_lang.substr(0, dash);
             if (dash != std::string::npos)
-                region = s->source_language.substr(dash + 1);
+                region = source_lang.substr(dash + 1);
         }
         dolphin_result* dr =
             dolphin_transcribe_ex(s->dolphin_ctx, pcm, n_samples, lang.empty() ? nullptr : lang.c_str(),
@@ -7493,8 +7497,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
 #endif
 #ifdef CA_HAVE_NEMOTRON
     if (s->backend == "nemotron" && s->nemotron_ctx) {
-        if (lang_set)
-            nemotron_set_language(s->nemotron_ctx, lang.c_str());
+        nemotron_set_language(s->nemotron_ctx, source_lang.empty() ? "auto" : source_lang.c_str());
         nemotron_result* nr = nemotron_transcribe_ex(s->nemotron_ctx, pcm, n_samples, 0);
         if (!nr) {
             delete r;
@@ -7664,8 +7667,8 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         const char* lfm2_prompt = nullptr;
         if (!s->ask.empty())
             lfm2_prompt = s->ask.c_str();
-        else if (lang_set)
-            lfm2_prompt = lang.c_str();
+        else if (!source_lang.empty())
+            lfm2_prompt = source_lang.c_str();
         char* text = lfm2_audio_transcribe(s->lfm2_audio_ctx, pcm, n_samples, lfm2_prompt, 0);
         if (!text) {
             delete r;
@@ -8907,7 +8910,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (s->beam_size_explicit) {
             omniasr_set_beam_size((omniasr_context*)s->omniasr_ctx, s->beam_size);
         }
-        omniasr_set_ctc_language((omniasr_context*)s->omniasr_ctx, s->source_language.c_str());
+        omniasr_set_language((omniasr_context*)s->omniasr_ctx, source_lang.c_str());
         // LLM variant produces per-token probs; CTC variant returns nullptr
         // here — fall through to the plain-text path below.
         omniasr_result* oar = omniasr_transcribe_with_probs((omniasr_context*)s->omniasr_ctx, pcm, n_samples);
@@ -8979,8 +8982,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (!text && s->backend == "funasr" && s->funasr_ctx) {
             if (s->beam_size_explicit)
                 funasr_set_beam_size(s->funasr_ctx, s->beam_size);
-            if (!s->source_language.empty())
-                funasr_set_language(s->funasr_ctx, s->source_language.c_str());
+            funasr_set_language(s->funasr_ctx, source_lang.c_str());
             funasr_set_max_new_tokens(s->funasr_ctx, s->max_new_tokens); // #292
             text = funasr_transcribe(s->funasr_ctx, pcm, n_samples);
             need_free = true;
@@ -9016,8 +9018,8 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                 sensevoice_set_beam_size(s->sensevoice_ctx, s->beam_size, /*gamma=*/2.3f);
             else if (s->beam_size_explicit)
                 sensevoice_set_beam_size(s->sensevoice_ctx, 1, /*gamma=*/0.0f);
-            const char* lang = s->source_language.empty() ? nullptr : s->source_language.c_str();
-            text = sensevoice_transcribe(s->sensevoice_ctx, pcm, n_samples, lang, /*use_itn=*/true);
+            text = sensevoice_transcribe(s->sensevoice_ctx, pcm, n_samples,
+                                         source_lang.empty() ? nullptr : source_lang.c_str(), /*use_itn=*/true);
             need_free = true;
         }
 #endif
@@ -9222,7 +9224,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                 moss_diarize_set_ask(s->moss_diarize_ctx, nullptr);
             }
             // #292: forward the session's max_new_tokens (crispasr_session_set_max_new_tokens).
-            // <= 0 keeps the backend's 1024 default, matching the CLI adapter.
+            // <= 0: the limit follows the length of the recording, as in the CLI adapter.
             moss_diarize_set_max_new_tokens(s->moss_diarize_ctx, s->max_new_tokens);
             // #564: beam width and sampling, matching the CLI adapter.
             moss_diarize_set_beam_size(s->moss_diarize_ctx, s->beam_size);

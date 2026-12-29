@@ -276,8 +276,8 @@ static bool load_model(sidon_model& m, const char* path, ggml_backend_t backend,
         const auto has = [&](const char* s) { return n.find(s) != std::string::npos; };
         return has("predictor.encoder.layers.") && (has("_dense.weight") || has(".self_attn.linear_"));
     };
-    if (!core_gguf::load_weights_repack(path, backend, only_multiplied, nullptr, "sidon", wl, nullptr,
-                                        /*prefer_amx=*/true))
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, only_multiplied, nullptr, "sidon", wl, nullptr,
+                                                  /*on_others=*/true))
         return false;
     m.ctx = wl.ctx;
     m.buf = wl.buf;

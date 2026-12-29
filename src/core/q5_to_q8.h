@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "core/env_gate.h"
 #include "core/ggml_cpu_backend.h"
 #include "core/parallel_for.h"
 #include "ggml.h"
@@ -19,6 +20,17 @@ namespace core_q5 {
 
 inline bool is_q5(ggml_type type) {
     return type == GGML_TYPE_Q5_0 || type == GGML_TYPE_Q5_1;
+}
+
+// Whether matrices are converted while loading, where ggml can pack Q8_0. Q8_0 takes half as much memory again, which
+// browsers and other 32-bit programs may not have.
+inline bool convert_on_load() {
+#ifdef __APPLE__
+    // Accelerate computes the Q5 matrices there, and which of the two is faster is not known yet.
+    return core_env::on("CRISPASR_Q5_AS_Q8");
+#else
+    return sizeof(void*) > 4 && !core_env::explicitly_off("CRISPASR_Q5_AS_Q8");
+#endif
 }
 
 // The fifth bits of eight values, as the bytes `set` and `clear`.
