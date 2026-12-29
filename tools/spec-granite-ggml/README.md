@@ -120,3 +120,14 @@ narrows coverage. `--unpacked` and `--timing-only` are explicitly diagnostic,
 not packed stage qualification. No mode or timing ratio is accepted as
 production parity. Results and blocked packed trials are recorded in the
 [depthwise receipt](../../docs/validation/spec-granite-depthwise-20261229.md).
+
+## Granite Speech 5.0 2B: small real first-layer ISA diagnostic
+
+`granite5_first_layer_ab.py --help` uses the pinned regression fixture
+and exact 8-MiB GGUF header prefix, verifies four tensor offsets and
+SHA-256 hashes, and optionally acquires just the required byte ranges
+with `--acquire`. With a dispatched baseline AVX2 build it exercises
+the real first-layer prompt norm and Q/K/V projections at both dispatch
+ceilings. Local tensor slices and fixtures must not be checked in.
+The [receipt](../../docs/validation/granite5-real-first-layer-20261229.md)
+is independent of TurboCTC and does not qualify the full 2B model.

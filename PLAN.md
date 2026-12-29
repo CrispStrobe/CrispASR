@@ -379,6 +379,12 @@ limits. This is a different model from the Granite TurboCTC SPEC-08 draft.
   replacing the unperturbed gate. No VNNI acceptance or production speed
   claim until a matched native replay passes. Use one targeted free CPU
   job when a matching worker is available.
+  [First-layer real-weight diagnostic](docs/validation/granite5-real-first-layer-20261229.md):
+  1,242,624/1,242,624 bit-identical native normalized prompt/Q/K/V values
+  across AVX2/VNNI ceilings, actual pinned Q4_K weights and 129-row
+  regression prompt; F16-to-Q8 approximation is identical across levels.
+  First-layer projection alone does not reproduce the discrepancy; isolate
+  later stages on a matching full-model worker. No weights redistributed.
 
 **2026-12-29 integration repair (claimed).** Fold the already published SPEC-06/07/08
 follow-up into the red #809 integration (contains #812), rather than launch

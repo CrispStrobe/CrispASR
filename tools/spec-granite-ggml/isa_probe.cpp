@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
@@ -114,10 +116,104 @@ void run(const std::filesystem::path& out) {
         }
     }
 }
+
+template <typename T>
+std::vector<T> read_exact(const std::filesystem::path& path, size_t count) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    require(in && in.tellg() == std::streamoff(count * sizeof(T)), "incorrect pinned tensor slice size");
+    std::vector<T> values(count);
+    in.seekg(0);
+    require(bool(in.read(reinterpret_cast<char*>(values.data()), count * sizeof(T))), "tensor slice read failed");
+    return values;
+}
+
+void write_values(const std::filesystem::path& path, const Floats& values) {
+    require(std::all_of(values.begin(), values.end(), [](float x) { return std::isfinite(x); }), "nonfinite projection");
+    std::ofstream out(path, std::ios::binary);
+    require(bool(out.write(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(float))) &&
+                bool(out.flush()), "write projection");
+}
+
+// Exact first-layer input preparation from core/granite_llm.h, including
+// the pinned model's embedding multiplier and RMS-normalization weights.
+// This is a fixed prompted first-layer projection, not a decoder replay.
+Floats normalize(ggml_backend_t cpu, const Floats& embeds, const Floats& norm) {
+    Context c{ggml_init({ggml_tensor_overhead() * 8 + ggml_graph_overhead(), nullptr, true})};
+    require(c.value != nullptr, "norm graph metadata");
+    auto* e = ggml_new_tensor_2d(c.value, GGML_TYPE_F32, 2048, 129);
+    auto* w = ggml_new_tensor_1d(c.value, GGML_TYPE_F32, 2048);
+    auto* x = ggml_mul(c.value, ggml_rms_norm(c.value, ggml_scale(c.value, e, 12.0f), 1e-5f), w);
+    auto* graph = ggml_new_graph(c.value);
+    ggml_build_forward_expand(graph, x);
+    Buffer b{ggml_backend_alloc_ctx_tensors(c.value, cpu)};
+    require(b.value != nullptr, "norm graph allocation");
+    ggml_backend_tensor_set(e, embeds.data(), 0, ggml_nbytes(e));
+    ggml_backend_tensor_set(w, norm.data(), 0, ggml_nbytes(w));
+    require(ggml_backend_graph_compute(cpu, graph) == GGML_STATUS_SUCCESS, "norm graph compute");
+    Floats result(2048 * 129);
+    ggml_backend_tensor_get(x, result.data(), 0, ggml_nbytes(x));
+    return result;
+}
+
+void real_first_layer(const std::filesystem::path& input, const std::filesystem::path& out) {
+    constexpr int k = 2048, prompt = 129;
+    Backend backend{ggml_backend_cpu_init()};
+    require(backend.value != nullptr, "CPU backend");
+    ggml_backend_cpu_set_n_threads(backend.value, 4);
+    auto dev = ggml_backend_get_device(backend.value);
+    auto extras = (ggml_backend_dev_get_extra_bufts_t)ggml_backend_reg_get_proc_address(
+        ggml_backend_dev_backend_reg(dev), "ggml_backend_dev_get_extra_bufts");
+    ggml_backend_buffer_type_t pack = nullptr;
+    for (auto bs = extras ? extras(dev) : nullptr; bs && *bs; ++bs)
+        if (std::strcmp(ggml_backend_buft_name(*bs), "CPU_REPACK") == 0) pack = *bs;
+    require(pack != nullptr, "CPU_REPACK unavailable");
+    const auto embeds = read_exact<float>(input / "embeds.f32", k * prompt);
+    const auto norm = read_exact<float>(input / "blk.0.attn_norm.weight.bin", k);
+    const auto x = normalize(backend.value, embeds, norm);
+    write_values(out / "norm.f32", x);
+    for (const char* proj : {"q", "k", "v"}) {
+        const int n = std::strcmp(proj, "q") == 0 ? 2048 : 512;
+        const auto original = std::strcmp(proj, "v") == 0 ? GGML_TYPE_F16 : GGML_TYPE_Q4_K;
+        auto raw = read_exact<uint8_t>(input / (std::string("blk.0.attn_") + proj + ".weight.bin"),
+                                       ggml_row_size(original, k) * n);
+        for (auto type : {original, GGML_TYPE_Q8_0}) {
+            if (type == GGML_TYPE_Q8_0 && original != GGML_TYPE_F16) continue;
+            std::vector<uint8_t> weights = raw;
+            if (type == GGML_TYPE_Q8_0) {
+                // Same F16 -> F32 -> Q8_0 SIMD row conversion as
+                // core_gguf::quantize_matrices_q8, without loading the model.
+                weights.resize(ggml_row_size(type, k) * n);
+                Floats row(k);
+                auto convert = ggml_get_type_traits_cpu(type)->from_float;
+                require(convert != nullptr, "missing native row conversion");
+                ggml_quantize_init(type);
+                for (int j = 0; j < n; ++j) {
+                    ggml_fp16_to_fp32_row(reinterpret_cast<const ggml_fp16_t*>(raw.data()) + j * k, row.data(), k);
+                    convert(row.data(), weights.data() + j * ggml_row_size(type, k), k);
+                }
+            }
+            for (int rows : {1, 4, 13, 129}) {
+                // Preserve the actual last prompt row while exercising both
+                // matrix-vector and larger prefill shapes.
+                Floats tail(x.end() - rows * k, x.end());
+                for (bool packed : {false, true}) {
+                    if (packed && type == GGML_TYPE_F16) continue;
+                    auto y = matmul(backend.value, packed ? pack : ggml_backend_cpu_buffer_type(),
+                                    type, k, n, rows, weights, tail);
+                    const auto name = std::string(proj) + "-" + ggml_type_name(type) + "-" +
+                                      std::to_string(rows) + (packed ? "-pack" : "-plain");
+                    write_values(out / (name + ".f32"), y);
+                    std::printf("%s %zu values\n", name.c_str(), y.size());
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 3 && argc != 4) return 2;
     try {
 #if defined(__x86_64__) && !defined(_MSC_VER)
         // Same CPUID/XGETBV detector as the actual dispatch code. A ceiling
@@ -126,7 +222,8 @@ int main(int argc, char** argv) {
 #else
         require(false, "x86 ISA comparison requires x86-64");
 #endif
-        run(argv[1]);
+        if (argc == 3) run(argv[1]);
+        else real_first_layer(argv[3], argv[1]);
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "%s\n", e.what());
