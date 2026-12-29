@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 
-def pack(codec, candidate=None, engine=None, scoring=None):
+def pack(codec, candidate=None, engine=None, scoring=None, mixed=False):
     root = Path(__file__).resolve().parent
     if hashlib.sha256(codec).hexdigest() != '0833ca12dd393186b704f5b11f93393e8868ebc4596634f79bd68889dc6ac313':
         raise ValueError('Expected the pinned CrispEmbed arabic_text.py')
@@ -14,10 +14,10 @@ def pack(codec, candidate=None, engine=None, scoring=None):
     worker = (root / 'arabic_second_opinion_kaggle.py').read_text(encoding='utf-8')
     for key, name in [('CONTRACT_TEXT', 'arabic_second_opinion_remote.py'), ('READER_TEXT', 'arabic_reader_cases.py')]:
         worker = worker.replace(key+' = None', key+' = '+repr((root/name).read_text(encoding='utf-8')))
-    if candidate is None:
+    if candidate is None and not mixed:
         source = (root / 'arabic_adapt.py').read_text(encoding='utf-8')
     else:
-        if not re.fullmatch('[0-9a-f]{64}', candidate):
+        if not mixed and not re.fullmatch('[0-9a-f]{64}', candidate):
             raise ValueError('Expected the SHA-256 of the trained GGUF')
         if hashlib.sha256(engine).hexdigest() != '9b69e515b8dc7cc8614da88589f813c8ee8f8bae840f9ec6035ac2cdc2877933':
             raise ValueError('Expected the pinned engine.py')
@@ -27,7 +27,14 @@ def pack(codec, candidate=None, engine=None, scoring=None):
         source = (root / 'arabic_classical.py').read_text(encoding='utf-8')
         for key, value in [('CANDIDATE', candidate), ('ENGINE', engine.decode()), ('COMPARE', compare.decode())]:
             source = source.replace(key+' = None', key+' = '+repr(value), 1)
-    code = source.replace('TEXT = None', 'TEXT = '+repr(text)).replace('WORKER = None', 'WORKER = '+repr(worker))
+        if mixed:
+            if candidate is not None:
+                raise ValueError('Mixed training starts from the original pilot')
+            classical = source.replace('TEXT = None', 'TEXT = '+repr(text))
+            source = (root / 'arabic_adapt.py').read_text(encoding='utf-8')
+            source = source.replace('MIXED = None', 'MIXED = '+repr((root/'arabic_mixed.py').read_text()))
+            source = source.replace('CLASSICAL = None', 'CLASSICAL = '+repr(classical))
+    code = source.replace('TEXT = None', 'TEXT = '+repr(text)).replace('WORKER = None', 'WORKER = '+repr(worker), 1)
     compile(code, 'arabic-prose.py', 'exec')
     return code.encode()
 
@@ -37,11 +44,12 @@ if __name__ == '__main__':
     parser.add_argument('codec', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--classical', metavar='GGUF_SHA256', help='Pack the paired classical evaluation instead')
+    parser.add_argument('--mixed', action='store_true', help='Train with classical replay and evaluate both domains')
     args = parser.parse_args()
     train = args.codec.parent
     payload = pack(args.codec.read_bytes(), args.classical,
-                   (train.parent/'engine.py').read_bytes() if args.classical else None,
-                   (train/'eval_arabic.py').read_bytes() if args.classical else None)
+                   (train.parent/'engine.py').read_bytes() if args.classical or args.mixed else None,
+                   (train/'eval_arabic.py').read_bytes() if args.classical or args.mixed else None, mixed=args.mixed)
     with args.output.open('xb') as output:
         output.write(payload)
     print(hashlib.sha256(payload).hexdigest())

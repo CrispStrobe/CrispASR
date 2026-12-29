@@ -42,20 +42,24 @@ def main():
     worker = types.ModuleType('worker')
     exec(WORKER, worker.__dict__)
     mount, out, cli = worker.build_native()
+    trial, = Path('/kaggle/input').rglob('arabic-prose-trial.gguf')
+    worker.require(hashlib.sha256(trial.read_bytes()).hexdigest() == CANDIDATE, 'Unexpected trial weights')
+    evaluate(worker, mount, out, cli, trial, trial.parent)
+
+
+def evaluate(worker, mount, out, cli, trial, folder):
     codec = worker.load('codec', TEXT)
     engine = worker.load('engine', ENGINE)
     compare = worker.load('score', COMPARE).compare
     library, = cli.parent.rglob('libcrispembed-diacritizer.so')
-    trial, = Path('/kaggle/input').rglob('arabic-prose-trial.gguf')
-    worker.require(hashlib.sha256(trial.read_bytes()).hexdigest() == CANDIDATE, 'Unexpected trial weights')
-    report = dict(pilot=worker.EXPECTED['arabic-q8_0.gguf'], trial=CANDIDATE, works={})
+    report = dict(pilot=worker.EXPECTED['arabic-q8_0.gguf'], trial=hashlib.sha256(trial.read_bytes()).hexdigest(), works={})
     taken = set()
     models = {}
     try:
         for name, path in [('pilot', mount/'arabic-q8_0.gguf'), ('trial', trial)]:
             models[name] = engine.Diacritizer(str(library), str(path))
         for filename, (digest, expected_words) in VOLUMES.items():
-            raw = trial.with_name(filename).read_bytes()
+            raw = (folder/filename).read_bytes()
             worker.require(hashlib.sha256(raw).hexdigest() == digest, 'Edition changed')
             scores = {name: Counter() for name in models}
             changes = Counter()

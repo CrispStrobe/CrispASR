@@ -22,7 +22,7 @@ Check at least 98% native versus PyTorch decision agreement on the first twelve 
 
 ## Reproduce
 
-Use the [CrispEmbed text codec](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_text.py) from the cited commit.
+For byte-identical version 4 and 5 scripts, use CrispASR commit `ae573b5b6ce0943962e652bdffd11f965e04a96f`. Use the [CrispEmbed text codec](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_text.py) from the cited commit.
 
 ```sh
 python3 tools/validation/pack_arabic_adapt.py arabic_text.py arabic-prose.py
@@ -72,3 +72,37 @@ Version 5 completed. The [paired scores](arabic-prose-classical-20261229.json) r
 The trial corrected 4,129 words and lost 6,233. Supplied endings account for the small gain in individual marks. Internal supplied matches fell by 27. The whole-word regression rules out a general replacement even though the trial helped on modern prose.
 
 Keep Ichkil preferred and retain the original Crisp pilot. For the next training experiment, mix in classical training passages with their original supervision. Reserve separate classical development material for checkpoint selection alongside modern prose. Keep both evaluation volumes and the speech panels out of selection. Obtain fresh, independently reviewed passages before making a release decision.
+
+## Mixed continuation
+
+Version 6 starts from the original pilot. It uses the same four modern training works and adds up to 1,800 shuffled windows from al-Kāfī volume 8. The [replay code](../../tools/validation/arabic_mixed.py) retains the original pilot's targets on marked classical words, including blank slots. Unmarked words supply context. Modern supervision remains restricted to supplied vowels.
+
+Use the [CrispEmbed edition manifest](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_sources.json) and attribution for `al-kafi.csv`, `al-kafi-vol-1-book-3.csv`, `nahj-al-balagha.csv`, `sifat-al-shia.csv` and `test.csv`. The latter three serve only to exclude overlapping reports. Mount these five files alongside the previous six modern works and two classical evaluation volumes. Use the same offline native build inputs. Keep credits with all private outputs.
+
+The modern development measure counts supplied marks on Defoe. The classical measure counts exact marked words on al-Kāfī volume 1, book 3. Both use the PyTorch training graph in evaluation mode on padded batches. Classical development passages overlapping the reserved modern stream, held-out volumes or controls are excluded. The two al-Kāfī splits share a work and author, so this is a retention check within that work. The native evaluation volumes come from another author. Previous trials have already exposed their aggregate scores.
+
+Reject epochs below the original pilot on either development measure. Maximize the mean of the two accuracies among eligible epochs, choosing the earliest tie. Epoch zero preserves the original bytes. Only a selected continuation runs the paired classical evaluation. Neither the Crane scores, the Nahw answers nor the two classical evaluation scores enter selection.
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py mixed.py --mixed
+# After the private Kaggle CPU run, verify the downloaded files.
+python3 -B tools/validation/verify_arabic_mixed.py OUTPUT_DIRECTORY
+```
+
+Submitted script SHA-256 `0f7d97fca62ad73b96dff1859449cdb9478ab3d4a3daf9059764148d70a6e51a` matched the downloaded version.
+
+### Result on 29 December 2026
+
+The [version 6 receipt](arabic-mixed-adapt-20261229.json) records 813 eligible classical training windows alongside 3,601 modern windows. The classical development book supplied 331 windows. All four epochs improved modern accuracy and lost exact classical words.
+
+| Epoch | Defoe supplied marks / 50,795 | al-Kāfī exact words / 7,258 | Eligible |
+|---|---:|---:|---|
+| 0 | 42,900 | 5,721 | Yes |
+| 1 | 44,094 | 5,612 | No |
+| 2 | 44,542 | 5,605 | No |
+| 3 | 44,737 | 5,624 | No |
+| 4 | 44,909 | 5,625 | No |
+
+The downloaded export matched the original pilot SHA-256. Both conversion checks returned 992/993. Crane and Nahw reproduced the pilot results. No trained epoch went through native held-out evaluation and no paired classical run was needed for identical weights. The earlier modern-only trial remains private.
+
+A follow-up could balance the number of classical and modern windows per batch. Only 18.4% of training windows were classical here. Whether that imbalance explains the loss remains untested. Keep the same two development requirements.

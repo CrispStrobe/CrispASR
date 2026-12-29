@@ -1,6 +1,6 @@
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
-- [Arabic Q8 adaptation](docs/validation/arabic-prose-trial.md) cut supplied-mark errors on Crane by 37.5% but lost 2,104 exact words on two classical volumes. Keep the trial private. Next, mix classical training passages into adaptation and select on disjoint development works from both domains.
+- [Mixed Arabic Q8 trial](docs/validation/arabic-prose-trial.md#mixed-continuation) retained the pilot. All four checkpoints lost 96–116 exact classical development words. Next, test balanced sampling of the 813 eligible classical contexts against 3,601 modern contexts. Preserve the selection rule and keep the modern-only candidate private.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123
   additional prompts. Keep the selector experimental. Require separate
