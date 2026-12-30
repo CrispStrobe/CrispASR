@@ -113,6 +113,12 @@
   on JFK and pinned FLEURS Japanese is queued, not yet qualified. No network
   heads, precision preparation, final intervals or production dispatch.
   [Local receipt](docs/validation/issue813-local-start-features-numpy.json).
+- **NFA03 END and preparation follow-up claim (2026-12-30, Codex):** while
+  the raw START hosted gate runs, port single-window repair, numerically
+  explicit BF16/FP16 preparation and bounded END feature assembly including
+  its unrounded flux side channel, candidate mask and neighbor context.
+  Test using captured Original acoustic states plus frozen reference START
+  offsets; no head inference or full V2 claim.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
