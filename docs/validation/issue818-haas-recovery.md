@@ -1,6 +1,6 @@
 # Haas boundary recovery: issue #818
 
-Local candidate based on `086d283aed6eae2243272a99430c99ecd3207498` (30 December 2026).
+Feature branch based on `086d283aed6eae2243272a99430c99ecd3207498` (30 December 2026).
 This candidate addresses a subset of the reported omissions.
 
 ## Implementation
@@ -31,7 +31,7 @@ Receipts: [original-header failure](issue818/gap-baseline-tests.txt), [patched g
 - Native recovery policy: **48 checks pass under ASan/UBSan**. LeakSanitizer cannot operate under this environment's tracing; only leak detection was disabled for the successful sanitizer run.
 - Existing native Session metadata/Python boundary suite: **11 tests pass**. This checks metadata plumbing, not end-to-end model inference through Session.
 - The final Parakeet library and model-free CMake target built successfully on Linux CPU; CTest `haas-recovery` passed (1/1, 0.05 seconds test time). See [target build](issue818/target-build.txt) and [CTest receipt](issue818/ctest-haas-recovery.txt); paths in these receipts are normalized to `$REPO`. The changed CLI backend adapter passed a strict syntax check.
-- Full CLI build attempts encountered disk exhaustion and a compiler process killed by the environment. A concurrent native run exited 137 without a complete result. Failed/interrupted runs are not counted as passes. After removing both downloaded model copies, the 20 GB volume still fell to approximately 242 MB free. The final complete-build continuation was deliberately stopped (exit 130) to avoid exhausting the volume. The repository, evidence and local tools together occupied approximately 616 MB; deleting unrelated data was outside this task. Full endpoint qualification is therefore blocked in this environment, not passed.
+- Earlier builds hit disk and memory limits. The successful Linux build retained optimized Parakeet and ggml libraries, used temporary memory storage for CLI intermediates and compiled remaining components at `-O0`. Three empty archives left by disk exhaustion were rebuilt and the shared library relinked. Both binaries passed `ldd -r`. These settings were local to this validation run. No repository build options changed.
 
 ### F16 versus Q8_0, same CPU implementation
 
@@ -60,15 +60,19 @@ The final policy completed **24 actual model requests (12 off/on pairs)**. Every
 
 #605 took 88.01 seconds off and 127.00 seconds on in this run. Raw zero-valued silence skips retry decoding; noise is attempted and rejected. These controls demonstrate no extra text on these inputs, not a population-wide false-positive bound.
 
-### Endpoint qualification and limits
+### Endpoint qualification on Linux CPU
 
-| Surface | Source path checked | Actual full endpoint inference |
-|---|---|---|
-| CLI | Parakeet adapter → shared Haas orchestrator; adapter claims its repair pass | **Not run**: full executable could not be completed |
-| HTTP server | Same backend adapter; generic post-pass predicate prevents duplicate repair | **Not run**: server executable unavailable |
-| C Session | Default unified branch in `crispasr_c_api.cpp` → same orchestrator | **Not run**: complete shared library unavailable |
+At commit `c3bd35b3cc4ff671329d840f6f809acbfcd7fd2e`, all **60 actual requests** completed. Each surface processed A, B, C and both cuts with recovery off and on, using both hash-verified models. [Per-case measurements](issue818/endpoint-results.json) include normalized text hashes and individual request times.
 
-The 11 metadata/binding checks and strict adapter compilation do not substitute for these missing end-to-end runs. The optional local runner records both off/on output and cross-surface text comparisons, ignoring only whitespace differences. F16 versus Q8_0 was measured through the native orchestrator, not through these endpoints. Windows/CUDA were not available. The downloaded weights were removed to recover space after their hashes and results had been saved; source and audio evidence remain local.
+| Surface | Execution | Requests passed |
+|---|---|---:|
+| CLI | Loaded the model per WAV and emitted full JSON and SRT | 20/20 |
+| HTTP | Sent multipart WAV uploads to the loopback server at `/inference` | 20/20 |
+| C Session | Used the shared library with unified dispatch and PCM16 converted to float | 20/20 |
+
+All 20 three-way comparisons agree after whitespace removal. In the four B comparisons HTTP adds a space between cues. The remaining 16 agree byte-for-byte. The two precisions agree on all ten normalized endpoint cases. CLI and HTTP lexical tokens and start/end times match across all 20 cases after conversion to milliseconds. The Session runner compares text only.
+
+On every surface, A and cut_940 go from empty to the complete cut_960 text. B and cut_960 remain unchanged. C retains only its tail. These checks cover the five short WAVs. Longform, #605 and independent controls were evaluated through the native orchestrator. Windows and CUDA remain untested. Timing values from this mixed-optimization build are unsuitable for release benchmarking.
 
 ### Longform measurements
 
@@ -94,13 +98,13 @@ For actual CLI, HTTP and C Session checks using locally available weights and th
 python tools/check_haas_recovery_surfaces.py \
   --cli BUILD/bin/crispasr --library BUILD/src/libcrispasr.so \
   --model MODELS/haas-ja-v1.5-q8_0.gguf \
-  --audio FIXTURES/A.wav FIXTURES/B.wav FIXTURES/C.wav \
+  --audio FIXTURES/A.wav FIXTURES/B.wav FIXTURES/C.wav FIXTURES/cut940.wav FIXTURES/cut960.wav \
   --out RESULTS/surfaces-q8
 ```
 
 The helper binds HTTP only to loopback, performs no download, records raw CLI/HTTP results and timings, and closes the server. Repeat with F16 for a matched surface comparison. CLI timings include startup/model load; Session/HTTP request timings do not. Retain the supplied 940/960 ms cuts and 50/60/120 ms padding cases as diagnostic controls rather than treating B or Cohere text as human gold.
 
-For the isolated native probe (Linux CPU), build `parakeet` and compile the optional tool with repository headers/libraries. The final measurements linked the current orchestrator at `-O2` ahead of the Release Parakeet/ggml archives; the model kernels were unchanged. The later standard CMake target rebuild passed, but model inference was not repeated after removing the weights. This reproduces the measured link arrangement:
+For the isolated native probe (Linux CPU), build `parakeet` and compile the optional tool with repository headers/libraries. The final measurements linked the current orchestrator at `-O2` ahead of the Release Parakeet/ggml archives; the model kernels were unchanged. The subsequent endpoint runs used the rebuilt Release Parakeet archive. This reproduces the measured link arrangement:
 
 ```sh
 c++ -std=c++17 -O2 -Isrc -c src/parakeet_orchestrate.cpp -o build/haas-orchestrate-probe.o
