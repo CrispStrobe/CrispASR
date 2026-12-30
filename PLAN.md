@@ -81,6 +81,11 @@
   matched. Only formatting failed; applied the runner's exact diff.
   Tokenizer IDs remain supplied by the reference capture, and NFA02 stays
   open until exact native text processing and broader audio parity.
+- **NFA02 tokenizer follow-up claim (2026-12-30, Codex):** while PR #821
+  completes its formatting-only rerun, port exact SentencePiece protobuf loading
+  and source-reviewed Unicode cleaning / explicit-unit cuts in an opt-in native
+  C++ target. Use pinned-model English/Japanese IDs and multilingual normalization
+  controls; no approximation, no runtime dispatch, no paid compute.
 - [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
   acoustic preprocessing + full-attention encoder, CTC timestamp adapter
   and tokenizer/blank handling, monotonic CTC alignment of explicit units;
