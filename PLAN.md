@@ -142,6 +142,11 @@
   The local normalizer was synthetic; hosted direct pinned PyTorch feature
   and real checkpoint normalizer gate is pending.
   [Local receipt](docs/validation/issue813-local-end-features-numpy.json).
+- **NFA03 head inference follow-up claim (2026-12-30, Codex):** port the
+  pinned Original START attention/conv scorer and END dilated-convolution
+  scorer using a native F32 matrix kernel and strict checkpoint shapes;
+  isolate logits using captured high-level inputs, then separately compare
+  original repaired intervals. Qualify CPU only; no V2 hybrid or dispatch.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
