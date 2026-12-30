@@ -8234,6 +8234,15 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME qwen3-ultra-audit-controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_qwen3_ultra_audit.py)
     set_tests_properties(qwen3-ultra-audit-controls PROPERTIES LABELS "unit;qwen3-asr;alignment")
+    add_test(NAME nemotron-aligner-benchmark-controls
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_nemotron_aligner_benchmark.py)
+    set_tests_properties(nemotron-aligner-benchmark-controls PROPERTIES LABELS "unit;alignment;nemotron")
+    add_test(NAME nemotron-reference-controls
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_nemotron_reference.py)
+    set_tests_properties(nemotron-reference-controls PROPERTIES LABELS "unit;alignment;nemotron")
+    add_test(NAME nemotron-reference-converter-controls
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_nemotron_reference_converter.py)
+    set_tests_properties(nemotron-reference-converter-controls PROPERTIES LABELS "unit;alignment;nemotron")
     add_test(NAME qwen3-ultra-head-converter-controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_qwen3_ultra_head_converter.py)
     set_tests_properties(qwen3-ultra-head-converter-controls PROPERTIES LABELS "unit;qwen3-asr;alignment" SKIP_RETURN_CODE 77)
@@ -8426,6 +8435,20 @@ add_test(NAME qwen3-ultra-features-reference COMMAND test-qwen3-ultra-features
 set_tests_properties(qwen3-ultra-features-reference PROPERTIES LABELS "unit;qwen3-asr;alignment")
 
 add_executable(test-qwen3-ultra-boundary test-qwen3-ultra-boundary.cpp)
+add_executable(test-ctc-word-spans test-ctc-word-spans.cpp)
+target_include_directories(test-ctc-word-spans PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-ctc-word-spans PRIVATE ctc-align Threads::Threads)
+add_test(NAME ctc-word-span-controls COMMAND test-ctc-word-spans)
+set_tests_properties(ctc-word-span-controls PROPERTIES LABELS "unit;alignment;ctc")
+add_executable(test-nemotron-fa-frontend test-nemotron-fa-frontend.cpp)
+target_link_libraries(test-nemotron-fa-frontend PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-frontend-controls COMMAND test-nemotron-fa-frontend)
+set_tests_properties(nemotron-fa-frontend-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-coarse test-nemotron-fa-coarse.cpp)
+target_link_libraries(test-nemotron-fa-coarse PRIVATE nemotron-fa-core Threads::Threads)
+add_test(NAME nemotron-fa-coarse-controls COMMAND test-nemotron-fa-coarse)
+set_tests_properties(nemotron-fa-coarse-controls PROPERTIES LABELS "unit;alignment;nemotron")
+
 add_test(NAME qwen3-ultra-boundary-reference COMMAND test-qwen3-ultra-boundary)
 set_tests_properties(qwen3-ultra-boundary-reference PROPERTIES LABELS "unit;qwen3-asr;alignment")
 
@@ -8658,3 +8681,4 @@ catch_discover_tests(test-sinusoidal-positions
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;fastpitch"
 )
+

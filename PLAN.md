@@ -30,6 +30,30 @@
   Q8_0 + head and GPU remain unqualified. No evidence that it removes
   Nemotron's lead. Existing CJK character splitting differs from upstream
   presegmented word lists; compare common subtitle units explicitly.
+- Implementation started on `cae8167d481a716913a4a0d4f1ab04f1c63b0dbc`.
+  [Groundwork and local test receipt](docs/validation/issue813-nemotron-aligner.md):
+  pinned artifact inventory, reference/CLI capture and common-denominator
+  paired scoring; shared native CTC word-span function for explicit label
+  sequences. Seven Python controls and standalone production-linked native
+  UBSan/optimized checks pass. No model or upstream wheel execution, full
+  build, GPU validation, native encoder, or refinement parity yet.
+- [Hosted inventory 52834783534](https://github.com/CrispStrobe/CrispASR/actions/runs/52834783534)
+  verified all pinned files, 893 main tensors, 35 start-head and 15 end-head
+  tensors, and the companion source symbol inventory. Added bounded activation
+  capture and an experimental lossless acoustic/local-head GGUF reference bundle
+  (not runnable). Original CPU inference/converter roundtrip hosted check is
+  completed ([run 52835490949](https://github.com/CrispStrobe/CrispASR/actions/runs/52835490949)):
+  582 tensors roundtrip checked, 22 English words, 11 finite activation arrays.
+  Pinned companion source audited from the subsequent artifact. Native log-mel,
+  normalization, feature stacking and coarse CTC word cuts implemented and
+  locally checked optimized/UBSan. [Real-stage probe 52837245974](https://github.com/CrispStrobe/CrispASR/actions/runs/52837245974)
+  passed: 54 finite activation arrays, frontend maximum absolute error < 0.00024,
+  exact coarse 35/35 token and 22/22 word paths with upstream scores. Durable
+  [JFK receipt](docs/validation/issue813-reference-jfk.json). A pinned FLEURS
+  Japanese development speech parity fixture is added; no reporter timing data.
+  Full V2 CUDA BF16,
+  native transformer and learned boundary refinement, dispatch and paired Japanese
+  remain open.
 - [ ] **NFA01 — Reference and matched benchmark.** Pin the wheel and
   weights using upstream manifest; inventory/check component licensing and
   source. Retain frontend, encoder, adapter, CTC scores/paths, boundaries

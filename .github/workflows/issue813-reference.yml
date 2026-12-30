@@ -1,0 +1,147 @@
+name: issue813 Nemotron reference
+on:
+  push:
+    branches:
+      - codex/issue813-nemotron-aligner-groundwork
+    paths:
+      - '.github/workflows/issue813-reference.yml'
+      - 'tools/ci-heavy/issue813_reference.py'
+      - 'models/convert-nemotron-fa-reference-to-gguf.py'
+      - 'src/nemotron_fa_*'
+      - 'tools/ci-heavy/issue813_native_probe.py'
+      - 'tools/ci-heavy/issue813_japanese_fixture.py'
+  workflow_dispatch:
+    inputs:
+      capture_original:
+        description: 'Run CPU Original on the isolated hosted runner'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch and verify exact checkpoint
+        run: |
+          python -m pip install huggingface_hub
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, 'tools')
+          import benchmark_nemotron_aligner as bench
+          from huggingface_hub import snapshot_download
+          snapshot_download('17slever17/Nemotron-3.5-ForcedAligner-Ultra-V2',
+              revision=bench.REVISION, local_dir='model',
+              allow_patterns=[*bench.MODEL_FILES, 'hybrid_manifest.json', 'README.md',
+                  'companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl'])
+          bench.verify_model('model')
+          bench.verify_wheel('model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl')
+          PY
+      - name: Inspect pinned checkpoint and wheel without executing model code
+        run: |
+          mkdir -p reference
+          wheel=model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl
+          python tools/benchmark_nemotron_aligner.py inventory --model model --wheel "$wheel" --output reference/inventory.json
+          python tools/ci-heavy/issue813_reference.py inventory --wheel "$wheel" --output reference/source-inventory.json
+          # Keep the exact, publicly released companion and config with the
+          # reference fixture for reproducible source review. No model weights.
+          mkdir -p reference/source
+          cp "$wheel" model/config.json model/hybrid_manifest.json model/README.md reference/source/
+          python - <<'PY'
+          import json, zipfile
+          with zipfile.ZipFile('model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl') as z:
+              for name in z.namelist():
+                  if name.endswith('.dist-info/METADATA'):
+                      from email.parser import BytesParser
+                      m = BytesParser().parsebytes(z.read(name))
+                      print('Companion dependencies:', m.get_all('Requires-Dist', []))
+                      print('Companion license:', m.get('License-Expression', m.get('License', 'not specified')))
+          with open('reference/inventory.json') as f:
+              inventory = json.load(f)
+          for name, tensors in inventory['safetensors'].items():
+              print(name, len(tensors), 'tensors')
+              for key, value in tensors.items():
+                  if 'layers.' not in key or 'layers.0.' in key or 'layers.31.' in key:
+                      print(key, value['dtype'], value['shape'])
+          with open('reference/source-inventory.json') as f:
+              for name, symbols in json.load(f).items():
+                  print(name, ', '.join(s['name'] for s in symbols if s['kind'] == 'ClassDef'))
+          PY
+      - name: Install pinned reference package on CPU
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl gguf
+      - name: Convert and roundtrip-check all plain-text acoustic and local-head tensors
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          python models/convert-nemotron-fa-reference-to-gguf.py --model model \
+            --output /tmp/nemotron-fa-reference.gguf --receipt reference/converter.json
+          python - <<'PY'
+          import json
+          with open('reference/converter.json') as f:
+              receipt = json.load(f)
+          print({k: v for k, v in receipt.items() if k != 'tensors'})
+          PY
+          rm /tmp/nemotron-fa-reference.gguf
+      - name: Capture Original CPU speech parity fixture
+        if: always() && (github.event_name == 'push' || inputs.capture_original)
+        env:
+          HF_HUB_OFFLINE: '1'
+        run: |
+          python - <<'PY'
+          import json
+          with open('reference/units.json', 'w') as f:
+              json.dump('And so my fellow Americans ask not what your country can do for you ask what you can do for your country'.split(), f)
+          PY
+          python tools/ci-heavy/issue813_reference.py capture --model model \
+            --wheel model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl \
+            --device cpu --mode original --audio samples/jfk.wav \
+            --units-json reference/units.json --output-dir reference/original
+      - name: Native frontend and coarse CTC against actual Original reference
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          g++ -std=c++17 -O2 -Isrc tests/test-nemotron-fa-frontend.cpp src/nemotron_fa_frontend.cpp -o /tmp/nemotron-fa-frontend
+          g++ -std=c++17 -O2 -ffunction-sections -fdata-sections -Isrc tests/test-nemotron-fa-coarse.cpp src/nemotron_fa_ctc.cpp src/align.cpp -Wl,--gc-sections -pthread -o /tmp/nemotron-fa-coarse
+          /tmp/nemotron-fa-frontend
+          /tmp/nemotron-fa-coarse
+          python tools/ci-heavy/issue813_native_probe.py --model model --audio samples/jfk.wav \
+            --reference reference/original --frontend-probe /tmp/nemotron-fa-frontend \
+            --coarse-probe /tmp/nemotron-fa-coarse --output reference/native-probe.json
+      - name: Japanese speech reference and native stage parity
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          python tools/ci-heavy/issue813_japanese_fixture.py --output-dir /tmp/ja-fixture
+          cp /tmp/ja-fixture/provenance.json reference/japanese-provenance.json
+          HF_HUB_OFFLINE=1 python tools/ci-heavy/issue813_reference.py capture --model model \
+            --wheel model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl \
+            --device cpu --mode original --audio /tmp/ja-fixture/audio.wav \
+            --units-json /tmp/ja-fixture/units.json --output-dir reference/japanese
+          python tools/ci-heavy/issue813_native_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
+            --reference reference/japanese --frontend-probe /tmp/nemotron-fa-frontend \
+            --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-native-probe.json
+      - name: Check native formatting and retain exact diff if needed
+        if: always() && (github.event_name == 'push' || inputs.capture_original)
+        run: |
+          python -m pip install clang-format==18.1.8
+          clang-format -i src/align.cpp src/align.h src/nemotron_fa_*.cpp src/nemotron_fa_*.h tests/test-nemotron-fa-*.cpp
+          git diff -- src/align.cpp src/align.h src/nemotron_fa_*.cpp src/nemotron_fa_*.h tests/test-nemotron-fa-*.cpp > reference/format.patch
+          cat reference/format.patch
+          test ! -s reference/format.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue813-reference
+          path: reference/
+          if-no-files-found: warn
+          retention-days: 14
