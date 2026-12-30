@@ -14,6 +14,16 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark as runner
+from attention_ab import timing_summary
+
+
+class AttentionTimingTests(unittest.TestCase):
+    def test_paired_ratio_not_ratio_of_unpaired_extremes(self):
+        rows = [[10, 5], [100, 100], [20, 10]]
+        self.assertEqual(timing_summary(rows), dict(padded_ms=20., ragged_ms=10., paired_speedup=2.))
+        for invalid in ([], [[0, 1]], [[1, 2, 3]], [[1, float('nan')]]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                timing_summary(invalid)
 
 
 @unittest.skipUnless(shutil.which("c++") and sys.platform in ("linux", "darwin"), "POSIX C++ compiler required")

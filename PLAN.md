@@ -269,9 +269,13 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **TTS13 — Read back the published speech models that nobody gets by default (done 2026-12-28, same branch).** That gap hid the
   broken Parler file. Found and fixed: Kartoffelbox, Turbo and Nano got lower case, Pocket TTS made noise without a voice. Results in
   HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
-- [ ] **ASR01 — Run the published recognition files that nobody gets by default (P2, claimed 2026-12-28, same branch).** Done: 61 files up to
-  1.3 GB that speak English and 82 for 20 other languages; see HISTORY for what was broken. Left: files over 1.3 GB; new Q4_K files on
-  Hugging Face for `stt-uz-fastconformer-hybrid-ctc-large`, `parakeet-tdt-0.6b-ja` and `parakeet-ctc-1.1b-ja`.
+- [x] **ASR01 — Run the published recognition files that nobody gets by default (P2, done 2026-12-28).** 193 files up to 2.7 GB, see HISTORY
+  for what was broken. Left: the files over 2.7 GB.
+- [x] **VAD01 — VADs other than Silero with Whisper models, MarbleNet, unusable files (done 2026-12-28, branch
+  `claude/lucid-gates-0j00hn`).** Open: publish `marblenet-vad-r2.gguf`; until then `-vm marblenet` warns and cuts fixed chunks.
+- [ ] **HF01 — Granite Speech 8B on Hugging Face (P2).** 3.2 `q5_0`, 3.3 `q5_0` and `q8_0`: the size on record is wrong and Hugging Face's library
+  cuts them off (HISTORY, 2026-12-28). The same bytes again end in 403: they need other bytes, for example one more metadata key. Try one file first
+  and download it before the next. **DoD:** `tools/verify-remote-gguf.py --repo` passes for both.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.
@@ -305,7 +309,7 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU02 — What the profiles showed, by gain.** (1) Done in the fork: RoPE
   prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
-  ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
+  ARM64 are measured: 63.6 s against 64.6 for Chatterbox on a Neoverse-N2, so little to gain there (HISTORY, 2026-12-28).
 - [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
   something are safe; F5-TTS, T5 and Pocket TTS only claimed in their messages to use a GPU, and no longer do. About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
@@ -329,23 +333,24 @@ In this order. Other lanes stay with the sessions that hold them.
   HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. ggml
-  itself now uses fewer threads then (CPU08), so measure again before other loops move to `core/thread_team.h`.
+  itself now uses fewer threads then (CPU23), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
 - [ ] **CPU09 — Q5 files on Macs without a GPU.** On other CPUs the matrices of Whisper, Cohere Transcribe, Parakeet, Canary, wav2vec2 and Granite Speech become Q8_0 while loading, two to three times as fast
   (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for Whisper tiny, small and
-  large-v3-turbo and for Parakeet; make it the default there if none is slower.
-- [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
-  and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
-  them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change
-  in the models that gate with it. `leaky_relu`: `core/cpu_leaky_relu.h`, in six vocoders. In the fork: all threads from some size on. **DoD:** same bits, and the time of a
-  vocoder with `leaky_relu`, of HTDemucs (`sigmoid`) and of a graph with many small tensors, before and after.
+  large-v3-turbo and for Parakeet; make it the default there if none is slower. On ARM Linux the Whisper conversion was 1.3 to 1.6 times as fast.
+- [x] **CPU08 — Activations that ggml computes on one thread (closed 2026-12-28, nothing changed).** They do not: when a graph is
+  computed, every operation gets all threads, and the kernels split the rows. `ggml_get_n_tasks()` only sizes memory. Only `repeat` and
+  `leaky_relu` run on one thread, at 0.2 to 0.3 ns per value. Slow are `tanh`, `elu` and `softplus`, 9 to 21 ns per value through the C
+  library. Vector versions took 2 to 7 ns, but Chatterbox, Pokka, Piper, Qwen3-TTS and AudioSeal took the same time as before: where it
+  mattered, models use `core/cpu_mish.h`, `core/cpu_elu.h` and `core/cpu_swoosh.h`. Do the same for a model whose profile shows them.
 - [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
   so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
   may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
-- [ ] **CPU08 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
-  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure on ARM and with 8 or
-  more cores: waking many threads one after the other. (2) macOS and Windows: measure first, they cannot tell how long a
+- [ ] **CPU23 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
+  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure with 8 or
+  more cores: waking many threads one after the other. On ARM (4 cores) it is measured, and
+  threads wait long enough there now. (2) macOS and Windows: measure first, they cannot tell how long a
   thread waited for a core in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
 - [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
@@ -365,6 +370,57 @@ In this order. Other lanes stay with the sessions that hold them.
   own files.
 
 ### Native speculative ASR decoding (2026-12-23)
+
+**2026-12-29 integration and CI reconciliation (claimed here).** #748 and #754
+are merged; the four SPEC-08 external draft jobs and three Cohere shadow jobs
+were individually green on #748's final head. #754's final focused native
+reference run [51739327384](https://github.com/CrispStrobe/CrispASR/actions/runs/51739327384)
+passed; its repository-wide WASM/CI runs were not all green. Do not blanket
+qualify a merged commit from PR status alone. #810 fixed the hosted Granite
+Speech 5.0 regression's CPU baseline at AVX2 without changing its numerical
+limits. This is a different model from the Granite TurboCTC SPEC-08 draft.
+
+- [ ] **CI-GRANITE5-VNNI — independent native ISA qualification.** Reproduce the
+  Q4_K unperturbed logits norm ratio 1.0127 (allowed 0.99–1.01) on AVX-512
+  VNNI; AVX2 was 1.0058. See [failed main run](https://github.com/CrispStrobe/CrispASR/actions/runs/52405255885)
+  and [contributor reproducer](https://github.com/CrispStrobe/CrispASR/pull/810#issuecomment-8158879595).
+  Identify the precision-sensitive stage/tensors, compare F16, Q8 and Q4
+  on both ISA paths with fixed prompts, and preserve the original exact
+  numerical/token/text gates. Noise-averaged norm is diagnostic only; avoid
+  replacing the unperturbed gate. No VNNI acceptance or production speed
+  claim until a matched native replay passes. Use one targeted free CPU
+  job when a matching worker is available.
+
+**2026-12-29 integration repair (claimed).** Fold the already published SPEC-06/07/08
+follow-up into the red #809 integration (contains #812), rather than launch
+another full hosted CI wave. Preserve the three intervening Arabic data/tooling
+commits on main. Reproduce the Go static/no-eSpeak compiler failure, move the
+unchanged punctuation helper out of the optional in-process guard, and keep
+a small syntax compile for both OFF and dlopen modes in the existing Linux
+unit job. Require all fresh exact-head checks, especially Go, macOS, Metal
+cache and the focused SPEC-08 reference/target/A-B gate; do not waive the
+cancelled Metal job or the pending macOS job from the old head. No production
+TTS audio behavior or SPEC default changed by this repair. Both object compiles passed; the
+[post-timing same-shape control](docs/validation/spec-granite-attention-20261229.md#integration-red-repair-and-retained-output-regression-later-2026-12-29)
+matched all 84 retained stage files on AVX2 and VNNI. Fresh hosted gates pending.
+
+**2026-12-29 follow-up (claimed).** Separate the fixed-input Granite Speech 5.0
+ISA discrepancy from TurboCTC draft performance. First isolate quantized
+matmul/activation rounding on the actual AVX2 and VNNI dispatch paths, then
+require original full-model gates before declaring VNNI qualified. For SPEC-06,
+remove work on masked padding in the native draft's local Shaw attention;
+compare against the padded baseline, retaining exact transcript and stage gates.
+Proceed with SPEC-05/07/09/10/11 only on evidence; no default enablement.
+The [local A/B receipt](docs/validation/spec-granite-attention-20261229.md)
+records all 147 stage checks per ISA and exact CTC output on seven inputs
+(two recordings, five deterministic crops), median paired draft ratios
+1.126x AVX2 and 1.173x VNNI; noisy shared-host measurements only. The
+separate fixed-matmul comparison matched 198,400 values (F16/Q8/Q4, three
+ISAs) exactly; no model-level VNNI fix is implied. Same-worker full-model
+paired replay is now a manual option, with both strict gates unchanged.
+SPEC-07 model-free batched cursor/control implementation passes 1,200
+randomized mixed batches against scalar plus malformed-routing, failure,
+and cancellation controls. Native backend batching remains open.
 
 **SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
 alignment head as an accelerator for the two tested languages. All 32
@@ -418,6 +474,17 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   Check model attribution, EN/DE parity and total cost including both encoders.
   Granite TurboCTC may use the official Apache-2.0 reference in qualification
   until a native port is available. No AGPL code or runtime dependency.
+- [x] **SPEC-09 — native fixed-window qualification (2026-12-29).**
+  [Receipt](docs/validation/spec-whisper-replay-20261229.md): actual Tiny.en
+  EN and Tiny EN/DE, AVX2 and AVX512-VNNI dispatch ceilings, 480/480 exact
+  selected tokens/EOS/window boundaries for five K values, prompts,
+  timestamp constraints and oracle/three corrupted drafts. K=32 oracle
+  replay reduces 23–33 passes to 1–2. Auxiliary German timestamp ID differs
+  in 40 cases (very low timestamp mass); token/word timestamps are not
+  qualified. No production change, new hosted job or model redistribution.
+  Also correct the two SPEC header clang-format 18.1.8 violations from the
+  failed integration lint job, without changing code tokens.
+
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.
@@ -618,7 +685,7 @@ No external draft weights are included or fetched.
   same bits (HISTORY, 2026-12-27).
 - [x] Qwen3-ASR's encoder on a CPU keeps far less memory for its convolutions (HISTORY, 2026-12-27). Index Echo
   uses it too. Open: nothing was measured on ARM.
-- [ ] The same for ARM, AMD and desktop CPUs: measure first. Mixtures of experts do not have it yet.
+- [ ] The same for AMD and desktop CPUs: measure first. On ARM (Neoverse-N2) it makes no difference. Mixtures of experts do not have it yet.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
@@ -670,10 +737,14 @@ Production CrispASR is unchanged; no third-party source or weights are vendored.
 - [x] Add standalone resident ABI probe, model/source/licence integrity gates,
   EN/DE input attribution, exact transcript comparison and CI workflow.
   Local linked CPU build and 7/7 controls passed, including FLEURS float32 conversion.
-- [ ] Hosted EN/DE real-model parity and measured draft time; retain report and
-  actual source/model digests. Never treat a failed or missing result as green.
-- [ ] If qualified, use reference stage fixtures for a CrispASR-owned ggml
-  port and repeat both Granite-target combinations; measure total cost.
+- [x] Hosted EN/DE real-model parity on the isolated native reference; see
+  [final focused run](https://github.com/CrispStrobe/CrispASR/actions/runs/51739327384).
+  Scope is two CPU clips, not production quality or throughput.
+- [x] Use reference stage fixtures for the independent CrispASR-owned ggml
+  probe and repeat both Granite-target combinations; measured total cost
+  was above break-even (see SPEC-08 native Granite CPU receipt above).
+- [ ] Product backend integration/resource and wider corpus qualification only
+  if a faster draft demonstrates an end-to-end win.
   See [native reference protocol](tools/spec-granite-native/README.md).
 
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)

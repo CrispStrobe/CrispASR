@@ -9,31 +9,31 @@ language:
 - ja
 - ko
 - vi
-- th
 - id
+- th
 - ms
 - tl
 - ar
 - hi
 - bg
-- ru
-- de
-- fr
-- es
-- it
-- pt
-- nl
-- pl
+- hr
 - cs
-- ro
-- el
-- fi
-- sv
-- tr
-- fa
 - da
+- nl
+- et
+- fi
+- el
 - hu
-- mk
+- ga
+- lv
+- lt
+- mt
+- pl
+- pt
+- ro
+- sk
+- sl
+- sv
 pipeline_tag: automatic-speech-recognition
 tags:
 - audio
@@ -52,7 +52,7 @@ base_model: FunAudioLLM/Fun-ASR-MLT-Nano-2512
 
 # Fun-ASR-MLT-Nano-2512 — GGUF (ggml-quantised)
 
-GGUF / ggml conversion of [`FunAudioLLM/Fun-ASR-MLT-Nano-2512`](https://huggingface.co/FunAudioLLM/Fun-ASR-MLT-Nano-2512) for use with the `funasr` backend in **[CrispStrobe/CrispASR](https://github.com/CrispStrobe/CrispASR)**. Multilingual variant — same architecture as `funasr-nano-GGUF`, broader language coverage (~31 languages including Korean, Vietnamese, Indonesian, Thai, Malay, Filipino, Arabic, Hindi, Bulgarian, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Czech, Romanian, Greek, Finnish, Swedish, Turkish, Persian, Danish, Hungarian, Macedonian, Russian).
+GGUF / ggml conversion of [`FunAudioLLM/Fun-ASR-MLT-Nano-2512`](https://huggingface.co/FunAudioLLM/Fun-ASR-MLT-Nano-2512) for use with the `funasr` backend in **[CrispStrobe/CrispASR](https://github.com/CrispStrobe/CrispASR)**. Multilingual variant — same architecture as `funasr-nano-GGUF`, broader language coverage: Chinese, English, Cantonese, Japanese, Korean, Vietnamese, Indonesian, Thai, Malay, Filipino, Arabic, Hindi, Bulgarian, Croatian, Czech, Danish, Dutch, Estonian, Finnish, Greek, Hungarian, Irish, Latvian, Lithuanian, Maltese, Polish, Portuguese, Romanian, Slovak, Slovenian and Swedish. According to the original, Spanish, French, German, Italian and Russian are not among them.
 
 The architecture is identical to Fun-ASR-Nano-2512:
 
@@ -72,6 +72,10 @@ Upstream `config.yaml` and `funasr/models/fun_asr_nano/model.py` declare a CTC d
 | `funasr-mlt-nano-2512-f16.gguf` | 1.98 GB | F16, full precision reference |
 | `funasr-mlt-nano-2512-q8_0.gguf` | 1.27 GB | Q8_0, near-lossless |
 | `funasr-mlt-nano-2512-q4_k.gguf` | 897 MB  | **Q4_K — recommended default** |
+
+`funasr-mlt-nano-2512-q4_k.gguf` was replaced: the first one lacked the setting `funasr.use_low_frame_rate`, and CrispASR up to
+0.8.61 dropped most of the audio's frames with it. The weights are the same. Wrong characters in 8 recordings of FLEURS, before and
+now: Arabic 48.5 → 9.8 %, Korean 22.3 → 3.7 %, Japanese 5.0 → 4.3 %. Greek speech often comes out in Latin letters, with the original as well.
 
 Mixed-case + punctuation output (mlt-nano's multilingual vocab keeps
 both); no `--punc-model` post-processor needed.

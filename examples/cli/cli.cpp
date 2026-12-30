@@ -3213,7 +3213,7 @@ int main(int argc, char** argv) {
         // is the dispatch's segment translation; the legacy path has none.
         const bool translate_requested = !params.translate_model.empty() || !params.translate_backend.empty();
         if (explicit_backend || model_is_auto || auto_detected_non_whisper || params.stream ||
-            crispasr_vad_is_euphon(params) || !params.tts_text.empty() || !params.vad_import_file.empty() ||
+            !crispasr_vad_is_silero(params) || !params.tts_text.empty() || !params.vad_import_file.empty() ||
             strict_requested || translate_requested) {
             // params.backend is resolved by this point (auto-detection above
             // has run), so "empty or whisper" now genuinely means whisper and
@@ -3503,20 +3503,10 @@ int main(int argc, char** argv) {
             // use — matches the auto-cache UX of every non-whisper
             // backend (#33). Path must outlive whisper_full(); kept on
             // this stack frame.
-            // FireRedVAD (GGUF) is not compatible with whisper's internal
-            // Silero-only VAD loader (#34). Detect and warn.
-            const bool firered_vad = crispasr_vad_is_firered(params);
-            const bool webrtc_vad = crispasr_vad_is_webrtc(params);
-            const bool external_vad = firered_vad || webrtc_vad;
-            const std::string resolved_vad_path = external_vad ? "" : crispasr_resolve_vad_model(params);
-            wparams.vad = external_vad ? false : params.vad;
+            // Any other VAD went through the dispatch above (#34).
+            const std::string resolved_vad_path = crispasr_resolve_vad_model(params);
+            wparams.vad = params.vad;
             wparams.vad_model_path = resolved_vad_path.c_str();
-            if (firered_vad) {
-                fprintf(stderr, "crispasr: warning: FireRedVAD is not supported in the legacy whisper path.\n"
-                                "  Use --backend whisper (unified dispatch) or a non-whisper backend:\n"
-                                "  crispasr --backend whisper --vad --vad-model firered-vad.gguf ...\n"
-                                "  crispasr -m parakeet.gguf --vad --vad-model firered-vad.gguf ...\n");
-            }
 
             wparams.vad_params.threshold = params.vad_threshold;
             wparams.vad_params.min_speech_duration_ms = params.vad_min_speech_duration_ms;

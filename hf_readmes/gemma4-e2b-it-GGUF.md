@@ -25,7 +25,10 @@ GGUF conversion of [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma
 | `gemma4-e2b-it.gguf` | F16 | ~9.5 GB | Full precision |
 | `gemma4-e2b-it-q8_0.gguf` | Q8_0 | ~5.0 GB | Near-lossless quant |
 | `gemma4-e2b-it-q4_k.gguf` | Q4_K | ~2.8 GB | Standard quant |
-| `gemma4-e2b-it-q2_k.gguf` | Q2_K | ~2.2 GB | Smallest, quality drop |
+| `gemma4-e2b-it-q2_k.gguf` | Q2_K / Q4_K | ~2.1 GB | Smallest. Embedding tables in Q2_K, layers and audio encoder in Q4_K |
+
+`gemma4-e2b-it-q2_k.gguf` was replaced: the first one had every tensor in Q2_K and recognized nothing. Wrong characters in
+6 recordings of FLEURS, English and German: 4.7 % and 2.3 %, against 3.7 % and 1.6 % with `gemma4-e2b-it-q4_k.gguf`.
 
 ## Model details
 
@@ -99,3 +102,11 @@ running on Kaggle T4 nodes (16 GB RAM). Conversion config:
 - ClippableLinear QAT scalars persisted as 1-element F32 tensors named
   `audio.layers.{i}.{linear}.input_min/max, output_min/max`.
 - Vision tower (`model.vision_tower.*`, `model.embed_vision.*`) skipped.
+
+## Provenance and EU AI Act Art. 53 note
+
+- **Upstream model:** [google/gemma-4-E2B-it](https://huggingface.co/google/gemma-4-E2B-it) — published by `google`.
+- **Upstream licence:** `apache-2.0`. This repository redistributes under the same terms; it grants no rights the upstream licence does not.
+- **What was done here:** format conversion and/or quantisation only (GGUF/GGML). No training, no fine-tuning, no merging, no distillation, no change to architecture, vocabulary or capability. Only the numeric representation of the upstream weights differs.
+- **Training data:** documented — where it is documented at all — by the upstream provider; see the upstream model card. No training data was used, added or selected by this repository.
+- **Provider status:** under Regulation (EU) 2024/1689 the upstream authors remain the provider of this model. Converting the serialisation format does not make this repository the provider of a new general-purpose AI model, and no such claim is made. Questions about training content, copyright policy or model capability belong upstream.

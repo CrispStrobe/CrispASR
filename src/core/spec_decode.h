@@ -64,6 +64,64 @@ struct IgnoreToken {
     bool operator()(size_t, int32_t) const { return true; }
 };
 
+// The single-lane and batched verifiers share the identical cursor and
+// commit operation. No batch can commit another lane's predictions.
+struct Cursor {
+    size_t expected = 1, draft_pos = 0;
+};
+
+inline Cursor initial_cursor(int32_t first, const Tokens& draft) {
+    return {1, !draft.empty() && draft.front() == first ? 1 : draft.size()};
+}
+
+inline void prepare_rows(const Tokens& out, const Tokens& draft, size_t limit, size_t k, const Cursor& cursor,
+                         Tokens& ids) {
+    const size_t n = std::min({k - 1, draft.size() - cursor.draft_pos, limit - out.size() - 1});
+    ids.assign(1, out.back());
+    ids.insert(ids.end(), draft.begin() + cursor.draft_pos, draft.begin() + cursor.draft_pos + n);
+}
+
+template <class OnToken>
+bool commit_rows(int32_t eos, const Tokens& draft, const Tokens& ids, const Tokens& predictions, Cursor& cursor,
+                 Tokens& out, Stats& stats, OnToken& on_token) {
+    if (ids.empty() || predictions.size() != ids.size())
+        return false;
+    const size_t n = ids.size() - 1;
+    ++stats.passes;
+    stats.proposed += n;
+    for (size_t i = 0; i <= n; ++i) {
+        const auto token = predictions[i];
+        if (token == eos) {
+            if (i < n) {
+                if (token == ids[i + 1])
+                    ++stats.accepted;
+                else
+                    ++stats.corrections;
+            }
+            stats.eos = true;
+            return true;
+        }
+        if (!on_token(i, token))
+            return false;
+        out.push_back(token);
+        if (i < n && token == ids[i + 1]) {
+            ++stats.accepted;
+            continue;
+        }
+        // Correction or bonus. The next verification overwrites the entire
+        // rejected KV suffix starting at the lane's own committed cursor.
+        stats.corrections += i < n;
+        const size_t base = cursor.draft_pos < draft.size() ? cursor.draft_pos : cursor.expected;
+        cursor.expected = base + std::min(i + 1, std::numeric_limits<size_t>::max() - base);
+        if (i == n && cursor.draft_pos + i < draft.size() && token == draft[cursor.draft_pos + i])
+            cursor.draft_pos += i + 1;
+        else
+            cursor.draft_pos = align_suffix(out, draft, cursor.expected);
+        break;
+    }
+    return true;
+}
+
 template <class Verify, class OnToken = IgnoreToken>
 bool run(int32_t first, int32_t eos, size_t prompt, size_t limit, size_t k, const Tokens& draft, Verify verify,
          Tokens& out, Stats& stats, OnToken on_token = {}) {
@@ -76,55 +134,18 @@ bool run(int32_t first, int32_t eos, size_t prompt, size_t limit, size_t k, cons
         return true;
     }
     out.push_back(first);
-    size_t expected = 1;
-    size_t cursor = !draft.empty() && draft.front() == first ? 1 : draft.size();
+    auto cursor = initial_cursor(first, draft);
     Tokens ids, predictions;
-    while (out.size() < limit) {
-        const size_t n = std::min({k - 1, draft.size() - cursor, limit - out.size() - 1});
-        ids.assign(1, out.back());
-        ids.insert(ids.end(), draft.begin() + cursor, draft.begin() + cursor + n);
+    while (out.size() < limit && !stats.eos) {
+        prepare_rows(out, draft, limit, k, cursor, ids);
         predictions.clear();
-        if (!verify(ids, prompt + out.size() - 1, predictions) || predictions.size() != ids.size()) {
+        if (!verify(ids, prompt + out.size() - 1, predictions) ||
+            !commit_rows(eos, draft, ids, predictions, cursor, out, stats, on_token)) {
             // A verifier can fail after modifying KV or emitting some rows.
             // Never expose a partially verified result to the caller.
             out.clear();
             stats = {};
             return false;
-        }
-        ++stats.passes;
-        stats.proposed += n;
-        for (size_t i = 0; i <= n; ++i) {
-            const auto token = predictions[i];
-            if (token == eos) {
-                if (i < n) {
-                    if (token == ids[i + 1])
-                        ++stats.accepted;
-                    else
-                        ++stats.corrections;
-                }
-                stats.eos = true;
-                return true;
-            }
-            if (!on_token(i, token)) {
-                out.clear();
-                stats = {};
-                return false;
-            }
-            out.push_back(token);
-            if (i < n && token == ids[i + 1]) {
-                ++stats.accepted;
-                continue;
-            }
-            // Correction or bonus token. Only the consumed inputs stay
-            // cached. The next call overwrites the entire rejected suffix.
-            stats.corrections += i < n;
-            const size_t base = cursor < draft.size() ? cursor : expected;
-            expected = base + std::min(i + 1, std::numeric_limits<size_t>::max() - base);
-            if (i == n && cursor + i < draft.size() && token == draft[cursor + i])
-                cursor += i + 1;
-            else
-                cursor = align_suffix(out, draft, expected);
-            break;
         }
     }
     return true;

@@ -26,6 +26,7 @@
 #include <memory>
 #include <regex>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #include <thread>
@@ -131,6 +132,38 @@ static ggml_type crispasr_row_fit(ggml_type want, int64_t ncols) {
         break;
     }
     return (fb != GGML_TYPE_COUNT && ncols % ggml_blck_size(fb) == 0) ? fb : GGML_TYPE_COUNT;
+}
+
+static int g_threads = std::max(1, (int)std::thread::hardware_concurrency());
+
+// ggml_quantize_chunk on all threads. Each row is quantized by itself, so the bytes do not depend on their number.
+static size_t quantize_rows(ggml_type type, const float* src, uint8_t* dst, int64_t rows, int64_t n_per_row,
+                            const float* imatrix) {
+    const int n = (int)std::min<int64_t>(g_threads, rows);
+    ggml_quantize_init(type);
+    std::vector<size_t> written((size_t)n, 0);
+    auto part = [&](int i) {
+        const int64_t first = rows * i / n, last = rows * (i + 1) / n;
+        written[i] = ggml_quantize_chunk(type, src, dst, first * n_per_row, last - first, n_per_row, imatrix);
+    };
+    std::vector<std::thread> threads;
+    threads.reserve((size_t)n);
+    int started = 1;
+    try {
+        for (; started < n; started++)
+            threads.emplace_back(part, started);
+    } catch (const std::system_error&) {
+        // No more threads, for example under a memory limit: this one does the rest.
+    }
+    part(0);
+    for (int i = started; i < n; i++)
+        part(i);
+    for (std::thread& t : threads)
+        t.join();
+    size_t sum = 0;
+    for (const size_t w : written)
+        sum += w;
+    return sum;
 }
 
 static bool crispasr_model_quantize(const std::string& fname_inp, const std::string& fname_out, ggml_ftype ftype) {
@@ -938,6 +971,11 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // 15 other FastConformer models and parakeet-tdt-0.6b-v3 are as good either way.
     const bool ctc_or_tdt_floor = arch == "canary-ctc" || (is_parakeet && !parakeet_is_rnnt && !parakeet_quant_all);
 
+    // Gemma 4 with audio: the layers and the audio encoder need 4 bits, the two embedding tables (half of the Q4_K file)
+    // do with 2. Q2_K of everything recognized nothing. E2B, wrong characters in 6 recordings of FLEURS, English and
+    // German: Q4_K 2.79 GB 3.7 and 1.6 %, Q2_K with this floor 2.14 GB 4.7 and 2.3 %.
+    const bool is_gemma4 = arch.rfind("gemma4", 0) == 0;
+
     // Nemotron streaming RNN-T (arch "nemotron", #613): same joint argmax as
     // parakeet, but over a 13088-token multilingual vocab, plus the language
     // prompt projection (prompt_kernel.*). Quantizing them leaked rare-script
@@ -1448,6 +1486,12 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             target_types[i] = (ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) ? GGML_TYPE_Q8_0 : t->type;
         }
 
+        // Q4_K floor of Gemma 4's layers (see is_gemma4 above).
+        if (is_gemma4 && should_quantize && (target_types[i] == GGML_TYPE_Q2_K || target_types[i] == GGML_TYPE_Q3_K) &&
+            (sname.rfind("llm.layers.", 0) == 0 || sname.rfind("audio.", 0) == 0)) {
+            target_types[i] = GGML_TYPE_Q4_K;
+        }
+
         // Hikari causal encoder Q8_0 floor (see is_hikari note above).
         // Preserves encoder cosine parity and prevents WAIT-margin collapse in Q4_K.
         if (is_hikari && !hikari_quant_encoder && sname.find("enc.") == 0 && should_quantize &&
@@ -1767,9 +1811,8 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
                 const size_t chunk_bytes = ggml_row_size(qtype_used, n_per_row) * rows;
                 q_data.resize(chunk_bytes);
                 if (quantize) {
-                    // Both buffers begin at this chunk: start must remain zero.
                     const size_t written =
-                        ggml_quantize_chunk(qtype_used, f32_data.data(), q_data.data(), 0, rows, n_per_row, imatrix);
+                        quantize_rows(qtype_used, f32_data.data(), q_data.data(), rows, n_per_row, imatrix);
                     if (written != chunk_bytes) {
                         fprintf(stderr, "unexpected quantized chunk size for %s\n", name);
                         return false;
@@ -1852,6 +1895,12 @@ int main(int argc, char** argv) {
                 return 1;
             }
             imatrix_path = argv[++i];
+        } else if (a == "--threads" || a == "-t") {
+            g_threads = i + 1 < argc ? atoi(argv[++i]) : 0;
+            if (g_threads < 1) {
+                fprintf(stderr, "%s requires a number of at least 1\n", a.c_str());
+                return 1;
+            }
         } else if (a == "--tensor-type") {
             if (i + 1 >= argc) {
                 fprintf(stderr, "--tensor-type requires <regex>=<type>\n");
@@ -1883,7 +1932,7 @@ int main(int argc, char** argv) {
 
     if (pos.size() != 3) {
         fprintf(stderr, "usage: %s model-f16.gguf model-quant.gguf type [--imatrix <file>]\n", argv[0]);
-        fprintf(stderr, "             [--tensor-type <regex>=<type> ...]\n");
+        fprintf(stderr, "             [--tensor-type <regex>=<type> ...] [--threads N]\n");
         fprintf(stderr, "  input may be F16/F32 OR an already-quantized (e.g. q8_0) GGUF — a\n");
         fprintf(stderr, "  quantized source is dequantized then re-quantized to the target.\n");
         fprintf(stderr, "  --imatrix <f>  use an importance-matrix GGUF to steer k-quant/IQ\n");

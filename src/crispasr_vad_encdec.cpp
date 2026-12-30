@@ -325,14 +325,18 @@ extern "C" struct whisper_vad_encdec_context* whisper_vad_encdec_init(const char
     for (ggml_tensor* t = ggml_get_first_tensor(m.ctx_w); t; t = ggml_get_next_tensor(m.ctx_w, t)) {
         ggml_tallocr_alloc(&alloc, t);
         size_t off = gguf_get_data_offset(gctx2) + gguf_get_tensor_offset(gctx2, gguf_find_tensor(gctx2, t->name));
-        FILE* fp = fopen(path, "rb");
-        if (!fp)
-            return nullptr;
-        fseek(fp, (long)off, SEEK_SET);
         std::vector<uint8_t> buf(ggml_nbytes(t));
-        size_t nr = fread(buf.data(), 1, buf.size(), fp);
-        (void)nr;
-        fclose(fp);
+        FILE* fp = fopen(path, "rb");
+        const bool complete =
+            fp && fseek(fp, (long)off, SEEK_SET) == 0 && fread(buf.data(), 1, buf.size(), fp) == buf.size();
+        if (fp)
+            fclose(fp);
+        if (!complete) {
+            fprintf(stderr, "%s: cannot read tensor '%s' from '%s': is the file complete?\n", __func__, t->name, path);
+            gguf_free(gctx2);
+            whisper_vad_encdec_free(ctx);
+            return nullptr;
+        }
         ggml_backend_tensor_set(t, buf.data(), 0, buf.size());
     }
     gguf_free(gctx2);

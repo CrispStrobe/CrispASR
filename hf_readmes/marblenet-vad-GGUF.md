@@ -30,7 +30,11 @@ GGUF conversion of [`nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0`](https://hugg
 
 | File | Size | Notes |
 |---|---:|---|
-| `marblenet-vad.gguf` | 439 KB | F32, BatchNorm fused into conv weights |
+| `marblenet-vad-r2.gguf` | 439 KB | F32, BatchNorm fused into conv weights |
+
+The first file, `marblenet-vad.gguf`, was converted wrongly (BatchNorm with 1e-5 where NeMo has 1e-3) and found hardly any speech.
+CrispASR up to 0.8.61 computed the model wrongly as well: use this one with a newer version. The probabilities agree with the
+original in PyTorch to 0.01.
 
 No quantization needed — model is already 91.5K params (439 KB).
 
@@ -60,7 +64,7 @@ No quantization needed — model is already 91.5K params (439 KB).
 crispasr --backend whisper -m auto --auto-download --vad -vm marblenet -f audio.wav
 
 # Or with explicit path
-crispasr --backend parakeet -m auto --auto-download --vad -vm marblenet-vad.gguf -f audio.wav
+crispasr --backend parakeet -m auto --auto-download --vad -vm marblenet-vad-r2.gguf -f audio.wav
 ```
 
 ## CrispASR VAD comparison
@@ -77,7 +81,7 @@ crispasr --backend parakeet -m auto --auto-download --vad -vm marblenet-vad.gguf
 ```bash
 python models/convert-marblenet-vad-to-gguf.py \
   --input nvidia/Frame_VAD_Multilingual_MarbleNet_v2.0 \
-  --output marblenet-vad.gguf
+  --output marblenet-vad-r2.gguf
 ```
 
 BatchNorm layers are fused into convolution weights at convert time (36 tensors from 84 original).

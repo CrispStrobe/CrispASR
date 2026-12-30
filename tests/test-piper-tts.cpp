@@ -64,7 +64,9 @@ static bool write_wav(const char* path, const float* data, int n_samples, int sa
 
 int main(int argc, char** argv) {
     if (argc < 4) {
-        fprintf(stderr, "Usage: %s <model.gguf> <ipa_string> <output.wav> [noise_scale] [noise_w] [--dump <dir>]\n",
+        fprintf(stderr,
+                "Usage: %s <model.gguf> <ipa_string> <output.wav> [noise_scale] [noise_w] [--dump <dir>] "
+                "[--speaker <number>]\n",
                 argv[0]);
         return 1;
     }
@@ -75,10 +77,12 @@ int main(int argc, char** argv) {
     float noise_scale = (argc > 4) ? atof(argv[4]) : 0.0f;
     float noise_w = (argc > 5) ? atof(argv[5]) : 0.0f;
     const char* dump_dir = nullptr;
+    const char* speaker = nullptr;
     for (int i = 4; i < argc - 1; i++) {
         if (strcmp(argv[i], "--dump") == 0) {
             dump_dir = argv[i + 1];
-            break;
+        } else if (strcmp(argv[i], "--speaker") == 0) {
+            speaker = argv[i + 1];
         }
     }
 
@@ -93,6 +97,8 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Failed to load model\n");
         return 1;
     }
+    if (speaker)
+        piper_tts_set_speaker_id(ctx, atoi(speaker));
     if (dump_dir) {
         piper_tts_set_dump_dir(ctx, dump_dir);
         fprintf(stderr, "Dumping intermediates to: %s\n", dump_dir);

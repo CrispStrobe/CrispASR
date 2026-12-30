@@ -79,6 +79,8 @@ public:
 
     const char* name() const override { return "nemotron"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         return CAP_TIMESTAMPS_NATIVE | CAP_WORD_TIMESTAMPS | CAP_TOKEN_CONFIDENCE | CAP_FLASH_ATTN |
                CAP_PUNCTUATION_NATIVE | CAP_TEMPERATURE | CAP_BEAM_SEARCH | CAP_DIARIZE | CAP_AUTO_DOWNLOAD |

@@ -36,7 +36,6 @@
 #include <cstring>
 #include <map>
 #include <memory>
-#include <regex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -44,6 +43,7 @@
 #include "core/gguf_loader.h"
 #include "core/ffn.h"
 #include "core/attention.h"
+#include "core/audio_chunking.h"
 #include "core/mel.h"
 #include "core/bpe.h"
 #include "core/gpu_backend_pref.h"
@@ -230,11 +230,10 @@ struct moss_diarize_context {
     int top_k = 0;
     float top_p = 1.0f;
     uint64_t seed = 0;
-    // Decode cap. Diarize output is long (speaker tags + timestamps + text), so
-    // the default is 1024 rather than the global 512 — a single-pass 300 s file
-    // otherwise truncated (#292). The CLI/session forwards --max-new-tokens here
-    // when the user set it explicitly; unset keeps this 1024 default.
-    int max_new_tokens = 1024;
+    // #292: diarized output is long (tags and time stamps), so the limit follows the
+    // length of the recording. --max-new-tokens / the session setter override it.
+    int max_new_tokens = 0;
+    int window_seconds = 300;
     std::string hotwords;
     std::string ask_override; // custom system instruction (set_ask)
     std::string language;     // language hint
@@ -1478,15 +1477,17 @@ bool moss_diarize_diff::replay(moss_diarize_context* ctx, const float* samples, 
     return true;
 }
 
-static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* samples, int n_samples) {
-    moss_diarize_bench_stage _b_total("total");
+// Decode one window. False when the model could not run.
+static bool moss_diarize_decode_window(struct moss_diarize_context* ctx, const float* samples, int n_samples,
+                                       std::string& result) {
     int n_prompt = 0;
     float* text_embeds = moss_diarize_prepare_prompt(ctx, samples, n_samples, n_prompt);
     if (!text_embeds)
-        return nullptr;
+        return false;
     const auto& hp = ctx->model.hparams;
     // 6. KV cache + prefill
-    const int max_new = ctx->max_new_tokens > 0 ? ctx->max_new_tokens : 1024;
+    const int max_new =
+        ctx->max_new_tokens > 0 ? ctx->max_new_tokens : moss_diarize_token_budget(n_samples, (int)hp.sample_rate);
     int max_ctx = n_prompt + max_new;
     if (ctx->kv_k) {
         if (ctx->kv_max_ctx < max_ctx) {
@@ -1505,12 +1506,25 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
     } else {
         moss_diarize_kv_init(ctx, max_ctx);
     }
+    if (!ctx->kv_k) {
+        free(text_embeds);
+        return false;
+    }
 
+    // In blocks: the attention matrix of a whole prompt takes several GB.
+    const int prefill_block = 512;
     int vocab = 0;
-    float* logits = moss_diarize_run_llm_kv(ctx, text_embeds, n_prompt, 0, nullptr, &vocab);
+    float* logits = nullptr;
+    for (int past = 0; past < n_prompt; past += prefill_block) {
+        free(logits);
+        logits = moss_diarize_run_llm_kv(ctx, text_embeds + (size_t)past * hp.llm_dim,
+                                         std::min(prefill_block, n_prompt - past), past, nullptr, &vocab);
+        if (!logits)
+            break;
+    }
     free(text_embeds);
     if (!logits)
-        return nullptr;
+        return false;
 
     // 7. Decode  (max_new computed above, honors --max-new-tokens, #292)
     std::vector<int32_t> generated;
@@ -1594,8 +1608,14 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
             free(logits);
     }
 
+    if ((int)generated.size() >= max_new)
+        fprintf(stderr,
+                "moss_diarize: stopped at the limit of %d tokens; the end of the recording may be missing "
+                "(raise --max-new-tokens)\n",
+                max_new);
+
     // 8. Detokenize
-    std::string result;
+    result.clear();
     for (int id : generated) {
         const char* t = moss_diarize_token_text(ctx, id);
         if (t)
@@ -1618,6 +1638,25 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
                         fixed.size());
             result = std::move(fixed);
         }
+    }
+    return true;
+}
+
+static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* samples, int n_samples) {
+    if (!ctx || !samples || n_samples <= 0)
+        return nullptr;
+    moss_diarize_bench_stage _b_total("total");
+    const size_t sr = ctx->model.hparams.sample_rate;
+    std::vector<std::pair<size_t, size_t>> windows = {{0, (size_t)n_samples}};
+    if (ctx->window_seconds > 0)
+        windows = audio_chunking::split_at_energy_minima(samples, (size_t)n_samples, (size_t)ctx->window_seconds * sr,
+                                                         std::min(ctx->window_seconds / 4, 30) * sr, sr / 5);
+    std::string result;
+    for (const auto& w : windows) {
+        std::string part;
+        if (!moss_diarize_decode_window(ctx, samples + w.first, (int)(w.second - w.first), part))
+            return nullptr;
+        moss_diarize_append_window(result, part, (double)w.first / (double)sr);
     }
 
     char* out = (char*)malloc(result.size() + 1);
@@ -1680,6 +1719,11 @@ extern "C" void moss_diarize_set_sampling(struct moss_diarize_context* ctx, floa
 extern "C" void moss_diarize_set_max_new_tokens(struct moss_diarize_context* ctx, int max_new_tokens) {
     if (ctx && max_new_tokens > 0)
         ctx->max_new_tokens = max_new_tokens;
+}
+
+extern "C" void moss_diarize_set_window_seconds(struct moss_diarize_context* ctx, int seconds) {
+    if (ctx)
+        ctx->window_seconds = seconds > 0 ? seconds : 0;
 }
 
 extern "C" void moss_diarize_set_ask(struct moss_diarize_context* ctx, const char* instruction) {

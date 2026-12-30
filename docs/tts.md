@@ -98,6 +98,16 @@ $env:CRISPASR_MODELS_DIR = 'D:\ai\crispasr'
   --tts "Hello from the Cori voice." --tts-output cori.wav
 ```
 
+Some voices have several speakers, `en_US-libritts_r-medium` for example 904. Choose one with `--voice` and its number,
+from 0, or its name (`--voice neutral` with `de_DE-thorsten_emotional-medium`); a wrong one prints the choices. The server
+takes `speaker_id`. Files of such voices that were made before 28 December 2026 lack weights and are refused: convert them
+again from [Piper's own files](https://huggingface.co/rhasspy/piper-voices).
+
+```bash
+python models/convert-piper-to-gguf.py --onnx de_DE-thorsten_emotional-medium.onnx --output emotional.gguf
+crispasr --backend piper -m emotional.gguf -l de --voice whisper --tts "Guten Morgen." --tts-output whisper.wav
+```
+
 For the HTTP server and PowerShell, keep `-t 8` separate from `-l en` and call
 the real curl executable (PowerShell aliases `curl` in some versions):
 
@@ -831,7 +841,8 @@ ships pre-generated IPA pronunciation dictionaries for 4 languages —
 
 Dictionaries are auto-downloaded from
 [cstr/g2p-dicts](https://huggingface.co/datasets/cstr/g2p-dicts)
-on first use and cached at `~/.cache/crispasr/`.
+on first use and cached at `~/.cache/crispasr/`. For German a second file, `espeak_de_more.tsv`, adds words
+that the first one lacks; if it cannot be downloaded, CrispASR asks for it again after a week.
 
 ### Numbers are spelled out first
 
@@ -945,6 +956,12 @@ crispasr --backend piper -m auto --g2p-dict olaph --tts "Hello world"
 # Use your own dictionary file
 crispasr --backend piper -m auto --g2p-dict /path/to/my/dict.txt --tts "Hello world"
 ```
+
+Frequent words get the form they have inside a sentence, as espeak-ng would read them: "the" is ðə, and ðɪ before a
+vowel. `CRISPASR_G2P_SENTENCE=0` switches that off.
+
+Piper uses espeak-ng if it is installed, because its voices were trained with it, and the steps below if not. For
+languages without a dictionary here (Italian, Polish and others) Piper needs espeak-ng.
 
 The phonemization cascade tries in order:
 1. Pre-generated IPA dict (99.5% piper-compatible) — auto-download

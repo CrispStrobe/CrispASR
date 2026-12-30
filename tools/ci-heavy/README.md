@@ -41,6 +41,12 @@ pristine/OFF/ON/OFF instrumentation controls. Complete raw evidence is retained;
 bounded replay is separate from free-running speech acceptance. See the
 [reference wiring method](dia-reference-wire/README.md).
 
+`cpu_switches_ab.py` times whole programs with a CPU switch off and on, in turns, on
+an ARM or Apple runner: ggml's own threads, reading weights ahead, fast and packed
+convolutions, Whisper's Q5 files as Q8_0. It keeps times and whether the output is the
+same. Runners are shared, so read ratios, not seconds. Run with
+`-f script=tools/ci-heavy/cpu_switches_ab.py -f runner=ubuntu-24.04-arm -f pip=numpy`.
+
 `whisper_wrapper_validate.py` builds the real CPU library, resolves a public
 Whisper tiny.en GGML revision, and runs twelve compiled pointer-ABI and six
 Python wrapper checks for parallel/DTW/tokens/alternatives/ownership. Exact

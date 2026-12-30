@@ -1,5 +1,6 @@
-// core/ctc_script.h: greedy CTC decoding that settles for one script.
+// core/ctc_script.h: greedy CTC decoding that settles for one script. core/omniasr_langs.h: rows of the languages.
 #include "core/ctc_script.h"
+#include "core/omniasr_langs.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -97,4 +98,30 @@ TEST_CASE("best_path: silence and bad arguments", "[unit][ctc-script]") {
     REQUIRE(decode({{1, 0, 0, 0, 0, 0, 0, 0}, {1, 0, 0, 0, 0, 0, 0, 0}}) == std::vector<int>{0, 0});
     REQUIRE(best_path(nullptr, 8, 0, scripts, 0).empty());
     REQUIRE(best_path(nullptr, 9, 2, scripts, 0) == std::vector<int>{0, 0}); // fewer scripts than tokens
+}
+
+TEST_CASE("OmniASR LLM finds the row of a language", "[unit][omniasr]") {
+    const auto& codes = core_omniasr::languages();
+    REQUIRE(codes.size() == 1693); // the embeddings have one row more, for no language
+    REQUIRE(codes.front() == "aae_Latn");
+    REQUIRE(codes.back() == "zza_Latn");
+    auto row = [&](const char* language) { return core_omniasr::language_row(codes, language); };
+    // Rows of languges_lookup_table.parquet plus one.
+    for (const char* english : {"en", "eng", "eng_Latn", "ENG_latn", "en-US", "en_GB"})
+        CHECK(row(english) == 417);
+    CHECK(row("de") == 367);
+    CHECK(row("fra") == 448);
+    CHECK(row("hi") == 549);
+    CHECK(row("ja") == 632);
+    CHECK(row("zh") == 306);
+    CHECK(row("zh-Hans") == 306);
+    CHECK(row("zho_Hans") == 306);
+    CHECK(codes[row("zh-Hant") - 1] == "cmn_Hant");
+    CHECK(codes[row("ku_Cyrl") - 1] == "kmr_Cyrl");
+    CHECK(codes[row("uz") - 1] == "uzn_Latn");
+    CHECK(codes[row("tk") - 1] == "tuk_Latn");
+    CHECK(codes[row("el") - 1] == "ell_Grek");
+    CHECK(codes[row("ell_Grek_cypr1249") - 1] == "ell_Grek_cypr1249");
+    for (const char* none : {"", "auto", "xx", "e", "English", "lang_0", "_"})
+        CHECK(row(none) == 0);
 }

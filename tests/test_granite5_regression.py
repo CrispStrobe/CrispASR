@@ -7,8 +7,11 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ci-heavy'))
 regression = importlib.import_module('granite5_regression')
+audit = importlib.import_module('granite5_result_audit')
 
 
 class Granite5RegressionInputs(unittest.TestCase):
@@ -22,6 +25,42 @@ class Granite5RegressionInputs(unittest.TestCase):
                 revision='0426caae5f4f536d87058f5cb36d77525dd5bcde',
                 path='granite-speech-5.0-2b/a02a0dd9299e0b759704f520fe3959f50a764f71/jfk-ref.gguf',
                 sha256='ec91b6de806a1919d41edeb604e0aba8b636f3eadc7a4be487c8bd2ff57d5d84', bytes=19195808))
+
+    def test_unperturbed_magnitude_rejects_vnni_outlier(self):
+        expected = np.linspace(1, 2, 1000, dtype=np.float32)
+        # Positive cosine alone cannot hide a scale failure. The known
+        # failing VNNI ratio and the passing AVX2 ratio remain distinct.
+        for ratio, accepted in ((1.0127, False), (1.0058, True), (0.9873, False)):
+            with self.subTest(ratio=ratio):
+                result = audit.metrics(expected, expected * ratio)
+                self.assertGreater(result['cosine'], 0.99999)
+                self.assertEqual(result['pass'], accepted)
+
+    def test_vnni_ceiling_cannot_silently_fall_back(self):
+        flags = 'flags : ' + ' '.join(sorted(regression.VNNI_FLAGS))
+        symbols = '\n'.join(regression.VNNI_SYMBOLS)
+        regression.require_vnni(flags + '\n' + flags, symbols)
+        for cpuinfo, library in ((flags.replace('avx512_vnni', ''), symbols),
+                                 (flags + '\nflags : avx2', symbols),
+                                 ('', symbols), (flags, regression.VNNI_SYMBOLS[0])):
+            with self.subTest(cpuinfo=cpuinfo, library=library), self.assertRaises(ValueError):
+                regression.require_vnni(cpuinfo, library)
+
+    def test_isa_difference_is_diagnostic_and_handles_missing_stages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = [Path(directory) / n for n in ('a', 'b')]
+            a.mkdir(); b.mkdir()
+            x = np.arange(1, 21, dtype='<f4')
+            x.tofile(a / 'llm_prefill_logits.bin')
+            (x * 1.0127).tofile(b / 'llm_prefill_logits.bin')
+            r = regression.isa_difference(a, b)
+            self.assertFalse(r['encoder_out']['valid'])
+            self.assertTrue(r['llm_prefill_logits']['valid'])
+            self.assertNotIn('pass', r['llm_prefill_logits'])
+            self.assertAlmostEqual(r['llm_prefill_logits']['norm_ratio'], 1.0127, places=5)
+            np.zeros(20, dtype='<f4').tofile(b / 'llm_prefill_logits.bin')
+            # Zero-norm diagnostics cannot pass or mask the original failure.
+            self.assertFalse(regression.isa_difference(a, b)['llm_prefill_logits']['valid'])
 
     def test_rejects_mutable_or_unqualified_inputs(self):
         regression.check_pins(self.pins)

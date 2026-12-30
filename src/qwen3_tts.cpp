@@ -4520,6 +4520,7 @@ static bool load_codec(qwen3_tts_context* c, const char* path) {
     codec.out_conv_b = req("codec.dec.out_conv_b");
 
     codec.convs.on_cpu = !codec_gpu && core_cpu_backend::is_cpu(weight_backend) && codec_fastconv_enabled();
+    codec.convs.fast = true; // Winograd for the residual units' kernels of 7 values
     codec.convs.n_threads = c->n_threads;
 
     // ---------- permute tconv weights for causal-trans-conv (mul_mat + col2im) ----------

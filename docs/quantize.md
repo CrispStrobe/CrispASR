@@ -58,7 +58,7 @@ scripts/dev-build.sh --target crispasr-quantize
 
 ```bash
 ./build/bin/crispasr-quantize <input.gguf> <output.gguf> <type> \
-    [--imatrix <file>] [--tensor-type <regex>=<type> ...]
+    [--imatrix <file>] [--tensor-type <regex>=<type> ...] [--threads N]
 ```
 
 `<type>` is one of the `ggml_ftype` names below.
@@ -90,6 +90,9 @@ name. Examples:
 crispasr-quantize model-f16.gguf model.gguf q4_k \
     --tensor-type '^output\.weight$=q8_0' --tensor-type '\.ffn_gate\.=q6_k'
 ```
+
+`--threads N` (or `-t N`) sets the number of threads, by default one for each
+CPU. The bytes of the file do not depend on it.
 
 ### Supported types
 

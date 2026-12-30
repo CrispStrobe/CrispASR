@@ -34,6 +34,8 @@ public:
 
     const char* name() const override { return "moss-audio"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         return CAP_AUTO_DOWNLOAD | CAP_TEMPERATURE | CAP_PUNCTUATION_NATIVE | CAP_BEAM_SEARCH;
     }

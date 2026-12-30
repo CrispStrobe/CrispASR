@@ -4491,6 +4491,30 @@ catch_discover_tests(test-euphon-vadr
     PROPERTIES LABELS "unit;euphon-vadr"
 )
 
+# ─── test-marblenet-vad — MarbleNet VAD against a plain calculation of a tiny
+# random model, and every VAD with unusable files; the published model with
+# CRISPASR_MODEL_MARBLENET_VAD.
+add_executable(test-marblenet-vad
+    test-marblenet-vad.cpp
+)
+target_include_directories(test-marblenet-vad PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/ggml/include
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_compile_definitions(test-marblenet-vad PRIVATE
+    CRISPASR_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+)
+target_link_libraries(test-marblenet-vad PRIVATE
+    Catch2::Catch2WithMain
+    crispasr-lib
+    marblenet-vad
+)
+catch_discover_tests(test-marblenet-vad
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;marblenet-vad"
+)
+
 # ─── test-vad-load-failure — #311 follow-up: a VAD model that fails to DOWNLOAD
 # was indistinguishable from "no VAD requested", so --strict-pipeline could not
 # fire on it. Source-level contract pin; no network, no model.
@@ -6068,6 +6092,33 @@ target_link_libraries(test-decoder-kv-views PRIVATE
 catch_discover_tests(test-decoder-kv-views
     TEST_SPEC "[unit][decoder_kv_views]"
     PROPERTIES LABELS "unit;attention"
+)
+
+# ─── test-espeak-clauses — core/espeak_clauses.h, the punctuation that espeak-ng leaves out ─────────────────────
+add_executable(test-espeak-clauses test-espeak-clauses.cpp)
+target_include_directories(test-espeak-clauses PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-espeak-clauses PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-espeak-clauses
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-g2p-sentence-forms — core/g2p_sentence_forms.h, frequent words inside a sentence ─────────────────────
+add_executable(test-g2p-sentence-forms test-g2p-sentence-forms.cpp)
+target_include_directories(test-g2p-sentence-forms PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-g2p-sentence-forms PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-g2p-sentence-forms
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
+)
+
+# ─── test-rq-spline — core/rq_spline.h against the definition of the spline ─────────────────────
+add_executable(test-rq-spline test-rq-spline.cpp)
+target_include_directories(test-rq-spline PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-rq-spline PRIVATE Catch2::Catch2WithMain)
+catch_discover_tests(test-rq-spline
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit"
 )
 
 # ─── test-cpu-elu — core/cpu_elu.h against its definition ─────────────────────
@@ -8336,10 +8387,10 @@ if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-parler-quant-policy.py
             $<TARGET_FILE:crispasr-quantize>)
     set_tests_properties(parler-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
-    add_test(NAME ctc-tdt-head-quant-policy
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-ctc-tdt-head-quant-policy.py
+    add_test(NAME quant-floor-policy
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test-quant-floor-policy.py
             $<TARGET_FILE:crispasr-quantize>)
-    set_tests_properties(ctc-tdt-head-quant-policy PROPERTIES LABELS "unit" TIMEOUT 120)
+    set_tests_properties(quant-floor-policy PROPERTIES LABELS "unit" TIMEOUT 120)
 endif()
 if (Python3_Interpreter_FOUND AND CRISPASR_BUILD_EXAMPLES AND BUILD_SHARED_LIBS)
     add_test(NAME scnet-surface
