@@ -86,6 +86,11 @@
   and source-reviewed Unicode cleaning / explicit-unit cuts in an opt-in native
   C++ target. Use pinned-model English/Japanese IDs and multilingual normalization
   controls; no approximation, no runtime dispatch, no paid compute.
+  Implemented opt-in native SentencePiece/ICU from the GGUF protobuf, exact
+  source-reviewed unit filtering/cuts and joined-transcript agreement. Local
+  generic and ICU tests pass, including ASan/UBSan and 149251 assigned scalars
+  plus 10000 combined units against the pinned Python source. Real model
+  token IDs and joined native CTC gate await the hosted run.
 - [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
   acoustic preprocessing + full-attention encoder, CTC timestamp adapter
   and tokenizer/blank handling, monotonic CTC alignment of explicit units;
