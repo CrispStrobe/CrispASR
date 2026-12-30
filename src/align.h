@@ -76,3 +76,14 @@ struct ctc_label_span {
  */
 std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, int V, const std::vector<int>& labels,
                                                     int blank_id, bool split_frames = false);
+
+/**
+ * Align explicitly tokenized words using the shared label Viterbi path.
+ * The caller supplies one nonempty sequence of model-specific token IDs per
+ * word. No vocabulary lookup, normalization or insertion of separators is
+ * performed here. Return one half-open frame span per word, or empty on
+ * invalid inputs or an infeasible complete path. In particular, adjacent
+ * identical IDs across a word boundary still require a CTC blank frame.
+ */
+std::vector<ctc_label_span> ctc_forced_align_word_spans(const std::vector<float>& logits, int T, int V,
+                                                       const std::vector<std::vector<int>>& word_labels, int blank_id);

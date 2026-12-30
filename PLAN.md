@@ -30,6 +30,13 @@
   Q8_0 + head and GPU remain unqualified. No evidence that it removes
   Nemotron's lead. Existing CJK character splitting differs from upstream
   presegmented word lists; compare common subtitle units explicitly.
+- Implementation started on `cae8167d481a716913a4a0d4f1ab04f1c63b0dbc`.
+  [Groundwork and local test receipt](docs/validation/issue813-nemotron-aligner.md):
+  pinned artifact inventory, reference/CLI capture and common-denominator
+  paired scoring; shared native CTC word-span function for explicit label
+  sequences. Seven Python controls and standalone production-linked native
+  UBSan/optimized checks pass. No model or upstream wheel execution, full
+  build, GPU validation, native encoder, or refinement parity yet.
 - [ ] **NFA01 — Reference and matched benchmark.** Pin the wheel and
   weights using upstream manifest; inventory/check component licensing and
   source. Retain frontend, encoder, adapter, CTC scores/paths, boundaries
