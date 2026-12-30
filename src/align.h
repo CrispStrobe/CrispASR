@@ -86,4 +86,5 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, 
  * identical IDs across a word boundary still require a CTC blank frame.
  */
 std::vector<ctc_label_span> ctc_forced_align_word_spans(const std::vector<float>& logits, int T, int V,
-                                                       const std::vector<std::vector<int>>& word_labels, int blank_id);
+                                                        const std::vector<std::vector<int>>& word_labels, int blank_id);
+

@@ -779,7 +779,8 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, 
 }
 
 std::vector<ctc_label_span> ctc_forced_align_word_spans(const std::vector<float>& logits, int T, int V,
-                                                       const std::vector<std::vector<int>>& word_labels, int blank_id) {
+                                                        const std::vector<std::vector<int>>& word_labels,
+                                                        int blank_id) {
     if (T <= 0 || V <= 0 || blank_id < 0 || blank_id >= V || word_labels.empty() ||
         logits.size() / (size_t)V != (size_t)T || logits.size() % (size_t)V != 0)
         return {};
@@ -827,3 +828,4 @@ std::vector<ctc_label_span> ctc_forced_align_word_spans(const std::vector<float>
     }
     return words;
 }
+

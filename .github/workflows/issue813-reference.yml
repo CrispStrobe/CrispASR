@@ -1,0 +1,95 @@
+name: issue813 Nemotron reference
+on:
+  push:
+    branches:
+      - codex/issue813-nemotron-aligner-groundwork
+    paths:
+      - '.github/workflows/issue813-reference.yml'
+      - 'tools/ci-heavy/issue813_reference.py'
+  workflow_dispatch:
+    inputs:
+      capture_original:
+        description: 'Run CPU Original after reviewing the pinned companion source and dependencies'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch and verify exact checkpoint
+        run: |
+          python -m pip install huggingface_hub
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, 'tools')
+          import benchmark_nemotron_aligner as bench
+          from huggingface_hub import snapshot_download
+          snapshot_download('17slever17/Nemotron-3.5-ForcedAligner-Ultra-V2',
+              revision=bench.REVISION, local_dir='model',
+              allow_patterns=[*bench.MODEL_FILES, 'hybrid_manifest.json',
+                  'companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl'])
+          bench.verify_model('model')
+          bench.verify_wheel('model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl')
+          PY
+      - name: Inspect pinned checkpoint and wheel without executing model code
+        run: |
+          mkdir -p reference
+          wheel=model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl
+          python tools/benchmark_nemotron_aligner.py inventory --model model --wheel "$wheel" --output reference/inventory.json
+          python tools/ci-heavy/issue813_reference.py inventory --wheel "$wheel" --output reference/source-inventory.json
+          python - <<'PY'
+          import json, zipfile
+          with zipfile.ZipFile('model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl') as z:
+              for name in z.namelist():
+                  if name.endswith('.dist-info/METADATA'):
+                      from email.parser import BytesParser
+                      m = BytesParser().parsebytes(z.read(name))
+                      print('Companion dependencies:', m.get_all('Requires-Dist', []))
+                      print('Companion license:', m.get('License-Expression', m.get('License', 'not specified')))
+          with open('reference/inventory.json') as f:
+              inventory = json.load(f)
+          for name, tensors in inventory['safetensors'].items():
+              print(name, len(tensors), 'tensors')
+              for key, value in tensors.items():
+                  if 'layers.' not in key or 'layers.0.' in key or 'layers.31.' in key:
+                      print(key, value['dtype'], value['shape'])
+          with open('reference/source-inventory.json') as f:
+              for name, symbols in json.load(f).items():
+                  print(name, ', '.join(s['name'] for s in symbols if s['kind'] == 'ClassDef'))
+          PY
+      - name: Install reviewed reference package on CPU
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_original
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl
+      - name: Capture Original CPU speech parity fixture
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_original
+        run: |
+          python - <<'PY'
+          import json
+          with open('reference/units.json', 'w') as f:
+              json.dump('And so my fellow Americans ask not what your country can do for you ask what you can do for your country'.split(), f)
+          PY
+          python tools/ci-heavy/issue813_reference.py capture --model model \
+            --wheel model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl \
+            --device cpu --mode original --audio samples/jfk.wav \
+            --units-json reference/units.json --output-dir reference/original
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue813-reference
+          path: reference/
+          if-no-files-found: warn
+          retention-days: 14

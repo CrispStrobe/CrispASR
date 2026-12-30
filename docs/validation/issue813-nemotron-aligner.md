@@ -129,3 +129,34 @@ upstream package execution were not available in this local check. Native
 acoustic encoder/CTC model conversion, tokenizer parity, intermediate capture,
 boundary refinement, dispatch, bindings, quantization and real-model acceptance
 remain open. Do not register an unsupported model or claim #813 resolved.
+
+## Intermediate reference capture
+
+`tools/ci-heavy/issue813_reference.py` adds a separate model-parity fixture
+capture. Run its `inventory` subcommand with the verified wheel to inspect
+Python class/function names without importing the package. The
+`issue813-reference.yml` workflow first verifies and inventories the exact
+checkpoint without executing model code. The optional manual CPU Original
+capture is intended for use **after** reviewing the companion and dependencies.
+
+On a reviewed installation and with a local speech fixture, provide a JSON
+array of the exact presegmented transcript units:
+
+```sh
+python tools/ci-heavy/issue813_reference.py capture --model /path/to/snapshot \
+  --wheel /path/to/nemotron_fa_ultra-0.7.0-py3-none-any.whl \
+  --audio /path/to/speech.wav --units-json units.json \
+  --device cuda:0 --mode v2 --output-dir v2-reference
+```
+
+For the Original CPU reference, set `--device cpu --mode original`. The output
+contains module call names, output shapes, dtypes, devices, selected finite
+activation arrays in NPZ, actual word intervals, exact artifact hashes, and
+exceptions. `--stages` and `--max-mib` control capture selection and storage
+budget; FP16/BF16 activations are widened to FP32 without changing their values.
+Trace instrumentation affects runtime, so capture time is not a speed benchmark.
+Only registered module outputs are automatically observed; functional steps,
+lazy modules, semantic stage coverage, hybrid selection and repair activation
+still require source-specific audit. A successful discovery capture does not
+by itself certify the full V2 path. No reporter corpus accuracy can be inferred
+from the repository's English speech fixture.

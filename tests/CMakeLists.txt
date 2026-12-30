@@ -8237,6 +8237,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME nemotron-aligner-benchmark-controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_nemotron_aligner_benchmark.py)
     set_tests_properties(nemotron-aligner-benchmark-controls PROPERTIES LABELS "unit;alignment;nemotron")
+    add_test(NAME nemotron-reference-controls
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_nemotron_reference.py)
+    set_tests_properties(nemotron-reference-controls PROPERTIES LABELS "unit;alignment;nemotron")
     add_test(NAME qwen3-ultra-head-converter-controls
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_qwen3_ultra_head_converter.py)
     set_tests_properties(qwen3-ultra-head-converter-controls PROPERTIES LABELS "unit;qwen3-asr;alignment" SKIP_RETURN_CODE 77)
@@ -8666,3 +8669,4 @@ catch_discover_tests(test-sinusoidal-positions
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;fastpitch"
 )
+
