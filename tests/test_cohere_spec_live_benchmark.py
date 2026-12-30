@@ -1,10 +1,12 @@
 """Integrity checks for the real, trained-head decode benchmark."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import benchmark_cohere_spec_decode as live
@@ -70,6 +72,47 @@ class TestLive(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.compare(sample(), wrong, [11, 10], 4, 1, teacher_drift=True)
 
+    def test_default_arm_environment_and_order(self):
+        head = Path("head.gguf")
+        with patch.dict(os.environ, {live.bench.PREFIX + "STEP_CACHE": "1", live.DECODE: "99",
+                                    live.bench.HEAD_PATH: "old.gguf"}):
+            live.configure_arm("default", head, 4)
+            self.assertEqual({k: v for k, v in os.environ.items() if k.startswith(live.bench.PREFIX)},
+                             {live.bench.PREFIX + "BENCH": "1"})
+            live.configure_arm("spec", head, 4)
+            self.assertEqual(os.environ[live.DECODE], "4")
+            self.assertEqual(os.environ[live.bench.HEAD_PATH], str(head.resolve()))
+            live.configure_arm("greedy", head, 4)
+            self.assertNotIn(live.DECODE, os.environ)
+            self.assertEqual(os.environ[live.bench.PREFIX + "BATCH"], "1")
+            live.configure_arm("default", head, 4)
+            self.assertNotIn(live.bench.HEAD_PATH, os.environ)
+        orders = [live.arm_order(0, n, True) for n in range(6)]
+        self.assertEqual(len(set(orders)), 6)
+        for position in range(3):
+            self.assertEqual(sorted(order[position] for order in orders), ["default", "default", "greedy", "greedy", "spec", "spec"])
+
+    def test_default_comparison_and_coverage(self):
+        default = sample()
+        default["transcribe_ms"] = 62.
+        p = live.compare(sample(), sample(TRACE), [10, 11], 4, 1, "test words", default=default)
+        pairs = [dict(p, clip=0, rep=n) for n in range(4)]
+        result = live.summary(pairs, 1, 1, 3, True)
+        self.assertEqual(result["default_total_wall_ratio"], 2.)
+        self.assertEqual(result["default_wer"], 0.)
+        self.assertEqual(result["default_max_abs_logprob_error"], 0.)
+        for key, value in (("tokens", [10, 12]), ("text", "wrong"), ("logprobs", [-1.01, -2.]),
+                           ("transcribe_ms", float("nan")), ("log", PHASE + TRACE), ("log", "")):
+            bad = dict(default, **{key: value})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                live.compare(sample(), sample(TRACE), [10, 11], 4, 1, default=bad)
+        for key, val in (("default_ms", None), ("default_decode_ms", 0), ("default_max_abs_logprob_error", 1e-3)):
+            bad = dict(pairs[0], **{key: val})
+            if val is None:
+                del bad[key]
+            with self.assertRaises(ValueError):
+                live.summary([bad, *pairs[1:]], 1, 1, 3, True)
+
     def test_reporting(self):
         p = live.compare(sample(), sample(TRACE), [10, 11], 4, 1, "a b")
         pairs = [dict(p, clip=0, rep=n) for n in range(4)]
@@ -100,7 +143,12 @@ class LiveIntegration(unittest.TestCase):
         root = fixture.stub.root
         c, lib = root / "fake.c", root / "fake.so"
         injection = 'if (getenv("CRISPASR_COHERE_V2_SPEC_DECODE")) fprintf(stderr, ' + json.dumps(TRACE) + ');'
-        c.write_text(FAKE_NATIVE.replace("pcm[0] != 0.0f || n != 16000", "pcm[0] != 9.0f/32768.0f || n != 128")
+        # Default context must have neither a head nor constrained tuning at initialization and request time.
+        native_source = FAKE_NATIVE.replace('strcmp(getenv("CRISPASR_COHERE_V2_BATCH"),"1")',
+                                           '(getenv("CRISPASR_COHERE_V2_BATCH") && strcmp(getenv("CRISPASR_COHERE_V2_BATCH"),"1"))')
+        native_source = native_source.replace('return malloc(1);', 'unsigned char *ctx = malloc(1); *ctx = getenv("CRISPASR_COHERE_V2_SPEC_HEAD") != NULL;\n    if (!*ctx && getenv("CRISPASR_COHERE_V2_BATCH")) abort(); return ctx;')
+        native_source = native_source.replace('(void)ctx;\n    if (pcm', 'if (!*(unsigned char *)ctx && (getenv("CRISPASR_COHERE_V2_SPEC_HEAD") || getenv("CRISPASR_COHERE_V2_BATCH") || getenv("CRISPASR_COHERE_V2_SPEC_DECODE"))) abort();\n    if (pcm')
+        c.write_text(native_source.replace("pcm[0] != 0.0f || n != 16000", "pcm[0] != 9.0f/32768.0f || n != 128")
                      .replace("bench 1.00 s audio:", "bench 0.01 s audio:").replace("{10,11}", "{2,3}")
                      .replace("CPU, shadow only", "CPU").replace('char *w = getenv', injection + ' char *w = getenv'))
         subprocess.run(["cc", "-shared", "-fPIC", str(c), "-o", str(lib)], check=True)
@@ -120,6 +168,21 @@ class LiveIntegration(unittest.TestCase):
             self.assertTrue(report["passed"] and report["complete"])
             self.assertEqual(report["summary"]["accepted"], 3)
             self.assertEqual([p["order"][0] for p in report["pairs"]], ["greedy", "spec"] * 2)
+        result = subprocess.run(args + ["--output", str(root / "default"), "--language", "en", "--compare-defaults"],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((root / "default/report.json").read_text())
+        self.assertTrue(report["complete"] and report["passed"] and report["compare_defaults"])
+        self.assertEqual(report["summary"]["default_max_abs_logprob_error"], 0.)
+        self.assertGreater(report["summary"]["default_total_wall_ratio"], 0.)
+        self.assertEqual([p["order"] for p in report["pairs"]], [list(live.arm_order(0, n, True)) for n in range(4)])
+        self.assertNotIn("spec-head", (root / "default/default-startup.log").read_text())
+        self.assertEqual(set(report["pairs"][0]["loadavg"]), {"greedy", "spec", "default"})
+        rejected = subprocess.run(args + ["--output", str(root / "drift"), "--compare-defaults", "--allow-teacher-drift"],
+                                  text=True, capture_output=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("requires frozen teacher IDs", rejected.stderr)
+        self.assertFalse((root / "drift").exists())
 
 
 if __name__ == "__main__":

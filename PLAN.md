@@ -624,6 +624,21 @@ sequential 16-row batches with 3 GiB available memory before each; train
 only after full validation, same pilot architecture/seed, checkpoint
 epochs and 3.5 GiB available memory. No WER or speedup claim yet.
 
+**2026-12-30 SPEC-10/11 default-baseline qualification.**
+[Receipt](docs/validation/cohere-spec-default-baseline-20261230.md):
+opt-in `--compare-defaults` adds an interleaved third native arm with
+untouched Cohere CPU defaults and no loaded draft, separately resident.
+Require exact frozen teacher IDs/text, token logprob tolerance, complete
+coverage and actual SPEC EOS; no teacher-drift override. Record total and
+paired default-relative timings, WER with pinned references, startup options
+and per-call load. 24/24 focused tests pass including the mock C ABI;
+no new hosted CI or production changes. At receipt: 209/220 DE rows
+(192 accepted, 17 exclusions), 133/284 EN (132 accepted), final DE batch
+waiting on memory guard. Finish both full manifests and train, validate
+native head parity and test acceptance; compare predeclared K=2 and K=8
+against default and strict baselines on quiet hardware. Do not enable until
+actual measured wins and all SPEC-11 correctness/compatibility gates pass.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights
