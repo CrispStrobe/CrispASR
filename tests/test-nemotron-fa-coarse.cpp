@@ -10,8 +10,8 @@ int main(int argc, char** argv) {
         std::ifstream spec(argv[1]);
         std::ifstream values(argv[2], std::ios::binary | std::ios::ate);
         int T, V, blank, N, W;
-        if (!(spec >> T >> V >> blank >> N >> W) || !values || T <= 0 || V <= 0 || N <= 0 || W <= 0 ||
-            T > 4000 || V > 30000 || N > 4000 || W > N)
+        if (!(spec >> T >> V >> blank >> N >> W) || !values || T <= 0 || V <= 0 || N <= 0 || W <= 0 || T > 4000 ||
+            V > 30000 || N > 4000 || W > N)
             return 1;
         const auto bytes = values.tellg();
         if (bytes != (std::streamoff)((size_t)T * V * sizeof(float)))

@@ -9,6 +9,7 @@ on:
       - 'models/convert-nemotron-fa-reference-to-gguf.py'
       - 'src/nemotron_fa_*'
       - 'tools/ci-heavy/issue813_native_probe.py'
+      - 'tools/ci-heavy/issue813_japanese_fixture.py'
   workflow_dispatch:
     inputs:
       capture_original:
@@ -117,6 +118,18 @@ jobs:
           python tools/ci-heavy/issue813_native_probe.py --model model --audio samples/jfk.wav \
             --reference reference/original --frontend-probe /tmp/nemotron-fa-frontend \
             --coarse-probe /tmp/nemotron-fa-coarse --output reference/native-probe.json
+      - name: Japanese speech reference and native stage parity
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          python tools/ci-heavy/issue813_japanese_fixture.py --output-dir /tmp/ja-fixture
+          cp /tmp/ja-fixture/provenance.json reference/japanese-provenance.json
+          HF_HUB_OFFLINE=1 python tools/ci-heavy/issue813_reference.py capture --model model \
+            --wheel model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl \
+            --device cpu --mode original --audio /tmp/ja-fixture/audio.wav \
+            --units-json /tmp/ja-fixture/units.json --output-dir reference/japanese
+          python tools/ci-heavy/issue813_native_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
+            --reference reference/japanese --frontend-probe /tmp/nemotron-fa-frontend \
+            --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-native-probe.json
       - name: Check native formatting and retain exact diff if needed
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         run: |

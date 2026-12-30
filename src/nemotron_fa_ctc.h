@@ -14,8 +14,8 @@ struct word_cut {
     int first_content;
 };
 
-bool coarse_spans(const std::vector<float>& log_probs, int frames, int vocab, int blank,
-                  const std::vector<int>& tokens, const std::vector<word_cut>& cuts,
-                  std::vector<ctc_label_span>& token_spans, std::vector<ctc_label_span>& word_spans);
+bool coarse_spans(const std::vector<float>& log_probs, int frames, int vocab, int blank, const std::vector<int>& tokens,
+                  const std::vector<word_cut>& cuts, std::vector<ctc_label_span>& token_spans,
+                  std::vector<ctc_label_span>& word_spans);
 
 } // namespace nemotron_fa

@@ -46,7 +46,12 @@
   582 tensors roundtrip checked, 22 English words, 11 finite activation arrays.
   Pinned companion source audited from the subsequent artifact. Native log-mel,
   normalization, feature stacking and coarse CTC word cuts implemented and
-  locally checked optimized/UBSan; real-stage probe running. Full V2 CUDA BF16,
+  locally checked optimized/UBSan. [Real-stage probe 52837245974](https://github.com/CrispStrobe/CrispASR/actions/runs/52837245974)
+  passed: 54 finite activation arrays, frontend maximum absolute error < 0.00024,
+  exact coarse 35/35 token and 22/22 word paths with upstream scores. Durable
+  [JFK receipt](docs/validation/issue813-reference-jfk.json). A pinned FLEURS
+  Japanese development speech parity fixture is added; no reporter timing data.
+  Full V2 CUDA BF16,
   native transformer and learned boundary refinement, dispatch and paired Japanese
   remain open.
 - [ ] **NFA01 — Reference and matched benchmark.** Pin the wheel and

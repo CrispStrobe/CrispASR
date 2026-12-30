@@ -4,9 +4,9 @@
 
 namespace nemotron_fa {
 
-bool coarse_spans(const std::vector<float>& log_probs, int frames, int vocab, int blank,
-                  const std::vector<int>& tokens, const std::vector<word_cut>& cuts,
-                  std::vector<ctc_label_span>& token_spans, std::vector<ctc_label_span>& word_spans) {
+bool coarse_spans(const std::vector<float>& log_probs, int frames, int vocab, int blank, const std::vector<int>& tokens,
+                  const std::vector<word_cut>& cuts, std::vector<ctc_label_span>& token_spans,
+                  std::vector<ctc_label_span>& word_spans) {
     token_spans.clear();
     word_spans.clear();
     if (frames <= 0 || vocab <= 0 || blank < 0 || blank >= vocab || tokens.empty() || cuts.empty() ||

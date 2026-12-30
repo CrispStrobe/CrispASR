@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare production-linked native stage probes to the exact captured Original reference."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -32,6 +33,8 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
     report = json.loads((args.reference / "reference.json").read_text())
+    if hashlib.sha256(args.audio.read_bytes()).hexdigest() != report["audio_sha256"]:
+        raise ValueError("audio differs from reference")
     if report["requested_mode"] != "original" or "error" in report or report["duration"] > 30:
         raise ValueError("use a complete single-window Original capture")
     with np.load(args.reference / "stage_arrays.npz", allow_pickle=False) as arrays:
