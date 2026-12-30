@@ -3,12 +3,15 @@ on:
   push:
     branches:
       - codex/issue813-nemotron-aligner-groundwork
+      - codex/issue813-nemotron-native-base
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
       - 'models/convert-nemotron-fa-reference-to-gguf.py'
       - 'src/nemotron_fa_*'
       - 'tools/ci-heavy/issue813_native_probe.py'
+      - 'tools/ci-heavy/issue813_acoustic_probe.py'
+      - 'tests/test-nemotron-fa-*'
       - 'tools/ci-heavy/issue813_japanese_fixture.py'
   workflow_dispatch:
     inputs:
@@ -29,6 +32,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          submodules: recursive
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -93,7 +97,6 @@ jobs:
               receipt = json.load(f)
           print({k: v for k, v in receipt.items() if k != 'tensors'})
           PY
-          rm /tmp/nemotron-fa-reference.gguf
       - name: Capture Original CPU speech parity fixture
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         env:
@@ -130,6 +133,27 @@ jobs:
           python tools/ci-heavy/issue813_native_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
             --reference reference/japanese --frontend-probe /tmp/nemotron-fa-frontend \
             --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-native-probe.json
+      - name: Build native GGUF acoustic base
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenblas-dev ninja-build
+          cmake -S . -B /tmp/nemotron-native-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF -DGGML_OPENBLAS=ON -DCRISPASR_BUILD_TESTS=ON \
+            -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_OPUS=OFF
+          cmake --build /tmp/nemotron-native-build --target test-nemotron-fa-acoustic test-nemotron-fa-acoustic-reference -j 4
+          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-acoustic-controls$' --output-on-failure
+      - name: Native acoustic base parity on English and Japanese speech
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          probe=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-acoustic-reference -print -quit)
+          test -x "$probe"
+          python tools/ci-heavy/issue813_acoustic_probe.py --gguf /tmp/nemotron-fa-reference.gguf \
+            --audio samples/jfk.wav --reference reference/original --acoustic-probe "$probe" \
+            --coarse-probe /tmp/nemotron-fa-coarse --output reference/acoustic-probe.json
+          python tools/ci-heavy/issue813_acoustic_probe.py --gguf /tmp/nemotron-fa-reference.gguf \
+            --audio /tmp/ja-fixture/audio.wav --reference reference/japanese --acoustic-probe "$probe" \
+            --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-acoustic-probe.json
       - name: Check native formatting and retain exact diff if needed
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         run: |

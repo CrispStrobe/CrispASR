@@ -1,0 +1,28 @@
+{
+  "dataset": "google/fleurs",
+  "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+  "license": "CC-BY-4.0",
+  "split": "dev",
+  "config": "ja_jp",
+  "source_file": "11052728666022746352.wav",
+  "tsv_git_blob": "0bba0bbe0a5189b9c6c6db327f380c42f869a727",
+  "transcript": "自然主義者や哲学者たちは、古典書、特にラテン語で書かれた聖書に注目していました。",
+  "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+  "units": [
+    "自然主義者",
+    "や",
+    "哲学者",
+    "たち",
+    "は、",
+    "古典書、",
+    "特に",
+    "ラテン語",
+    "で",
+    "書かれた",
+    "聖書",
+    "に",
+    "注目",
+    "していました。"
+  ],
+  "scope": "Japanese speech implementation parity fixture, not subtitle accuracy evaluation"
+}

@@ -65,6 +65,22 @@
   Ultra F16 +/- local head then Q8_0, original Qwen FA and XLSR-ja,
   comparing full upstream Nemotron V2 separately. Reporter script/raw
   examples are still needed to reproduce the seven-scene experiment.
+- **NFA02 follow-up claim (2026-12-30, Codex):** after the merged PR #820
+  frontend/coarse path, implement and qualify the unquantized native acoustic
+  transformer and CTC adapter against the pinned Original CPU English and
+  Japanese staged receipts. Do not register a usable full V2 backend before
+  refinement and CUDA evidence; no paid compute is authorized in this step.
+  Implementation in PR #821: native F32 encoder (32 blocks), GGUF CPU loader
+  and two-block timestamp adapter with split-half RoPE, transposed convolution,
+  residual CTC projection and window/core cropping. Model-free strict build,
+  optimized, UBSan and ASan/UBSan controls pass (LeakSanitizer unavailable in
+  the sandbox); the fixed-width synthetic path emits all 41 expected stages.
+  Hosted run 52846394116 passed all 41/41 native acoustic stages on each
+  of English and Japanese speech and exact native-logit coarse token/word
+  spans (35/35, 22/22 and 46/46, 14/14 respectively). All 516 CTC frame argmaxes
+  matched. Only formatting failed; applied the runner's exact diff.
+  Tokenizer IDs remain supplied by the reference capture, and NFA02 stays
+  open until exact native text processing and broader audio parity.
 - [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
   acoustic preprocessing + full-attention encoder, CTC timestamp adapter
   and tokenizer/blank handling, monotonic CTC alignment of explicit units;

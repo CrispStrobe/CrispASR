@@ -8448,6 +8448,13 @@ add_executable(test-nemotron-fa-coarse test-nemotron-fa-coarse.cpp)
 target_link_libraries(test-nemotron-fa-coarse PRIVATE nemotron-fa-core Threads::Threads)
 add_test(NAME nemotron-fa-coarse-controls COMMAND test-nemotron-fa-coarse)
 set_tests_properties(nemotron-fa-coarse-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-acoustic test-nemotron-fa-acoustic.cpp)
+target_link_libraries(test-nemotron-fa-acoustic PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-acoustic-controls COMMAND test-nemotron-fa-acoustic)
+set_tests_properties(nemotron-fa-acoustic-controls PROPERTIES LABELS "unit;alignment;nemotron")
+# Actual checkpoint probe is opt-in via the issue813 reference workflow.
+add_executable(test-nemotron-fa-acoustic-reference test-nemotron-fa-acoustic-reference.cpp)
+target_link_libraries(test-nemotron-fa-acoustic-reference PRIVATE nemotron-fa-gguf)
 
 add_test(NAME qwen3-ultra-boundary-reference COMMAND test-qwen3-ultra-boundary)
 set_tests_properties(qwen3-ultra-boundary-reference PROPERTIES LABELS "unit;qwen3-asr;alignment")
