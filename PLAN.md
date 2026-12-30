@@ -147,6 +147,17 @@
   scorer using a native F32 matrix kernel and strict checkpoint shapes;
   isolate logits using captured high-level inputs, then separately compare
   original repaired intervals. Qualify CPU only; no V2 hybrid or dispatch.
+  Implemented single-scale START masked Conv1d/GELU, projected context and
+  three audio attention blocks, peak and query scoring; END normalization,
+  three Conv1d blocks including dilation, context and candidate scoring;
+  stable physically masked expectation and fallback. Separate 50-tensor
+  GGUF provider validates exact shapes and uses shared CPU matmul with
+  convolution views. Strict compilation, synthetic convolution/attention
+  padding and mask tests, complete zero-weight head and decode controls,
+  ASan/UBSan, and GGML header compile pass locally. Actual pinned weights
+  and logits (both reference fixtures) await hosted gate. Native-head final
+  intervals use the captured upstream CTC path/states, not native acoustic
+  inputs; integration and V2 hybrid remain separate.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
