@@ -37,6 +37,12 @@
   sequences. Seven Python controls and standalone production-linked native
   UBSan/optimized checks pass. No model or upstream wheel execution, full
   build, GPU validation, native encoder, or refinement parity yet.
+- [Hosted inventory 52834783534](https://github.com/CrispStrobe/CrispASR/actions/runs/52834783534)
+  verified all pinned files, 893 main tensors, 35 start-head and 15 end-head
+  tensors, and the companion source symbol inventory. Added bounded activation
+  capture and an experimental lossless acoustic/local-head GGUF reference bundle
+  (not runnable). Original CPU inference/converter roundtrip hosted check is
+  pending; full V2 CUDA BF16, native graph, fusion and paired Japanese remain open.
 - [ ] **NFA01 — Reference and matched benchmark.** Pin the wheel and
   weights using upstream manifest; inventory/check component licensing and
   source. Retain frontend, encoder, adapter, CTC scores/paths, boundaries

@@ -136,8 +136,10 @@ remain open. Do not register an unsupported model or claim #813 resolved.
 capture. Run its `inventory` subcommand with the verified wheel to inspect
 Python class/function names without importing the package. The
 `issue813-reference.yml` workflow first verifies and inventories the exact
-checkpoint without executing model code. The optional manual CPU Original
-capture is intended for use **after** reviewing the companion and dependencies.
+checkpoint without executing model code, then separately runs CPU Original on
+the dedicated hosted job with read-only repository permissions and no checkout
+credentials. A source-symbol inventory is not a full security or license audit;
+review the companion before installing it on a persistent host.
 
 On a reviewed installation and with a local speech fixture, provide a JSON
 array of the exact presegmented transcript units:
@@ -160,3 +162,31 @@ lazy modules, semantic stage coverage, hybrid selection and repair activation
 still require source-specific audit. A successful discovery capture does not
 by itself certify the full V2 path. No reporter corpus accuracy can be inferred
 from the repository's English speech fixture.
+
+## First real inventory and reference conversion
+
+[Hosted inventory run 52834783534](https://github.com/CrispStrobe/CrispASR/actions/runs/52834783534)
+downloaded and verified all eight pinned files. The successful static inventory
+found 893 main-checkpoint tensors, 35 Start Local Head tensors and 15 End Local
+Head tensors. The encoder has 128-wide per-head Q/K norm weights, whereas
+the timestamp adapter uses 80-wide, confirming these are distinct transformer
+configurations. The 632,302-byte SentencePiece protobuf is embedded in the
+checkpoint. The wheel's package metadata lists torch, numpy, scipy, safetensors,
+sentencepiece, soundfile, huggingface-hub and numba; no separate package license
+was declared in that metadata. The checkpoint card declares OpenMDW-1.1.
+
+The experimental `models/convert-nemotron-fa-reference-to-gguf.py` converter
+uses this actual inventory to validate the plain-text acoustic tensor shapes
+and includes both local heads. It preserves tensor values (BF16 widened to
+FP32, original F32 kept unchanged), stores the embedded tokenizer bytes intact,
+and verifies every stored tensor on reading the GGUF back. It deliberately
+uses the non-runtime architecture `nemotron-fa-reference`. It omits the
+diarization branch and does not load either PyTorch Dense Boundary/Fusion file.
+This is a lossless reference bundle, not a compatible product model; the
+native graph, tokenizer semantics, head feature extraction and fusion/repair
+are not implemented yet.
+
+The first hosted run was inventory-only: no acoustic inference, activation
+arrays or timestamp comparisons were performed on that run. The follow-up
+workflow runs the converter check and Original CPU reference separately.
+The CUDA BF16 full-V2 path and paired Japanese accuracy remain outstanding.

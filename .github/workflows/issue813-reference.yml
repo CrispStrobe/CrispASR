@@ -6,10 +6,11 @@ on:
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
+      - 'models/convert-nemotron-fa-reference-to-gguf.py'
   workflow_dispatch:
     inputs:
       capture_original:
-        description: 'Run CPU Original after reviewing the pinned companion source and dependencies'
+        description: 'Run CPU Original on the isolated hosted runner'
         type: boolean
         default: false
 permissions:
@@ -69,13 +70,27 @@ jobs:
               for name, symbols in json.load(f).items():
                   print(name, ', '.join(s['name'] for s in symbols if s['kind'] == 'ClassDef'))
           PY
-      - name: Install reviewed reference package on CPU
-        if: github.event_name == 'workflow_dispatch' && inputs.capture_original
+      - name: Install pinned reference package on CPU
+        if: github.event_name == 'push' || inputs.capture_original
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl
+          python -m pip install model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl gguf
+      - name: Convert and roundtrip-check all plain-text acoustic and local-head tensors
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          python models/convert-nemotron-fa-reference-to-gguf.py --model model \
+            --output /tmp/nemotron-fa-reference.gguf --receipt reference/converter.json
+          python - <<'PY'
+          import json
+          with open('reference/converter.json') as f:
+              receipt = json.load(f)
+          print({k: v for k, v in receipt.items() if k != 'tensors'})
+          PY
+          rm /tmp/nemotron-fa-reference.gguf
       - name: Capture Original CPU speech parity fixture
-        if: github.event_name == 'workflow_dispatch' && inputs.capture_original
+        if: always() && (github.event_name == 'push' || inputs.capture_original)
+        env:
+          HF_HUB_OFFLINE: '1'
         run: |
           python - <<'PY'
           import json
