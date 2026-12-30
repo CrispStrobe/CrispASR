@@ -669,6 +669,19 @@ both widths. See [receipt](docs/validation/cohere-spec-nano-de-expanded-20261230
 No speed claim or production enablement. English extraction resumed from
 133/284 automatically after DE reservation release; RAM guards preserved.
 
+**2026-12-30 SPEC-10/11 validation-only width replay (complete locally).**
+The actual shared C++ cursor reproduced all 528 frozen teacher IDs across
+9 DE validation clips with widths 1/2/3/4/6/8/16/32. K2 saves 157 forwards
+with 355 guesses; K3 saves 206 with 610 guesses; K8 saves 251 with 1,709.
+K16/32 save only one additional forward relative to K8. See the
+[diagnostic receipt](docs/validation/cohere-spec-validation-replay-20261230.md)
+for exact inputs, accounting and hypothetical row-cost bounds. 3/3 local
+holdout tests pass. No reserved test arrays opened, speed claim, width
+auto-selection or production routing change. Next: validation-only live
+timing (K2/3/4/8) on suitable hardware, freeze a policy then qualify on a
+fresh held-out cohort. EN 272/284; exact extraction/training RAM guards
+preserved.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights

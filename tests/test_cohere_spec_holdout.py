@@ -6,7 +6,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -70,6 +72,41 @@ class HoldoutTest(unittest.TestCase):
         self.receipt_path.write_text(json.dumps(self.receipt))
         with self.assertRaisesRegex(ValueError, "GGUF does not match"):
             draft.evaluate_test(self.manifest, self.trained)
+
+    @unittest.skipUnless(shutil.which("c++"), "C++ compiler required for real cursor replay")
+    def test_validation_only_cursor_replay(self):
+        import cohere_spec_validation_replay as replay
+        original = draft.read_sample
+        accessed = []
+
+        def read_without_test(dataset, sample):
+            self.assertNotEqual(sample.split, "test")
+            accessed.append(sample.split)
+            return original(dataset, sample)
+
+        with patch.object(draft, "read_sample", side_effect=read_without_test):
+            report = replay.compute(self.manifest, self.trained, shutil.which("c++"))
+        self.assertIn("val", accessed)
+        self.assertEqual(report["split"], "val")
+        self.assertEqual(report["samples"], 1)
+        self.assertFalse(report["timing_sample"] or report["production_qualified"])
+        self.assertEqual([x["width"] for x in report["widths"]], list(replay.WIDTHS))
+        self.assertEqual(report["widths"][0]["passes"], report["widths"][0]["tokens"])
+        self.assertEqual(report["widths"][0]["accepted"], 0)
+        self.assertIsNone(report["widths"][0]["hypothetical_fixed_to_row_break_even"])
+        with tempfile.TemporaryDirectory() as work:
+            exe = replay.build_helper(Path(work), shutil.which("c++"))
+            perfect = replay.replay(exe, [2, 3, 4, 5], [2, 3, 4, 5])
+            self.assertEqual(perfect[1]["passes"], 4)
+            self.assertEqual(perfect[8]["passes"], 1)
+            self.assertEqual(perfect[8]["accepted"], 3)
+            mismatch = replay.replay(exe, [2, 3, 4, 5], [9, 9, 9])
+            self.assertEqual(mismatch[8]["accepted"], 0)
+            self.assertEqual(mismatch[8]["passes"], 4)
+            empty = replay.replay(exe, [2, 3, 4, 5], [])
+            self.assertTrue(all(x["passes"] == 4 and x["proposed"] == 0 for x in empty.values()))
+            with self.assertRaises(subprocess.CalledProcessError):
+                replay.replay(exe, [], [2])
 
     def test_native_test_only_benchmark(self):
         c = self.stub.root / "fake-benchmark.c"
