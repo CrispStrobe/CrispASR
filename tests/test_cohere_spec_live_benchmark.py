@@ -152,6 +152,40 @@ class LiveIntegration(unittest.TestCase):
     def tearDownClass(cls):
         mocks.HoldoutTest.tearDownClass()
 
+    def test_validation_binding_never_reads_test(self):
+        import cohere_spec_draft as draft
+        import cohere_spec_extract as extract
+        from types import SimpleNamespace
+        fixture = mocks.HoldoutTest(methodName="test_native_test_only_benchmark")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        args = SimpleNamespace(heldout_features=fixture.manifest, heldout_audio_manifest=fixture.stub.manifest,
+                               training_dir=fixture.trained, model=fixture.stub.teacher, head=fixture.head,
+                               language="en")
+        read_feature, read_audio = draft.read_sample, extract.read_pcm
+        seen = []
+
+        def only_val_feature(dataset, sample):
+            self.assertEqual(sample.split, "val")
+            seen.append(sample.id)
+            return read_feature(dataset, sample)
+
+        def only_val_audio(path, sha):
+            self.assertEqual(path.name, "audio2.wav")
+            return read_audio(path, sha)
+
+        with patch.object(draft, "read_sample", side_effect=only_val_feature), \
+                patch.object(extract, "read_pcm", side_effect=only_val_audio), \
+                patch.object(live.bench, "bind_holdout", side_effect=AssertionError("test access")):
+            report, clips = live.bind_validation(args)
+        self.assertEqual(report["split"], "val")
+        self.assertEqual(report["samples"], 1)
+        self.assertEqual(seen, ["2"])
+        self.assertEqual([p.name for p in clips], ["audio2.wav"])
+        fixture.stub.manifest.write_text(fixture.stub.manifest.read_text() + "\n")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            live.bind_validation(args)
+
     def test_real_decode_cli_and_wrong_language(self):
         fixture = mocks.HoldoutTest(methodName="test_native_test_only_benchmark")
         fixture.setUp()
@@ -227,7 +261,25 @@ class LiveIntegration(unittest.TestCase):
         self.assertEqual((report["warmups"], report["runs"], len(report["pairs"])), (0, 1, 1))
         self.assertEqual(report["summary"]["default_wer"], 0.)
         self.assertFalse(any("ratio" in k or k.endswith("_ms") for k in report["summary"]))
-        for bad, label in ((audit, "no-refs"), (audit + reference_args + ["--runs", "3"], "extra-runs"),
+        # Recompile the same C ABI stub to accept ONLY the validation WAV.
+        c.write_text(c.read_text().replace("9.0f/32768.0f", "2.0f/32768.0f"))
+        subprocess.run(["cc", "-shared", "-fPIC", str(c), "-o", str(lib)], check=True)
+        validation = audit + ["--development-validation"]
+        result = subprocess.run(validation + ["--output", str(root / "validation")],
+                                text=True, capture_output=True, timeout=30,
+                                env=dict(os.environ, SPEC_MOCK_SINGLE_RESIDENT="1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((root / "validation/report.json").read_text())
+        self.assertTrue(report["passed"] and report["complete"])
+        self.assertEqual(report["evaluation_mode"], "development-validation-correctness-only")
+        self.assertFalse(report["production_qualified"] or report["timing_sample"])
+        self.assertNotIn("heldout", report)
+        self.assertNotIn("default_wer", report["summary"])
+        self.assertEqual(report["validation"]["samples"], 1)
+        self.assertEqual(report["summary"]["accepted"], 1)
+        for bad, label in ((validation + reference_args, "dev-with-refs"),
+                           (args + ["--development-validation"], "dev-without-default"),
+                           (audit, "no-refs"), (audit + reference_args + ["--runs", "3"], "extra-runs"),
                            (args + ["--runs", "1", "--warmups", "0"], "weak-timing")):
             rejected = subprocess.run(bad + ["--output", str(root / label)], text=True, capture_output=True, timeout=30)
             self.assertNotEqual(rejected.returncode, 0)

@@ -66,15 +66,28 @@ def stage_audit(directory, ref):
     return result
 
 
+def check_layout(layout, level, count, log):
+    protected = "preserving plain CPU_REPACK layout on VNNI (numeric qualification)" in log
+    if layout == "vnni-protected-cpu-repack":
+        expect_protected = level == "vnni"
+        if protected != expect_protected or count != (0 if expect_protected else 200):
+            raise ValueError("protected CPU_REPACK layout/marker mismatch")
+    elif layout == "cpu-repack" and (count != 200 or protected):
+        raise ValueError("forced CPU_REPACK did not pack all 200 Q4_K decoder matrices")
+    elif layout == "plain" and count != 0:
+        raise ValueError("plain layout unexpectedly repacked decoder matrices")
+    return protected
+
+
 def main():
     from gguf import GGUFReader
     p = argparse.ArgumentParser(description=__doc__)
     for name in ('build-root', 'model', 'reference', 'card', 'out'):
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--layout', choices=('default', 'cpu-repack', 'plain'), default='default',
+    p.add_argument('--layout', choices=('default', 'cpu-repack', 'plain', 'vnni-protected-cpu-repack'), default='default',
                    help='Explicit diagnostic layout; default preserves product selection')
     p.add_argument('--arms', nargs='+', choices=[arm[0] for arm in ARMS], default=[arm[0] for arm in ARMS])
-    p.add_argument('--require', choices=('diagnostic', 'default-pair', 'policy'), default='diagnostic',
+    p.add_argument('--require', choices=('diagnostic', 'default-pair', 'policy', 'protected-pair'), default='diagnostic',
                    help='Require an explicit gate or retain diagnostic failures without qualification.')
     p.add_argument('--stages-only', action='store_true',
                    help='Real loader/stages/greedy IDs only; not public API acceptance')
@@ -111,7 +124,10 @@ def main():
         p.error('default-pair requires unforced layout and both default off arms')
     if a.require == 'policy' and set(a.arms) != {x[0] for x in ARMS}:
         p.error('policy gate requires all four arms')
-    if a.layout == 'cpu-repack':
+    if a.require == 'protected-pair' and (a.layout != 'vnni-protected-cpu-repack' or
+            set(a.arms) != {'avx2-off', 'vnni-off'}):
+        p.error('protected-pair requires protected CPU_REPACK and exactly both off arms')
+    if a.layout in ('cpu-repack', 'vnni-protected-cpu-repack'):
         env['CRISPASR_GGUF_EXTRA_BUFT'] = 'CPU_REPACK'
     elif a.layout == 'plain':
         env['CRISPASR_GGUF_REPACK'] = '0'
@@ -181,10 +197,8 @@ def main():
             log = (directory / 'stages.log').read_text(errors='replace')
             row['marker_matches'] = (MARKER in log) == (hint == '1')
             row['llm_repacked_count'] = sum('repack: repack tensor blk.' in line for line in log.splitlines())
-            if a.layout == 'cpu-repack' and row['llm_repacked_count'] != 200:
-                raise ValueError('forced CPU_REPACK did not pack all 200 Q4_K decoder matrices')
-            if a.layout == 'plain' and row['llm_repacked_count'] != 0:
-                raise ValueError('plain layout unexpectedly repacked decoder matrices')
+            row['protected_layout_marker'] = check_layout(a.layout, 'vnni' if name.startswith('vnni-') else 'avx2',
+                                                          row['llm_repacked_count'], log)
             if not row['marker_matches']:
                 raise ValueError('model-load policy marker mismatch')
             if not row['audit']['stage_and_token_gate']:
@@ -210,10 +224,16 @@ def main():
         all(name in controls and controls[name]['audit']['stage_and_token_gate'] for name in default_names))
     data['default_public_api_pair_pass'] = (not a.stages_only and data['default_stage_pair_pass'] and
         all(controls[name]['accepted'] for name in default_names))
+    data['protected_stage_pair_pass'] = (a.layout == 'vnni-protected-cpu-repack' and data['complete'] and
+        set(controls) == set(default_names) and
+        all(controls[name]['audit']['stage_and_token_gate'] for name in default_names))
+    data['protected_public_api_pair_pass'] = (not a.stages_only and data['protected_stage_pair_pass'] and
+        all(controls[name]['accepted'] for name in default_names))
     save()
     passed = {'diagnostic': data['complete'],
               'default-pair': data['default_stage_pair_pass'] if a.stages_only else data['default_public_api_pair_pass'],
-              'policy': data['stage_policy_pass'] if a.stages_only else data['policy_public_api_pass']}
+              'policy': data['stage_policy_pass'] if a.stages_only else data['policy_public_api_pass'],
+              'protected-pair': data['protected_stage_pair_pass'] if a.stages_only else data['protected_public_api_pair_pass']}
     if not passed[a.require]:
         raise SystemExit('requested scope not passed; inspect retained receipt')
 

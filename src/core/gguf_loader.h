@@ -276,12 +276,21 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
 // AMX multiply plain matrices as fast then, so only the Q5_0 and Q5_1 ones are packed there, which become Q8_0
 // (core/q5_to_q8.h). Not for models that spend their time on single vectors, such as speech synthesis: packed matrices are
 // faster for those. On CPUs other than x86, `on_others` decides whether to pack all matrices or only the Q5 ones.
+// A backend can explicitly retain the plain layout on VNNI when CPU_REPACK
+// is selected, including an override or native VNNI build without AMX.
+// This leaves Q5-to-Q8 conversion,
+// AMX, AVX2 and all unguarded callers unchanged.
+enum class VnniRepackPolicy { AllowOverride, PreferPlainCpuRepack };
 bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
                                    void* user, const char* model_tag, WeightLoad& out, int* n_repacked = nullptr,
                                    bool on_others = false);
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
+                                   void* user, const char* model_tag, WeightLoad& out, int* n_repacked, bool on_others,
+                                   VnniRepackPolicy vnni_policy);
 
 // Whether that function packs all matrices on this CPU: for packed_copy().
 bool packed_is_faster(bool on_others);
+bool packed_is_faster(bool on_others, VnniRepackPolicy vnni_policy);
 
 // The layout for a matrix that a model puts together itself, under the same condition. `type` becomes Q8_0 for a Q5
 // matrix. Null: keep the matrix plain, and `type` as it is.

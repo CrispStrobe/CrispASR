@@ -1435,6 +1435,22 @@ bool packed_is_faster(bool on_others) {
 #endif
 }
 
+bool packed_is_faster(bool on_others, VnniRepackPolicy vnni_policy) {
+    if (vnni_policy == VnniRepackPolicy::PreferPlainCpuRepack) {
+        const auto buft = repack_buft(/*prefer_amx=*/true);
+        bool vnni = x86_vnni_kernels();
+#ifndef GGML_BACKEND_DL
+        // The direct feature shim predates the VNNI feature names. Native
+        // builds may have VNNI without runtime repack variants, so also
+        // query the linked CPU backend's actual compiled kernels.
+        vnni = vnni || ggml_cpu_has_avx512_vnni() || ggml_cpu_has_avx_vnni();
+#endif
+        if (vnni && buft && std::strcmp(ggml_backend_buft_name(buft), "CPU_REPACK") == 0)
+            return false;
+    }
+    return packed_is_faster(on_others);
+}
+
 // The AMX buffer type attaches its traits to every tensor and packs whatever
 // quantized weight it is given, but its supports_op() then refuses other shapes.
 // ggml would read the packed bytes as an ordinary tensor, so check the shape here.
@@ -1926,12 +1942,23 @@ bool load_weights_repack(const char* path, ggml_backend_t cpu_backend, IsMatmulW
 bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
                                    void* user, const char* model_tag, WeightLoad& out, int* n_repacked,
                                    bool on_others) {
+    return load_weights_repack_if_faster(path, cpu_backend, is_matmul_weight, user, model_tag, out, n_repacked,
+                                         on_others, VnniRepackPolicy::AllowOverride);
+}
+
+bool load_weights_repack_if_faster(const char* path, ggml_backend_t cpu_backend, IsMatmulWeight is_matmul_weight,
+                                   void* user, const char* model_tag, WeightLoad& out, int* n_repacked, bool on_others,
+                                   VnniRepackPolicy vnni_policy) {
     if (n_repacked)
         *n_repacked = 0;
     if (!core_cpu_backend::is_cpu(cpu_backend))
         return load_weights(path, cpu_backend, model_tag, out);
+    const bool pack_all = packed_is_faster(on_others, vnni_policy);
+    if (!pack_all && vnni_policy != VnniRepackPolicy::AllowOverride && packed_is_faster(on_others))
+        fprintf(stderr, "%s: preserving plain CPU_REPACK layout on VNNI (numeric qualification)\n",
+                model_tag ? model_tag : "core_gguf");
     return load_packed(path, cpu_backend, is_matmul_weight, user, model_tag, out, n_repacked, /*prefer_amx=*/true,
-                       /*only_q5=*/!packed_is_faster(on_others));
+                       /*only_q5=*/!pack_all);
 }
 
 ggml_backend_buffer_type_t packed_layout_if_faster(ggml_backend_t cpu_backend, ggml_type& type, int64_t ne0,

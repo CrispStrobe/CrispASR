@@ -682,6 +682,29 @@ timing (K2/3/4/8) on suitable hardware, freeze a policy then qualify on a
 fresh held-out cohort. EN 272/284; exact extraction/training RAM guards
 preserved.
 
+**2026-12-30 SPEC-10/11 English and K3/K4 follow-up.**
+[EN receipt](docs/validation/cohere-spec-nano-en-expanded-20261230.md):
+284/284 extracted; 283 accepted, one excluded. 255/16/12 train/val/test;
+14 epochs (best val epoch 10), native head parity 3,473,620 logits and
+31/31 IDs; 250/558 independent CTC draft ID edits. All 12 human references
+bound. Validation real-cursor replay K3/K4 saves 234/263 forwards of 613.
+Both predefined independent live EN K3/K4 audits passed 12/12 exact three-arm
+IDs, text, EOS and logprobs (WER 3/377 in every arm); 344/323 forwards
+instead of 558. No actual speed claim. Explicit validation-only live mode
+protects test arrays/WAVs; German development validation K3/K4 passed
+9/9 exact three-arm clips each, 321/298 forwards from 528. The oracle's
+counts differ slightly from actual native proposals; use only native
+timing to select width. Local mock live benchmark 10/10 passed.
+[Granite VNNI scoped guard](docs/validation/granite5-vnni-repack-guard-20261230.md):
+keep plain matrices for CPU_REPACK on actual VNNI (including native kernel
+builds). Local actual synthetic 256x64 Q4_K load: generic forced 1 repacked,
+protected 0, bit-exact weight bytes and 8,256 outputs versus repack-disabled
+plain control. Direct and DL loader objects compiled, no relaxation of the
+unchanged full-model gates; protected-pair native CLI/Session still required
+when the original 5 GiB guard and model are available. No TTS/default hints
+changed. Two Apple-only cancelled jobs of #809 retried; exact merge pin
+monitored, no other hosted reruns.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights

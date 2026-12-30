@@ -1,6 +1,12 @@
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+add_executable(test-granite-vnni-repack test-granite-vnni-repack.cpp)
+target_include_directories(test-granite-vnni-repack PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-granite-vnni-repack PRIVATE crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+add_test(NAME granite-vnni-repack COMMAND test-granite-vnni-repack)
+set_tests_properties(granite-vnni-repack PROPERTIES LABELS "unit;granite")
+
 add_executable(test-spec-decode test-spec-decode.cpp)
 add_test(NAME spec-decode COMMAND test-spec-decode)
 set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")

@@ -9,10 +9,23 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/ci-heavy'))
-from granite5_q8_policy_ab import STAGES, stage_audit
+from granite5_q8_policy_ab import STAGES, stage_audit, check_layout
 
 
 class Granite5PolicyAudit(unittest.TestCase):
+    def test_protected_layout_requires_actual_marker_and_counts(self):
+        marker = "granite_speech: preserving plain CPU_REPACK layout on VNNI (numeric qualification)"
+        layout = "vnni-protected-cpu-repack"
+        self.assertTrue(check_layout(layout, "vnni", 0, marker))
+        self.assertFalse(check_layout(layout, "avx2", 200, ""))
+        for level, count, log in (("vnni", 200, marker), ("vnni", 0, ""),
+                                  ("avx2", 0, ""), ("avx2", 200, marker)):
+            with self.subTest(level=level, count=count, log=log), self.assertRaises(ValueError):
+                check_layout(layout, level, count, log)
+        self.assertFalse(check_layout("cpu-repack", "avx2", 200, ""))
+        with self.assertRaises(ValueError):
+            check_layout("cpu-repack", "vnni", 0, marker)
+
     def test_strict_gate_and_independent_token_checks(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)

@@ -490,8 +490,13 @@ static bool granite_speech_load_model(granite_speech_model& model, const char* p
                 return core_conformer_ibm::is_matrix(t);
             return t == "output.weight" || t.rfind("blk.", 0) == 0;
         };
+        // A forced CPU_REPACK override on VNNI reproduced the Granite 5
+        // fixed-input logit failure. Select the previously validated plain
+        // layout on this path (including native VNNI builds); keep AVX2,
+        // AMX and other backends unchanged.
         if (!core_gguf::load_weights_repack_if_faster(path, backend, is_matrix, nullptr, "granite_speech", wl, nullptr,
-                                                      /*on_others=*/true)) {
+                                                      /*on_others=*/true,
+                                                      core_gguf::VnniRepackPolicy::PreferPlainCpuRepack)) {
             return false;
         }
     } else {

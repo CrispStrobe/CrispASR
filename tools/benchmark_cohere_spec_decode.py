@@ -132,7 +132,8 @@ def compare(baseline, actual, expected, width, seconds, reference=None, teacher_
     return row
 
 
-def summary(pairs, count, warmups, runs, compare_defaults=False, correctness_only=False):
+def summary(pairs, count, warmups, runs, compare_defaults=False, correctness_only=False,
+            development_validation=False):
     if correctness_only and (not compare_defaults or warmups != 0 or runs != 1):
         raise ValueError("correctness-only needs one full three-arm pass")
     expected = {(i, j) for i in range(count) for j in range(warmups + runs)}
@@ -146,9 +147,9 @@ def summary(pairs, count, warmups, runs, compare_defaults=False, correctness_onl
     out["pairs_with_proposals"] = sum(p["proposed"] > 0 for p in measured)
     out["teacher_drift_clips"] = len({p["clip"] for p in pairs if not p["teacher_match"]})
     out["max_abs_logprob_error"] = max(p["max_abs_logprob_error"] for p in pairs)
-    if correctness_only and (out["teacher_drift_clips"] or any(
+    if correctness_only and (out["teacher_drift_clips"] or (not development_validation and any(
             type(p.get("reference_words")) is not int or p["reference_words"] < 1 or
-            type(p.get("word_errors")) is not int or p["word_errors"] < 0 for p in pairs)):
+            type(p.get("word_errors")) is not int or p["word_errors"] < 0 for p in pairs))):
         raise ValueError("correctness-only requires frozen teacher IDs and complete human WER coverage")
     if not correctness_only:
         out.update({k: sum(p[k] for p in measured) for k in ("greedy_ms", "spec_ms")})
@@ -220,19 +221,93 @@ def bind_reference_receipt(path, references, pins, holdout, language):
     return receipt
 
 
+def bind_validation(args):
+    """Select only validation WAVs/features from the exact complete extraction.
+
+    The audio manifest is already bound by the fully validated extraction and
+    checkpoint. Verify its digest before parsing, then open only val WAVs and
+    val feature arrays (compact vocabulary verification may read train arrays).
+    Never use bind_holdout/evaluate_test or load_input, which open test data.
+    """
+    import cohere_spec_draft as draft
+    from cohere_spec_extract import local_file, read_json, read_pcm, require_text, require_hash
+
+    manifest = local_file(args.heldout_features)
+    audio = local_file(args.heldout_audio_manifest)
+    training = args.training_dir.resolve()
+    data = draft.manifest_dataset(manifest, validate_arrays=False)
+    data, _, _, pins = draft.verified_checkpoint(data, training)
+    if (bench.sha256(args.model) != data.teacher_sha256 or
+            bench.sha256(args.head) != pins["head_sha256"]):
+        raise ValueError("benchmark teacher/head does not match validation checkpoint")
+    metadata = read_json(manifest)
+    audio_sha = bench.sha256(audio)
+    if (bench.sha256(manifest) != data.sha256 or
+            metadata.get("audio_manifest_sha256") != audio_sha):
+        raise ValueError("validation feature/audio manifest digest mismatch")
+    sources = read_json(audio)
+    if (data.language != args.language or sources.get("language", args.language) != args.language or
+            sources.get("teacher_sha256") != data.teacher_sha256 or
+            sources.get("schema_version") != 1 or sources.get("complete", True) is not True):
+        raise ValueError("validation teacher or language mismatch")
+    selected = {sample.id: sample for sample in data.samples if sample.split == "val"}
+    eligible = {row["id"]: row for row in metadata["samples"] if row["split"] == "val"}
+    excluded = {row["id"]: row for row in metadata.get("excluded", []) if row["split"] == "val"}
+    if not selected or selected.keys() != eligible.keys() or selected.keys() & excluded.keys():
+        raise ValueError("invalid validation partition")
+    clips, seen = {}, set()
+    for row in sources["samples"]:
+        if row["split"] != "val":
+            continue
+        ident = row["id"]
+        match = eligible.get(ident) or excluded.get(ident)
+        if (ident in seen or match is None or row.get("language") != args.language or
+                row.get("mode") != "verbatim" or
+                any(row.get(k) != match.get(k) for k in ("audio_sha256", "group"))):
+            raise ValueError("validation clip missing from extracted feature/exclusion manifest")
+        seen.add(ident)
+        if ident in excluded:
+            require_text(match.get("reason"), "validation exclusion reason")
+            continue
+        rel = Path(require_text(row.get("path"), "validation WAV path"))
+        if rel.is_absolute():
+            raise ValueError("absolute validation WAV path")
+        path = local_file(audio.parent / rel)
+        if audio.parent not in path.parents or path in clips:
+            raise ValueError("duplicate or escaping validation WAV")
+        sha = require_hash(row.get("audio_sha256"), "validation WAV digest")
+        pcm = read_pcm(path, sha)
+        if hashlib.sha256(pcm.astype("<f4", copy=False).tobytes()).hexdigest() != match.get("pcm_sha256"):
+            raise ValueError("validation clip PCM digest differs from extracted features")
+        _, targets = draft.read_sample(data, selected[ident])
+        clips[path] = (sha, targets.tolist())
+    if seen != selected.keys() | excluded.keys() or len(clips) != len(selected):
+        raise ValueError("validation split selection mismatch")
+    if bench.sha256(manifest) != data.sha256 or bench.sha256(audio) != audio_sha:
+        raise ValueError("validation manifests changed")
+    return dict(split="val", samples=len(selected), excluded=len(excluded),
+                audio_manifest_sha256=audio_sha, feature_manifest_sha256=data.sha256,
+                teacher_sha256=data.teacher_sha256, **pins), clips
+
+
 def run(args):
     # This is a standalone CLI. Never inherit head, batch or tuning settings.
     compare_defaults = getattr(args, "compare_defaults", False)
     correctness_only = getattr(args, "correctness_only", False)
-    if correctness_only and (not compare_defaults or not args.references or not args.reference_receipt
-                             or args.warmups != 0 or args.runs != 1):
+    development_validation = getattr(args, "development_validation", False)
+    if development_validation and (not compare_defaults or args.references or args.reference_receipt or
+                                   args.allow_teacher_drift):
+        raise ValueError("development validation requires three arms, frozen IDs and no test references")
+    if correctness_only and (not compare_defaults or
+                             (not development_validation and (not args.references or not args.reference_receipt)) or
+                             args.warmups != 0 or args.runs != 1):
         raise ValueError("correctness-only requires three arms, frozen reference receipt and one full pass")
     if compare_defaults and args.allow_teacher_drift:
         raise ValueError("default qualification requires frozen teacher IDs")
     configure_arm("spec", args.head, args.width)
     files = {k: v for k, v in vars(args).items() if isinstance(v, Path) and v.is_file()}
     pins = {k: bench.sha256(v) for k, v in files.items()}
-    holdout, clips = bench.bind_holdout(args)
+    holdout, clips = bind_validation(args) if development_validation else bench.bind_holdout(args)
     refs = load_references(args.references, clips) if args.references else None
     receipt_path = getattr(args, "reference_receipt", None)
     reference_receipt = (bind_reference_receipt(receipt_path, args.references, pins, holdout, args.language)
@@ -242,13 +317,18 @@ def run(args):
                   sha256=pins, threads=args.threads, language=args.language, build=args.build_revision,
                   model_revision=args.model_revision, device_label=args.device_label, width=args.width,
                   warmups=args.warmups, runs=args.runs, allow_teacher_drift=args.allow_teacher_drift,
-                  heldout=holdout, pairs=[], compare_defaults=compare_defaults,
-                  evaluation_mode="correctness-only" if correctness_only else "paired-timing",
+                  pairs=[], compare_defaults=compare_defaults,
+                  evaluation_mode=("development-validation-" if development_validation else "") +
+                                  ("correctness-only" if correctness_only else "paired-timing"),
                   timing_sample=not correctness_only,
                   resident_contexts=2 if compare_defaults and not correctness_only else 1,
                   strict_tuning=STRICT_TUNING,
                   default_tuning={} if compare_defaults else None,
                   benchmark_source_sha256=bench.sha256(Path(__file__)))
+    if development_validation:
+        report.update(validation=holdout, production_qualified=False)
+    else:
+        report["heldout"] = holdout
     if reference_receipt is not None:
         report["human_reference_receipt"] = reference_receipt
 
@@ -333,7 +413,13 @@ def run(args):
         if (any(bench.sha256(p) != pins[k] for k, p in files.items())
                 or any(bench.sha256(p) != vals[0] for p, vals in clips.items())):
             raise ValueError("benchmark input changed")
-        report["summary"] = summary(report["pairs"], len(clips), args.warmups, args.runs, compare_defaults, correctness_only)
+        if development_validation:
+            for name in ("training_report", "head", "weights"):
+                filename = {"training_report": "training-report.json", "head": "head.gguf", "weights": "weights.npz"}[name]
+                if bench.sha256(args.training_dir / filename) != holdout[name + "_sha256"]:
+                    raise ValueError("validation checkpoint changed")
+        report["summary"] = summary(report["pairs"], len(clips), args.warmups, args.runs, compare_defaults,
+                                    correctness_only, development_validation)
         report.update(complete=True, passed=True)
         save()
     except Exception as exc:
@@ -365,6 +451,8 @@ def main():
                         help="compare with live greedy only, and count clips that left the frozen teacher tokens")
     # K=3 and K=6 fill whole three-row tiles where the CPU verifier needs them.
     parser.add_argument("--width", type=int, choices=sorted({3, 6, *bench.WIDTHS}), default=8)
+    parser.add_argument("--development-validation", action="store_true",
+                        help="validation-only development audit; no test arrays/WAVs or release qualification")
     parser.add_argument("--correctness-only", action="store_true",
                         help="single full three-arm WER/exactness audit, without timing aggregates; requires pinned references")
     parser.add_argument("--warmups", type=int)
@@ -375,8 +463,11 @@ def main():
         parser.error("--compare-defaults requires frozen teacher IDs; incompatible with --allow-teacher-drift")
     if args.reference_receipt and not args.references:
         parser.error("--reference-receipt requires --references")
+    if args.development_validation and (not args.compare_defaults or args.references or args.reference_receipt):
+        parser.error("--development-validation requires --compare-defaults and no test references")
     if args.correctness_only:
-        if (not args.compare_defaults or not args.references or not args.reference_receipt
+        if (not args.compare_defaults or
+                (not args.development_validation and (not args.references or not args.reference_receipt))
                 or args.warmups is not None or args.runs is not None):
             parser.error("--correctness-only requires --compare-defaults and pinned references, without --runs/--warmups")
         args.warmups, args.runs = 0, 1
