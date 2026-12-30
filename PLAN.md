@@ -42,7 +42,13 @@
   tensors, and the companion source symbol inventory. Added bounded activation
   capture and an experimental lossless acoustic/local-head GGUF reference bundle
   (not runnable). Original CPU inference/converter roundtrip hosted check is
-  pending; full V2 CUDA BF16, native graph, fusion and paired Japanese remain open.
+  completed ([run 52835490949](https://github.com/CrispStrobe/CrispASR/actions/runs/52835490949)):
+  582 tensors roundtrip checked, 22 English words, 11 finite activation arrays.
+  Pinned companion source audited from the subsequent artifact. Native log-mel,
+  normalization, feature stacking and coarse CTC word cuts implemented and
+  locally checked optimized/UBSan; real-stage probe running. Full V2 CUDA BF16,
+  native transformer and learned boundary refinement, dispatch and paired Japanese
+  remain open.
 - [ ] **NFA01 — Reference and matched benchmark.** Pin the wheel and
   weights using upstream manifest; inventory/check component licensing and
   source. Retain frontend, encoder, adapter, CTC scores/paths, boundaries

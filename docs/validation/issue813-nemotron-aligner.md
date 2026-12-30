@@ -159,7 +159,9 @@ budget; FP16/BF16 activations are widened to FP32 without changing their values.
 Trace instrumentation affects runtime, so capture time is not a speed benchmark.
 Only registered module outputs are automatically observed; functional steps,
 lazy modules, semantic stage coverage, hybrid selection and repair activation
-still require source-specific audit. A successful discovery capture does not
+require source-specific audit. The enhanced capture observes entry into the
+pinned Hybrid.align method and checks BF16 and both heads; complete semantic
+stage coverage remains separate. A successful discovery capture does not
 by itself certify the full V2 path. No reporter corpus accuracy can be inferred
 from the repository's English speech fixture.
 
@@ -190,3 +192,50 @@ The first hosted run was inventory-only: no acoustic inference, activation
 arrays or timestamp comparisons were performed on that run. The follow-up
 workflow runs the converter check and Original CPU reference separately.
 The CUDA BF16 full-V2 path and paired Japanese accuracy remain outstanding.
+
+## Real Original CPU reference receipt
+
+[Run 52835490949](https://github.com/CrispStrobe/CrispASR/actions/runs/52835490949)
+successfully executed the pinned 0.7.0 companion on the repository's 11-second
+JFK fixture. The 22-word transcript was preserved in order; the trace captured
+11 finite activation arrays totaling 31,155,064 uncompressed bytes, including
+the 128-by-1101 mel, 1280-by-138 encoder states, 1280-by-276 CTC adapter states,
+276-by-23863 CTC scores and Start Local Head outputs. A second successful
+reference/conversion job, [52835719002](https://github.com/CrispStrobe/CrispASR/actions/runs/52835719002),
+retained the publicly released companion/configuration with the audit artifact.
+The source was reviewed against the pinned wheel hash
+`3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569`.
+
+The converter's real GGUF round trip checked 582 tensors (532 acoustic/tokenizer
+and 50 local-head tensors), 2,751,274,944 stored bytes, SHA256
+`103a06c23f08f7ad3ff76965bed07fdb327ad780a507045b0477e2bc977c3941`.
+This reference conversion intentionally excludes Dense/Fusion and does not
+claim a usable product architecture.
+
+Source audit of pinned `minimal_audio.py`, `minimal_encoder.py`,
+`attn_patches.py`, `lite_model.py`, `minimal_ctc.py`, `ctc.py`, `runtime.py`
+and `hybrid.py` established the precise plain-text contract: centered 512 FFT
+and 400-sample checkpoint Hann, 160-sample hop, preemphasis 0.97, log-add guard
+2^-24, separate unbiased per-feature normalization, valid length floor, stack
+eight frames in 30-second independent encoder chunks. Encoder has ten heads
+with 128-wide Q/K normalization and adapter has sixteen heads with 80-wide
+Q/K normalization; both rotate half the head with split-half RoPE. The CTC
+bridge upsamples by two via stride-two transposed convolution, applies two
+transformer blocks and residual scale, operates on 500-frame core windows
+with 50 left/right context, then crops log probabilities to the audio grid.
+The standalone SentencePiece space token participates in Viterbi but is excluded
+from each coarse word start. Source-derived implementation details are from
+the pinned companion, including Apache-2.0 NVIDIA NeMo adaptations identified
+by its SPDX notices.
+
+`src/nemotron_fa_frontend.*` implements the checked native log-mel,
+normalization and feature-stacking portion. `src/nemotron_fa_ctc.*` implements
+bounded coarse word/label paths over supplied emissions and explicit source
+word cuts, reusing native shared CTC DP. Model-free controls pass optimized and
+UBSan builds. The enhanced capture records real functional stacked mel,
+cropped log probabilities, tokenized IDs, first-content cuts and Original token
+paths. Its hosted probe checks native stage errors against the captured
+upstream arrays and exact token/word frame spans. Full encoder/adapter
+inference and learned refinement remain unimplemented; this is not yet a
+native model parity result. The full V2 CUDA BF16 and Japanese benchmark gates
+remain open.

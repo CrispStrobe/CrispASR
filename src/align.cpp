@@ -828,4 +828,3 @@ std::vector<ctc_label_span> ctc_forced_align_word_spans(const std::vector<float>
     }
     return words;
 }
-

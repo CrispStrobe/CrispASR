@@ -7,6 +7,8 @@ on:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
       - 'models/convert-nemotron-fa-reference-to-gguf.py'
+      - 'src/nemotron_fa_*'
+      - 'tools/ci-heavy/issue813_native_probe.py'
   workflow_dispatch:
     inputs:
       capture_original:
@@ -105,6 +107,24 @@ jobs:
             --wheel model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl \
             --device cpu --mode original --audio samples/jfk.wav \
             --units-json reference/units.json --output-dir reference/original
+      - name: Native frontend and coarse CTC against actual Original reference
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          g++ -std=c++17 -O2 -Isrc tests/test-nemotron-fa-frontend.cpp src/nemotron_fa_frontend.cpp -o /tmp/nemotron-fa-frontend
+          g++ -std=c++17 -O2 -ffunction-sections -fdata-sections -Isrc tests/test-nemotron-fa-coarse.cpp src/nemotron_fa_ctc.cpp src/align.cpp -Wl,--gc-sections -pthread -o /tmp/nemotron-fa-coarse
+          /tmp/nemotron-fa-frontend
+          /tmp/nemotron-fa-coarse
+          python tools/ci-heavy/issue813_native_probe.py --model model --audio samples/jfk.wav \
+            --reference reference/original --frontend-probe /tmp/nemotron-fa-frontend \
+            --coarse-probe /tmp/nemotron-fa-coarse --output reference/native-probe.json
+      - name: Check native formatting and retain exact diff if needed
+        if: always() && (github.event_name == 'push' || inputs.capture_original)
+        run: |
+          python -m pip install clang-format==18.1.8
+          clang-format -i src/align.cpp src/align.h src/nemotron_fa_*.cpp src/nemotron_fa_*.h tests/test-nemotron-fa-*.cpp
+          git diff -- src/align.cpp src/align.h src/nemotron_fa_*.cpp src/nemotron_fa_*.h tests/test-nemotron-fa-*.cpp > reference/format.patch
+          cat reference/format.patch
+          test ! -s reference/format.patch
       - uses: actions/upload-artifact@v4
         if: always()
         with:

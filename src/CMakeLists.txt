@@ -3011,6 +3011,15 @@ endif()
 # ctc-align — CTC forced alignment (Viterbi DP, CPU-only, no ggml dependency)
 # ---------------------------------------------------------------------------
 add_library(ctc-align STATIC align.h align.cpp)
+
+# Pinned Nemotron Ultra V2 numerical reference components; no runtime dispatch yet.
+add_library(nemotron-fa-core STATIC nemotron_fa_frontend.h nemotron_fa_frontend.cpp
+            nemotron_fa_ctc.h nemotron_fa_ctc.cpp)
+set_target_properties(nemotron-fa-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(nemotron-fa-core PUBLIC .)
+target_compile_features(nemotron-fa-core PUBLIC cxx_std_17)
+target_link_libraries(nemotron-fa-core PUBLIC ctc-align)
+
 set_target_properties(ctc-align PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(ctc-align PUBLIC .)
 target_compile_features   (ctc-align PUBLIC cxx_std_17)
