@@ -26,6 +26,7 @@ STUB = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 typedef struct { int n_threads, verbosity; bool use_gpu; int max_new_tokens; bool word_timestamps; int timestamp_mode, beam_size; } params;
 params cohere_v2_context_default_params(void) { return (params){0}; }
 void crispasr_set_gpu_backend(const char* x) { (void)x; }
@@ -48,7 +49,9 @@ const char* cohere_v2_token_bytes(void* ctx, int id, int* n) {
 }
 bool cohere_v2_token_is_draft_allowed(void* ctx, int id) { return id == 2 || id == 3; }
 float* cohere_v2_compute_mel(void* ctx, const float* pcm, int n, int* T) {
-    *T = 4; float* m = malloc(4*sizeof(float)); m[0] = pcm[0] * 32768; return m;
+    *T = 4; float* m = malloc(4*sizeof(float)); m[0] = pcm[0] * 32768;
+    if (getenv("CRASH_KIND") && atoi(getenv("CRASH_KIND")) == (int)m[0]) raise(SIGKILL);
+    return m;
 }
 float* cohere_v2_run_encoder(void* ctx, const float* mel, int T, int* t, int* d, float** dumps, int n_dumps) {
     *t = 2; *d = 3; float* enc = malloc(6*sizeof(float));
@@ -125,8 +128,9 @@ class ExtractTest(unittest.TestCase):
         data.update(kw)
         self.manifest.write_text(json.dumps(data))
 
-    def run_tool(self, command="extract", extra=(), success=True):
+    def run_tool(self, command="extract", extra=(), success=True, overrides=None):
         env = dict(extract.os.environ, CRISPASR_COHERE_V2_SPEC_CTC="4", CRISPASR_COHERE_V2_SPEC_DRAFT="4")
+        env.update(overrides or {})
         if "--language" in extra and "de" in extra:
             env["EXPECT_DE"] = "1"
         args = [sys.executable, str(TOOL), command, "--lib", str(self.lib), "--teacher", str(self.teacher),
@@ -201,6 +205,91 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual([x["reason"] for x in result["excluded"]], [
             "no_eos_before_generation_limit", "empty_teacher_target", "forbidden_teacher_target",
             "ctc_infeasible_at_2x_upsampling"])
+
+    def test_resume_budget_and_killed_worker_matches_uninterrupted(self):
+        self.rows += [self.row(3, "train"), self.row(9, "test")]
+        self.write_manifest()
+        self.run_tool(extra=("--resume", "--max-new-rows", "1"))
+        self.assertFalse((self.output / "manifest.json").exists())
+        first = self.output / "features/00000000.npz"
+        initial = first.stat()
+        journal = self.output / "journal"
+        self.assertTrue((journal / "00000000.json").is_file())
+        # Simulate the write-before-seal crash window. An unsealed, bogus
+        # canonical feature and a partial temp file cannot become labels.
+        (self.output / "features/00000001.npz").write_bytes(b"unsealed")
+        (journal / ".pending-crashed").write_bytes(b"partial")
+        result = self.run_tool(extra=("--resume",), success=False, overrides={"CRASH_KIND": "3"})
+        self.assertEqual(result.returncode, -9)
+        self.assertFalse((self.output / "manifest.json").exists())
+        self.assertTrue((journal / "00000001.json").exists())
+        self.assertFalse((journal / "00000002.json").exists())
+        self.run_tool(extra=("--resume", "--max-new-rows", "1"))
+        self.assertFalse((self.output / "manifest.json").exists())
+        self.run_tool(extra=("--resume",))
+        self.assertEqual(first.stat().st_ino, initial.st_ino)
+        self.assertEqual(first.stat().st_mtime_ns, initial.st_mtime_ns)
+        recovered = json.loads((self.output / "manifest.json").read_text())
+        self.assertEqual(len(recovered["samples"]), 3)
+        self.assertEqual(recovered["excluded"][0]["reason"], "no_eos_before_generation_limit")
+        self.output = self.root / "uninterrupted"
+        self.run_tool()
+        self.assertEqual(recovered, json.loads((self.output / "manifest.json").read_text()))
+
+    def test_resume_rejects_identity_change_and_corrupted_feature(self):
+        self.write_manifest()
+        self.run_tool(extra=("--resume", "--max-new-rows", "1"))
+        raw = self.manifest.read_bytes()
+        self.manifest.write_bytes(raw + b"\n")  # same JSON, different exact pin
+        self.assertIn("identity mismatch", self.run_tool(extra=("--resume",), success=False).stderr)
+        self.manifest.write_bytes(raw)
+        self.assertIn("identity mismatch", self.run_tool(extra=("--resume", "--max-new-tokens", "64"),
+                                                          success=False).stderr)
+        target = self.output / "features/00000000.npz"
+        target.write_bytes(b"changed")
+        self.assertIn("SHA256 mismatch", self.run_tool(extra=("--resume",), success=False).stderr)
+        self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_resume_rejects_foreign_or_missing_journal_records(self):
+        self.write_manifest()
+        self.run_tool(extra=("--resume", "--max-new-rows", "1"))
+        p = self.output / "journal/00000000.json"
+        raw = p.read_bytes()
+        record = json.loads(raw)
+        record["row"]["id"] = "different audio"
+        p.write_text(json.dumps(record))
+        self.assertIn("audio metadata mismatch", self.run_tool(extra=("--resume",), success=False).stderr)
+        p.write_bytes(raw)
+        p.rename(p.with_name("00000001.json"))
+        self.assertIn("non-contiguous", self.run_tool(extra=("--resume",), success=False).stderr)
+        self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_resume_never_imports_legacy_archives_or_overwrites_completed(self):
+        self.write_manifest()
+        self.output.mkdir()
+        (self.output / "features").mkdir()
+        (self.output / "features/00000000.npz").write_bytes(b"legacy archive")
+        self.assertIn("no extraction journal identity", self.run_tool(extra=("--resume",), success=False).stderr)
+        self.output = self.root / "fresh"
+        self.run_tool(extra=("--resume",))
+        old = (self.output / "manifest.json").read_bytes()
+        self.assertIn("completed feature manifest", self.run_tool(extra=("--resume",), success=False).stderr)
+        self.assertEqual((self.output / "manifest.json").read_bytes(), old)
+
+    def test_resume_exclusions_cannot_vanish_required_split(self):
+        self.rows = [self.rows[0], self.row(4, "val")]
+        self.write_manifest()
+        self.run_tool(extra=("--resume", "--max-new-rows", "1"))
+        self.assertIn("excluded every sample", self.run_tool(extra=("--resume",), success=False).stderr)
+        self.assertFalse((self.output / "manifest.json").exists())
+
+    def test_resume_lock_prevents_concurrent_worker(self):
+        self.write_manifest()
+        self.run_tool(extra=("--resume", "--max-new-rows", "1"))
+        with (self.output / ".extract.lock").open("a+b") as owner:
+            extract.fcntl.flock(owner, extract.fcntl.LOCK_EX | extract.fcntl.LOCK_NB)
+            self.run_tool(extra=("--resume",), success=False)
+        self.run_tool(extra=("--resume",))
 
     def test_native_error_no_usable_manifest(self):
         self.rows += [self.row(7, "val")]

@@ -595,6 +595,19 @@ Native DE extraction started; finish both extractions, train and evaluate
 held-out acceptance, WER and total native latency before enabling. No new
 hosted CI, model redistribution or production routing.
 
+**2026-12-30 SPEC-10 resumable extraction.**
+[Receipt](docs/validation/cohere-spec-resumable-extraction-20261230.md):
+opt-in exact-identity per-row journal supports bounded runs, revalidation,
+atomic feature/receipt writes, no import of unsealed files, and no complete
+manifest before all rows and required splits pass. Forced-kill recovery and
+18 other extractor tests pass; broader native-enabled Python suite 70/71
+(one optional skip). Actual Nano CPU renewed DE and EN extraction (4 threads):
+44/220 DE rows (41 accepted, three explicit exclusions), 38/284 EN
+accepted at the verified snapshot; 41/41 diagnostic overlaps with the old
+unsealed German archives match bit-identically, never imported. Continue
+both journals with the same extractor/native identity and finish before
+training. No new hosted CI, model redistribution or production routing.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights

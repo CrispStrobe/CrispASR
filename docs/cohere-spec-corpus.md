@@ -136,6 +136,41 @@ own limit. Extraction uses single-clip scalar greedy decoding. Native
 transcription can also apply chunking and repetition recovery, so held-out
 benchmarks check returned IDs against these targets.
 
+### Resumable extraction
+
+For a long local run (including one interrupted by worker shutdown), use
+`--resume` **from the first invocation** and keep the same output directory:
+
+```sh
+python3 tools/cohere_spec_extract.py extract \
+  --lib "$LIB" --teacher "$TEACHER" --teacher-sha256 "$TEACHER_SHA" \
+  --manifest "$AUDIO_MANIFEST" --output "$WORK/features" \
+  --threads 4 --device cpu --language de --resume --max-new-rows 32
+```
+
+Repeat the exact extraction arguments to process another 32 audio rows
+(including exclusions), or omit `--max-new-rows` to finish the remainder.
+A progress-limited run returns successfully but does **not** create a
+trainable manifest until all rows have been processed. The journal binds
+the audio manifest, teacher, tokenizer, native library, extraction options,
+extractor source, and platform/Python/NumPy identity. Retain the same native
+build and runtime dependencies; do not copy this journal into another
+extractor version or change its identity. All WAVs are revalidated on
+entry, and existing records are checked against their original input row,
+feature SHA-256, array shape and CTC constraints. An unsealed feature file
+at the next row is recomputed, not adopted. An output lock prevents two
+writers from sharing the same journal.
+
+The feature file is atomically installed and synchronized before publishing
+its row receipt. A killed worker can lose its in-flight row, but a sealed
+row is retained. The final manifest is published only after the input pins
+and required splits pass. Explicit hard failures are not skipped; fix the
+cause and resume the same identity. Copy the completed extraction manifest
+and assets only after its ordinary trainer validation. Older extraction
+directories without an identity journal are never imported: use a new
+directory. The resume path is local Linux/macOS tooling, not a production
+runtime change.
+
 The fresh output directory contains numeric NPZ archives with `features`
 (F32 `[T,D]`) and `target_ids` (int32 `[L]`). Its `manifest.json` records
 the teacher, library, tokenizer, original audio manifest, WAV, decoded PCM and

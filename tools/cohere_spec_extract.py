@@ -9,15 +9,18 @@ CTC checkpoint, or treat a pseudo-label as human ground truth. Linux/macOS only.
 import argparse
 from contextlib import contextmanager
 import ctypes as C
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import struct
 import sys
 import tempfile
 import wave
+import zipfile
 
 import numpy as np
 
@@ -382,41 +385,226 @@ def write_json(path, data):
     tmp.replace(path)
 
 
+
+def audit_row(row):
+    audit = {k: row[k] for k in ("id", "split", "audio_sha256", "license", "source", "rights", "language", "mode")}
+    if "group" in row:
+        audit["group"] = row["group"]
+    return audit
+
+
+def durable_replace(path, writer):
+    """Publish a complete file before its referencing journal record (POSIX)."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".pending-", delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            writer(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            tmp.replace(path)
+            fd = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def durable_json(path, data):
+    payload = (json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
+    if len(payload) > MAX_MANIFEST:
+        raise ValueError("output JSON is oversized")
+    durable_replace(path, lambda stream: stream.write(payload))
+
+
+def extract_row(args, native, output, ix, entry, durable=False):
+    row, source, pcm_hash = entry
+    audit = audit_row(row)
+    try:
+        pcm = read_pcm(source, row["audio_sha256"])
+        features, targets = native.extract(pcm, args.max_new_tokens)
+    except Excluded as exc:
+        return "excluded", dict(audit, reason=str(exc))
+    relative = f"features/{ix:08d}.npz"
+    file = output / relative
+    if durable:
+        durable_replace(file, lambda stream: np.savez(stream, features=features, target_ids=targets))
+    else:
+        np.savez(file, features=features, target_ids=targets)
+    return "samples", dict(audit, path=relative, pcm_sha256=pcm_hash, feature_sha256=sha256(file),
+                           frames=len(features), tokens=len(targets))
+
+
+def pin_signature(path):
+    st = path.stat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def verify_extraction_pins(args, base):
+    check_pin(args.manifest, args.manifest_sha, "audio manifest after extraction")
+    check_pin(args.teacher, base["teacher_sha256"], "teacher after extraction")
+    check_pin(args.lib, base["extraction"]["library_sha256"], "library after extraction")
+
+
+def resume_record(output, record, ix, entry, identity_hash, base):
+    """Never adopt an archive without an exact, pinned row receipt."""
+    from cohere_spec_draft import _load_features
+
+    if (not isinstance(record, dict) or set(record) != {"identity_sha256", "index", "kind", "row"}
+            or record.get("identity_sha256") != identity_hash or type(record.get("index")) is not int
+            or record["index"] != ix
+            or not isinstance(record.get("row"), dict)):
+        raise ValueError(f"invalid extraction journal record {ix}")
+    kind, saved = record["kind"], record["row"]
+    row, _, pcm_hash = entry
+    audit = audit_row(row)
+    if any(saved.get(k) != v for k, v in audit.items()):
+        raise ValueError(f"journal audio metadata mismatch at row {ix}")
+    if kind == "excluded":
+        if set(saved) != set(audit) | {"reason"} or saved["reason"] not in (
+                "no_eos_before_generation_limit", "empty_teacher_target", "forbidden_teacher_target",
+                "ctc_infeasible_at_2x_upsampling"):
+            raise ValueError(f"invalid exclusion journal at row {ix}")
+    elif kind == "samples":
+        relative = f"features/{ix:08d}.npz"
+        if (set(saved) != set(audit) | {"path", "pcm_sha256", "feature_sha256", "frames", "tokens"}
+                or saved.get("path") != relative or saved.get("pcm_sha256") != pcm_hash):
+            raise ValueError(f"journal feature metadata mismatch at row {ix}")
+        file = output / relative
+        if file.is_symlink() or not file.is_file():
+            raise ValueError(f"missing or unsafe journal feature at row {ix}")
+        check_pin(file, saved["feature_sha256"], f"journal feature {ix}")
+        x, y = _load_features(file, base["input_dim"], base["vocab_size"], set(base["forbidden_ids"]))
+        if saved["frames"] != len(x) or saved["tokens"] != len(y):
+            raise ValueError(f"journal feature shape mismatch at row {ix}")
+    else:
+        raise ValueError(f"unknown journal result at row {ix}")
+    return kind, saved
+
+
+def extract_resumable(args, native, base, rows, output):
+    # The lock also protects against two workers attempting the same output.
+    # An unsealed pre-journal extraction directory is deliberately not adopted.
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = output / ".extract.lock"
+    with lock.open("a+b") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (output / "manifest.json").exists():
+            raise ValueError("completed feature manifest already exists")
+        journal, features = output / "journal", output / "features"
+        identity_path = journal / "identity.json"
+        identity = dict(schema_version=1, base=base, audio_manifest_sha256=args.manifest_sha,
+                        extractor_sha256=sha256(Path(__file__)),
+                        platform=platform.system(), machine=platform.machine(),
+                        numpy_version=np.__version__, python_version=list(sys.version_info[:3]))
+        identity_hash = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        if not identity_path.exists():
+            if any(p != lock for p in output.iterdir()):
+                raise ValueError("existing output has no extraction journal identity; use a new directory")
+            journal.mkdir(mode=0o700)
+            features.mkdir(mode=0o700)
+            durable_json(identity_path, identity)
+        elif (journal.is_symlink() or features.is_symlink() or identity_path.is_symlink()
+              or not features.is_dir() or read_json(identity_path) != identity):
+            raise ValueError("extraction journal identity mismatch")
+        if any(p.is_symlink() for p in journal.iterdir()) or any(p.is_symlink() for p in features.iterdir()):
+            raise ValueError("unsafe symlink in extraction journal or features")
+        # A terminated process can leave a temporary file or a single canonical
+        # NPZ without a sealed row receipt. Recompute that row, never adopt it.
+        for folder in (journal, features):
+            for p in folder.glob(".pending-*"):
+                if not p.is_file():
+                    raise ValueError("invalid extraction temporary file")
+                p.unlink()
+        records = sorted(p for p in journal.iterdir() if p != identity_path)
+        results = {"samples": [], "excluded": []}
+        feature_hashes = set()
+
+        def append(kind, saved):
+            if kind == "samples":
+                if saved["feature_sha256"] in feature_hashes:
+                    raise RuntimeError("duplicate extracted feature file digest")
+                feature_hashes.add(saved["feature_sha256"])
+            results[kind].append(saved)
+
+        if len(records) > len(rows):
+            raise ValueError("journal has more records than audio rows")
+        for ix, record in enumerate(records):
+            if record.name != f"{ix:08d}.json" or not record.is_file() or record.stat().st_size > MAX_MANIFEST:
+                raise ValueError("non-contiguous or invalid extraction journal")
+            append(*resume_record(output, read_json(record), ix, rows[ix], identity_hash, base))
+        start = len(records)
+        expected = {Path(saved["path"]).name for saved in results["samples"]}
+        orphan = features / f"{start:08d}.npz"
+        observed = {p.name for p in features.iterdir()}
+        if observed - expected - ({orphan.name} if start < len(rows) else set()) or expected - observed:
+            raise ValueError("unexpected files in resumable feature directory")
+        if start < len(rows) and orphan.exists():
+            if not orphan.is_file():
+                raise ValueError("invalid unsealed feature file")
+            orphan.unlink()
+        # Model/library bytes and audio manifest are SHA-verified at process
+        # entry, resume and clean completion. Guard against live replacement
+        # before each seal as well; WAV bytes are rehashed by extract_row.
+        pinned = [args.manifest, args.teacher, args.lib]
+        signatures = [pin_signature(p) for p in pinned]
+        verify_extraction_pins(args, base)
+        if signatures != [pin_signature(p) for p in pinned]:
+            raise ValueError("extraction input changed during initial pin check")
+        end = min(len(rows), start + args.max_new_rows) if args.max_new_rows else len(rows)
+        try:
+            for ix in range(start, end):
+                kind, saved = extract_row(args, native, output, ix, rows[ix], durable=True)
+                if signatures != [pin_signature(p) for p in pinned]:
+                    raise ValueError("extraction input changed before row seal")
+                record = dict(identity_sha256=identity_hash, index=ix, kind=kind, row=saved)
+                append(*resume_record(output, record, ix, rows[ix], identity_hash, base))
+                durable_json(journal / f"{ix:08d}.json", record)
+            verify_extraction_pins(args, base)
+            if end < len(rows):
+                print(f"checkpointed {end}/{len(rows)} rows; no complete manifest")
+                return
+            if {s["split"] for s in results["samples"]} != {row["split"] for row, _, _ in rows}:
+                raise RuntimeError("extraction excluded every sample in a required split")
+            durable_json(output / "manifest.json", dict(base, **results,
+                         audio_manifest_sha256=args.manifest_sha, complete=True))
+            (output / "incomplete.json").unlink(missing_ok=True)
+        except (OSError, RuntimeError, ValueError, wave.Error, EOFError) as exc:
+            durable_json(output / "incomplete.json", dict(base, **results,
+                         audio_manifest_sha256=args.manifest_sha, complete=False, error=str(exc)))
+            raise
+        print(f"wrote {len(results['samples'])} samples, excluded {len(results['excluded'])}: "
+              f"{output / 'manifest.json'}")
+
+
 def extract(args, native, base, loaded):
     metadata, rows = loaded
     if "tokenizer_sha256" in metadata and metadata["tokenizer_sha256"] != base["tokenizer_sha256"]:
         raise ValueError("manifest tokenizer fingerprint differs from pinned teacher")
     output = args.output.resolve()
+    if args.resume:
+        return extract_resumable(args, native, base, rows, output)
     output.mkdir(parents=True, exist_ok=False, mode=0o700)
     (output / "features").mkdir(mode=0o700)
     samples, excluded, feature_hashes = [], [], set()
     manifest_sha = args.manifest_sha
     base.update(samples=samples, excluded=excluded, audio_manifest_sha256=manifest_sha)
     try:
-        for ix, (row, source, pcm_hash) in enumerate(rows):
-            audit = {k: row[k] for k in ("id", "split", "audio_sha256", "license", "source", "rights", "language", "mode")}
-            if "group" in row:
-                audit["group"] = row["group"]
-            try:
-                pcm = read_pcm(source, row["audio_sha256"])
-                features, targets = native.extract(pcm, args.max_new_tokens)
-            except Excluded as exc:
-                excluded.append(dict(audit, reason=str(exc)))
+        for ix, entry in enumerate(rows):
+            kind, saved = extract_row(args, native, output, ix, entry)
+            if kind == "excluded":
+                excluded.append(saved)
                 continue
-            relative = f"features/{ix:08d}.npz"
-            file = output / relative
-            np.savez(file, features=features, target_ids=targets)
-            feature_hash = sha256(file)
+            feature_hash = saved["feature_sha256"]
             if feature_hash in feature_hashes:
                 raise RuntimeError("duplicate extracted feature file digest")
             feature_hashes.add(feature_hash)
-            samples.append(dict(audit, path=relative, pcm_sha256=pcm_hash, feature_sha256=feature_hash,
-                                frames=len(features), tokens=len(targets)))
+            samples.append(saved)
         if {s["split"] for s in samples} != {row["split"] for row, _, _ in rows}:
             raise RuntimeError("extraction excluded every sample in a required split")
-        check_pin(args.manifest, manifest_sha, "audio manifest after extraction")
-        check_pin(args.teacher, base["teacher_sha256"], "teacher after extraction")
-        check_pin(args.lib, base["extraction"]["library_sha256"], "library after extraction")
+        verify_extraction_pins(args, base)
         write_json(output / "manifest.json", dict(base, complete=True))
     except (OSError, RuntimeError, ValueError, wave.Error, EOFError) as exc:
         # No usable trainer manifest if any clip hard-failed or a required split
@@ -445,10 +633,15 @@ def parse_args(argv=None):
                            help="write a synthetic shadow head encoding two probe IDs and a deliberate error")
         if cmd == "extract":
             p.add_argument("--manifest", type=Path, required=True)
-            p.add_argument("--output", type=Path, required=True, help="new private output directory")
+            p.add_argument("--output", type=Path, required=True, help="private extraction output directory")
+            p.add_argument("--resume", action="store_true", help="create or continue a hash-bound extraction journal")
+            p.add_argument("--max-new-rows", type=int, help="seal at most this many new inputs before pausing")
     args = parser.parse_args(argv)
     if not 1 <= args.threads <= 256 or not 1 <= args.max_new_tokens <= 1024:
         parser.error("threads must be 1..256, max-new-tokens 1..1024")
+    if args.command == "extract" and args.max_new_rows is not None:
+        if not args.resume or not 1 <= args.max_new_rows <= MAX_SAMPLES:
+            parser.error("--max-new-rows requires --resume and must be 1..200000")
     return args
 
 
@@ -498,7 +691,7 @@ def main(argv=None):
                 print(json.dumps(base, indent=2, allow_nan=False))
             else:
                 extract(args, native, base, loaded)
-    except (AttributeError, OSError, RuntimeError, ValueError, wave.Error, EOFError) as exc:
+    except (AttributeError, OSError, RuntimeError, ValueError, wave.Error, EOFError, zipfile.BadZipFile) as exc:
         print(f"cohere_spec_extract: {exc}", file=sys.stderr)
         return 1
     finally:
