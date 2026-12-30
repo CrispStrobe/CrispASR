@@ -899,7 +899,7 @@ CA_EXPORT int crispasr_vad_segments(const char* vad_model_path, const float* pcm
 //
 //   -1  bad arguments
 //   -2  allocation failed
-//   -3  the VAD model could not be loaded
+//   -3  the VAD model could not be loaded or detection failed
 //
 // -3 exists because 0 and "the model never loaded" were the same answer.
 // crispasr_compute_vad_slices takes an `out_load_failed` flag for exactly this
@@ -938,7 +938,7 @@ CA_EXPORT int crispasr_vad_slices(const char* vad_model_path, const float* pcm, 
     std::vector<crispasr_audio_slice> slices =
         crispasr_compute_vad_slices(pcm, n_samples, sample_rate, vad_model_path, opts, &load_failed);
     if (load_failed)
-        return -3; // distinct from 0 = loaded fine, found no speech
+        return -3; // distinct from 0 = detection succeeded, found no speech
     const int n = (int)slices.size();
     if (n == 0)
         return 0;
@@ -9274,7 +9274,7 @@ CA_EXPORT crispasr_session_result* crispasr_session_transcribe(crispasr_session*
 // ---------------------------------------------------------------------------
 // VAD-driven transcription over the session API.
 //
-// Runs Silero VAD on the PCM buffer, merges short / overlong slices into
+// Runs the requested VAD on the PCM buffer, merges short / overlong slices into
 // usable chunks, stitches them into a single contiguous buffer with 0.1s
 // silence gaps (crispasr-style), calls crispasr_session_transcribe on
 // the stitched buffer, and remaps segment + word timestamps from
@@ -9283,9 +9283,10 @@ CA_EXPORT crispasr_session_result* crispasr_session_transcribe(crispasr_session*
 // The same algorithm the CLI uses (see examples/cli/crispasr_run.cpp) is
 // now reachable from every binding via a single call.
 //
-// Falls back to a direct crispasr_session_transcribe(pcm) when VAD
-// produces no slices (no speech / model load failure). Callers should
-// pass sample_rate = 16000 for all currently-supported backends.
+// An explicit VAD load/detection failure returns nullptr. Successful detection
+// with no speech returns an empty result without running ASR. A null/empty model
+// path retains direct transcription. Callers should pass sample_rate = 16000
+// for all currently-supported backends.
 // ---------------------------------------------------------------------------
 struct crispasr_vad_abi_opts {
     float threshold;                 // 0.5 typical
@@ -9321,22 +9322,32 @@ CA_EXPORT crispasr_session_result* crispasr_session_transcribe_vad_lang(crispasr
             opts.n_threads = opts_or_null->n_threads;
     }
 
-    // Compute speech slices. Empty slices ⇒ VAD model missing or no speech
-    // detected — fall back to a plain transcribe so callers always get some
-    // result when audio exists.
-    std::vector<crispasr_audio_slice> slices;
-    if (vad_model_path && *vad_model_path) {
-        slices = crispasr_compute_vad_slices(pcm, n_samples, sample_rate, vad_model_path, opts);
+    // Only an absent model opts out of VAD. An explicit detector failure must
+    // not silently bypass the stage; successful silence must not reach ASR.
+    if (!vad_model_path || !*vad_model_path)
+        return crispasr_session_transcribe_lang(s, pcm, n_samples, language);
+    bool vad_failed = false;
+    const auto slices = crispasr_compute_vad_slices(pcm, n_samples, sample_rate, vad_model_path, opts, &vad_failed);
+    if (vad_failed) {
+        fprintf(stderr, "crispasr: VAD model '%s' failed to load or run\n", vad_model_path);
+        return nullptr;
     }
     if (slices.empty()) {
-        return crispasr_session_transcribe_lang(s, pcm, n_samples, language);
+        auto* r = new crispasr_session_result;
+        r->backend = s->backend;
+        return r;
     }
 
     // One slice ⇒ no stitching needed, but still clip to the speech region
     // so the backend doesn't burn cycles on leading / trailing silence.
     if (slices.size() == 1) {
         const auto& sl = slices.front();
-        return crispasr_session_transcribe_lang(s, pcm + sl.start, sl.end - sl.start, language);
+        auto* result = crispasr_session_transcribe_lang(s, pcm + sl.start, sl.end - sl.start, language);
+        if (result) {
+            for (auto& segment : result->segments)
+                shift_segment(segment, sl.t0_cs);
+        }
+        return result;
     }
 
     // Multiple slices ⇒ stitch with 0.1s silence gaps, transcribe once,

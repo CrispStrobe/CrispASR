@@ -5,6 +5,7 @@
 #include "core/crispasr_env.h"
 #include "crispasr_turn_names.h"
 #include "crispasr_vad.h"
+#include "../cli/crispasr_strict.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -297,9 +298,11 @@ struct rt_session {
     double turn_processing_ms = 0.0;
     double turn_queue_wait_ms = 0.0;
     bool server_vad = false;
+    bool vad_failed = false; // terminal for this connection when VAD is required
     bool speech_active = false;
     std::vector<float> vad_window;
     size_t vad_samples_since_eval = 0;
+    size_t vad_pending_samples = 0; // strict mode: audio not yet submitted to VAD
     size_t audio_received_samples = 0;
     size_t vad_dropped_samples = 0;
     // Euphon VAD-R looks back a minute, so it scores each frame once and keeps
@@ -320,6 +323,10 @@ struct rt_session {
     rt_session(socket_t fd, CrispasrBackend* b, std::mutex* m, whisper_params p)
         : client_fd(fd), backend(b), model_mutex(m), rp(std::move(p)), realtime(backend->create_realtime_session(rp)) {
         server_vad = vad_configured();
+        if (crispasr_compute_strict_reqs(rp).vad && !server_vad) {
+            fail_required_vad("the required VAD model could not be resolved");
+            return;
+        }
         if (server_vad && crispasr_vad_model_is_euphon(rp.vad_model))
             stream_vad.reset(crispasr_stream_vad_new());
         if (realtime && std::strcmp(backend->name(), "nemotron") == 0) {
@@ -345,9 +352,35 @@ struct rt_session {
         ws_send_text(client_fd, evt.dump());
     }
 
+    // This session is handled by one connection thread. The model lock also
+    // protects destruction/reset of native ASR state shared with other sessions.
+    void fail_required_vad(const char* message) {
+        if (vad_failed)
+            return;
+        vad_failed = true;
+        server_vad = speech_active = user_speaking = false;
+        turns.reset();
+        stream_vad.reset();
+        {
+            std::unique_lock<std::mutex> lock(*model_mutex);
+            realtime.reset();
+        }
+        clear_turn();
+        vad_window.clear();
+        vad_samples_since_eval = vad_pending_samples = 0;
+        send_simple_event("input_audio_buffer.vad_failed");
+        send_error(std::string(message) + " (require_vad/strict_pipeline); reconnect to start a new session");
+    }
+
     // session.update: `config` is OpenAI's turn_detection object, or null for
     // client commits. An open turn is committed before the mode changes.
     void set_turn_detection(const nlohmann::json& config) {
+        if (vad_failed)
+            return;
+        if (config.is_null() && crispasr_compute_strict_reqs(rp).vad) {
+            send_error("turn detection cannot be disabled while VAD is required");
+            return;
+        }
         const std::string type = config.is_object() ? config.value("type", "") : "";
         decltype(turns) next{nullptr, crispasr_turns_free};
         nlohmann::json ignored = nlohmann::json::array();
@@ -358,7 +391,10 @@ struct rt_session {
             }
             next.reset(crispasr_turns_open(rp.vad_model.c_str(), rp.n_threads));
             if (!next) {
-                send_error("the turn detection model could not be loaded");
+                if (crispasr_compute_strict_reqs(rp).vad)
+                    fail_required_vad("the required turn detection model could not be loaded");
+                else
+                    send_error("the turn detection model could not be loaded");
                 return;
             }
         } else if (type == "server_vad" ? !vad_configured() : !config.is_null()) {
@@ -376,13 +412,18 @@ struct rt_session {
                     ignored.push_back(name);
             }
         }
+        if (server_vad && crispasr_compute_strict_reqs(rp).vad && vad_pending_samples > 0) {
+            append_with_vad(nullptr, 0, true);
+            if (vad_failed)
+                return;
+        }
         if (!turn.empty())
             handle_commit();
         turns = std::move(next);
         server_vad = type == "server_vad";
         speech_active = user_speaking = false;
         vad_window.clear();
-        vad_samples_since_eval = 0;
+        vad_samples_since_eval = vad_pending_samples = 0;
         vad_window_start = turns_start = committed_until = stream_samples;
 
         nlohmann::json evt;
@@ -392,7 +433,7 @@ struct rt_session {
         ws_send_text(client_fd, evt.dump());
     }
 
-    bool vad_configured() const { return rp.vad && !rp.vad_model.empty(); }
+    bool vad_configured() const { return (rp.vad || crispasr_compute_strict_reqs(rp).vad) && !rp.vad_model.empty(); }
 
     void send_simple_event(const char* type) {
         nlohmann::json evt;
@@ -430,6 +471,8 @@ struct rt_session {
     }
 
     void append_asr(const float* samples, size_t count) {
+        if (vad_failed)
+            return;
         size_t offset = 0;
         while (offset < count) {
             const auto appended = turn.append(samples + offset, count - offset);
@@ -461,6 +504,7 @@ struct rt_session {
     // Starts the next turn. A stateful VAD keeps the samples after the last whole
     // frame, which it has not scored: without them it would have to start over.
     void clear_vad_window() {
+        vad_pending_samples = vad_samples_since_eval = 0;
         const int64_t end = vad_window_start + (int64_t)vad_window.size();
         trim_vad_window(stream_vad ? (size_t)(end % 320) : 0);
     }
@@ -477,12 +521,18 @@ struct rt_session {
 
     // `agent` has as many samples as `samples`, or is null while the agent is silent.
     void append_with_turns(const float* samples, const float* agent, size_t count) {
+        if (vad_failed)
+            return;
         constexpr size_t kStep = 1600; // 100 ms
         constexpr int64_t kPreRoll = 8000;
         for (size_t offset = 0; offset < count; offset += kStep) {
             const size_t n = std::min(kStep, count - offset);
             vad_window.insert(vad_window.end(), samples + offset, samples + offset + n);
             if (crispasr_turns_push(turns.get(), samples + offset, agent ? agent + offset : nullptr, (int)n) < 0) {
+                if (crispasr_compute_strict_reqs(rp).vad) {
+                    fail_required_vad("the required turn detection model failed to run");
+                    return;
+                }
                 turns.reset(); // the client has to commit from here on
                 send_simple_event("input_audio_buffer.vad_failed");
                 append_asr(vad_window.data(), vad_window.size());
@@ -545,6 +595,8 @@ struct rt_session {
     }
 
     void append_audio(const std::vector<float>& samples, std::vector<float> agent) {
+        if (vad_failed)
+            return;
         stream_samples += (int64_t)samples.size();
         if (!turns) {
             append_with_vad(samples.data(), samples.size());
@@ -556,6 +608,15 @@ struct rt_session {
     }
 
     void client_commit() {
+        if (vad_failed)
+            return;
+        // Validate the last sub-100ms append before acknowledging a strict
+        // turn; otherwise a client commit could bypass the next VAD check.
+        if (server_vad && crispasr_compute_strict_reqs(rp).vad && vad_pending_samples > 0) {
+            append_with_vad(nullptr, 0, true);
+            if (vad_failed)
+                return;
+        }
         committed_until = stream_samples;
         if (!turns) { // with semantic_vad the turn goes on until the user has finished
             clear_vad_window();
@@ -564,17 +625,23 @@ struct rt_session {
         handle_commit();
     }
 
-    void append_with_vad(const float* samples, size_t count) {
+    void append_with_vad(const float* samples, size_t count, bool force_eval = false) {
+        if (vad_failed)
+            return;
         if (!server_vad) {
             append_asr(samples, count);
             return;
         }
-        vad_window.insert(vad_window.end(), samples, samples + count);
+        const bool required = crispasr_compute_strict_reqs(rp).vad;
+        if (count > 0)
+            vad_window.insert(vad_window.end(), samples, samples + count);
         vad_samples_since_eval += count;
-        if (speech_active)
+        if (required)
+            vad_pending_samples += count;
+        else if (speech_active)
             append_asr(samples, count);
         const size_t eval_step = 1600; // 100 ms
-        if (vad_samples_since_eval < eval_step)
+        if (!force_eval && vad_samples_since_eval < eval_step)
             return;
         vad_samples_since_eval = 0;
 
@@ -587,19 +654,32 @@ struct rt_session {
         opts.chunk_seconds = 0;
         opts.n_threads = rp.n_threads;
         bool load_failed = false;
+        bool incremental_failed = false;
         std::vector<crispasr_audio_slice> slices;
-        if (!stream_vad ||
+        if (force_eval || !stream_vad ||
             !crispasr_stream_vad_slices(stream_vad.get(), vad_window.data(), (int)vad_window.size(), vad_window_start,
-                                        vad_window_start, 16000, rp.vad_model.c_str(), opts, slices))
+                                        vad_window_start, 16000, rp.vad_model.c_str(), opts, slices,
+                                        &incremental_failed)) {
+            if (incremental_failed && required) {
+                fail_required_vad("the required incremental VAD model failed to load or run");
+                return;
+            }
             slices = crispasr_compute_vad_slices(vad_window.data(), (int)vad_window.size(), 16000, rp.vad_model.c_str(),
                                                  opts, &load_failed);
+        }
         if (load_failed) {
+            if (required) {
+                fail_required_vad("the required VAD model failed to load or run");
+                return;
+            }
             server_vad = false;
             send_simple_event("input_audio_buffer.vad_failed");
             append_asr(vad_window.data(), vad_window.size());
             vad_window.clear();
             return;
         }
+        const size_t pending = std::min(vad_pending_samples, vad_window.size());
+        vad_pending_samples = 0;
         if (!speech_active && !slices.empty()) {
             speech_active = true;
             send_simple_event("input_audio_buffer.speech_started");
@@ -607,11 +687,19 @@ struct rt_session {
             // gives the model a robust onset/pre-roll without unbounded silence.
             append_asr(vad_window.data(), vad_window.size());
         } else if (speech_active) {
+            // Submit each strict batch to VAD before ASR callbacks or automatic
+            // commits can observe it, including several accumulated small appends.
+            // A successful incremental call may buffer its final partial frame.
+            if (required && pending > 0)
+                append_asr(vad_window.data() + vad_window.size() - pending, pending);
             const int silence_samples = rp.vad_min_silence_duration_ms * 16;
             const int trailing = slices.empty() ? (int)vad_window.size() : (int)vad_window.size() - slices.back().end;
             if (trailing >= silence_samples) {
                 send_simple_event("input_audio_buffer.speech_stopped");
-                handle_commit();
+                // A forced check belongs to client_commit/session.update,
+                // which will commit once after this validation succeeds.
+                if (!force_eval)
+                    handle_commit();
                 speech_active = false;
                 clear_vad_window();
                 return;
@@ -638,6 +726,8 @@ struct rt_session {
     }
 
     void handle_commit() {
+        if (vad_failed)
+            return;
         const size_t committed_samples = turn.size();
         double processing_ms = 0.0;
         if (realtime && append_realtime(nullptr, 0, true)) {
@@ -732,6 +822,13 @@ static void rt_handle_connection(socket_t client_fd, CrispasrBackend* backend, s
     // Only allocate the backend realtime session after auth and handshake succeed.
     auto* sess = new rt_session(client_fd, backend, model_mutex, std::move(base_params));
 
+    if (sess->vad_failed) {
+        ws_send_close(sess->client_fd);
+        CLOSE_SOCKET(sess->client_fd);
+        delete sess;
+        return;
+    }
+
     nlohmann::json created;
     created["type"] = "session.created";
     created["turn_detection"] = sess->turn_detection();
@@ -742,7 +839,7 @@ static void rt_handle_connection(socket_t client_fd, CrispasrBackend* backend, s
     ws_send_text(sess->client_fd, created.dump());
 
     std::vector<uint8_t> payload;
-    while (g_rt_running.load()) {
+    while (g_rt_running.load() && !sess->vad_failed) {
         uint8_t opcode = 0;
         int len = ws_read_frame(sess->client_fd, payload, &opcode);
         if (len < 0)
@@ -824,6 +921,10 @@ int realtime_server_start(CrispasrBackend* backend, std::mutex& model_mutex, con
                           int port, const std::string& host, const std::vector<std::string>& api_keys) {
     if (g_rt_running.load())
         return 0;
+    if (crispasr_compute_strict_reqs(base_params).vad && base_params.vad_model.empty()) {
+        fprintf(stderr, "realtime: required VAD model was not resolved; refusing to start\n");
+        return -1;
+    }
 #ifdef _WIN32
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);

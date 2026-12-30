@@ -2078,7 +2078,7 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
         // (and before any energy-chunk fallback is used for transcription).
         if (vad_load_failed && crispasr_compute_strict_reqs(params).vad) {
             fprintf(stderr,
-                    "crispasr: error: required VAD model '%s' failed to load for '%s' "
+                    "crispasr: error: required VAD model '%s' failed to load or run for '%s' "
                     "(--require-vad/--strict-pipeline) — refusing to fall back to fixed chunking.\n",
                     params.vad_model.c_str(), fname_inp.c_str());
             return CRISPASR_STRICT_RC_VAD;
@@ -4356,7 +4356,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
             // and, with --strict-pipeline, still exited 0.
             if (export_vad_load_failed && crispasr_compute_strict_reqs(params).vad) {
                 fprintf(stderr,
-                        "crispasr: error: required VAD model '%s' failed to load for '%s' "
+                        "crispasr: error: required VAD model '%s' failed to load or run for '%s' "
                         "(--require-vad/--strict-pipeline) — refusing to export fixed chunks as VAD output.\n",
                         params.vad_model.c_str(), fname.c_str());
                 return CRISPASR_STRICT_RC_VAD;
@@ -5588,6 +5588,24 @@ int crispasr_run_backend(const whisper_params& params_in) {
         const int length_samples = (params.stream_length_ms * SR) / 1000;
         const int keep_samples = (params.stream_keep_ms * SR) / 1000;
         const std::string stream_vad_path = crispasr_resolve_vad_model(params);
+        const bool require_stream_vad = crispasr_compute_strict_reqs(params).vad;
+        auto report_stream_vad_failure = [&]() {
+            // Join translations already queued from earlier, valid steps before
+            // the terminal error. Never finalise the failed step's open utterance.
+            live_tr.reset();
+            fprintf(stderr,
+                    "crispasr: error: required VAD model '%s' failed to load or run "
+                    "(--require-vad/--strict-pipeline); stopping the stream.\n",
+                    params.vad_model.c_str());
+            if (stream_json_events) {
+                fprintf(stdout,
+                        "{\"type\":\"error\",\"stage\":\"vad\",\"message\":\"required VAD failed to load or run\"}\n");
+                fflush(stdout);
+            }
+            return CRISPASR_STRICT_RC_VAD;
+        };
+        if (require_stream_vad && stream_vad_path.empty())
+            return report_stream_vad_failure();
 
         crispasr_vad_options stream_vad_opts;
         stream_vad_opts.threshold = params.vad_threshold;
@@ -5874,6 +5892,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
         double timing_asr_ms = 0.0;
         double timing_asr_audio_s = 0.0;
         size_t timing_n_new = 0;
+        bool stream_vad_failed = false;
 
         while (true) {
             if (stream_timing && timing_n_new > 0) {
@@ -5952,6 +5971,23 @@ int crispasr_run_backend(const whisper_params& params_in) {
             cumulative_samples += (int64_t)n_new;
             (void)keep_samples; // legacy, intentionally unused
 
+            // Check VAD before feeding this step to a native ASR session. A
+            // failed required stage must not emit a partial for unchecked audio.
+            if (rt_session && !stream_vad_path.empty() && (live_tr || require_stream_vad)) {
+                const int tail = std::min((int)pcm_window.size(), 3 * SR);
+                const int tail_off = (int)pcm_window.size() - tail;
+                bool vad_failed = false;
+                const auto tail_slices = crispasr_compute_vad_slices(
+                    pcm_window.data() + tail_off, tail, SR, stream_vad_path.c_str(), stream_vad_opts, &vad_failed);
+                if (vad_failed && require_stream_vad) {
+                    stream_vad_failed = true;
+                    break;
+                }
+                if (!tail_slices.empty())
+                    rt_last_speech_sample = std::max(rt_last_speech_sample, cumulative_samples - (int64_t)tail +
+                                                                                (int64_t)tail_slices.back().end);
+            }
+
             if (rt_session && !live_tr) {
                 // No translator behind it: one continuous session for the
                 // whole stream (a simultaneous model never resets mid-talk),
@@ -5979,16 +6015,6 @@ int crispasr_run_backend(const whisper_params& params_in) {
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - timing_asr_t0).count();
                 timing_asr_audio_s = (double)fed / SR;
                 const double t_now = (double)cumulative_samples / (double)SR;
-                // Where did speech last end? VAD over the newest 3 s.
-                if (!stream_vad_path.empty()) {
-                    const int tail = std::min((int)pcm_window.size(), 3 * SR);
-                    const int tail_off = (int)pcm_window.size() - tail;
-                    const auto tail_slices = crispasr_compute_vad_slices(pcm_window.data() + tail_off, tail, SR,
-                                                                         stream_vad_path.c_str(), stream_vad_opts);
-                    if (!tail_slices.empty())
-                        rt_last_speech_sample = std::max(rt_last_speech_sample, cumulative_samples - (int64_t)tail +
-                                                                                    (int64_t)tail_slices.back().end);
-                }
                 if (!now_text.empty() && now_text != rt_text) {
                     if (!rt_open) {
                         rt_open = true;
@@ -6074,13 +6100,24 @@ int crispasr_run_backend(const whisper_params& params_in) {
                         vad_off = 0;
                 }
                 std::vector<crispasr_audio_slice> slices;
+                bool vad_failed = false;
+                bool incremental_failed = false;
                 const int64_t vad_win_start = cumulative_samples - (int64_t)pcm_window.size();
-                if (!stream_vad || !crispasr_stream_vad_slices(
-                                       stream_vad.get(), pcm_window.data(), (int)pcm_window.size(), vad_win_start,
-                                       vad_win_start + vad_off, SR, stream_vad_path.c_str(), stream_vad_opts, slices)) {
+                if (!stream_vad ||
+                    !crispasr_stream_vad_slices(stream_vad.get(), pcm_window.data(), (int)pcm_window.size(),
+                                                vad_win_start, vad_win_start + vad_off, SR, stream_vad_path.c_str(),
+                                                stream_vad_opts, slices, &incremental_failed)) {
+                    if (incremental_failed && require_stream_vad) {
+                        stream_vad_failed = true;
+                        break;
+                    }
                     stream_vad.reset(); // another VAD, or it failed: the full re-scan from here on
                     slices = crispasr_compute_vad_slices(pcm_window.data() + vad_off, (int)pcm_window.size() - vad_off,
-                                                         SR, stream_vad_path.c_str(), stream_vad_opts);
+                                                         SR, stream_vad_path.c_str(), stream_vad_opts, &vad_failed);
+                    if (vad_failed && require_stream_vad) {
+                        stream_vad_failed = true;
+                        break;
+                    }
                     for (auto& sl : slices) {
                         sl.start += vad_off;
                         sl.end += vad_off;
@@ -6799,6 +6836,11 @@ int crispasr_run_backend(const whisper_params& params_in) {
                 fprintf(stderr, "\xE2\x9C\x93"); // ✓ = got text
                 fflush(stderr);
             }
+        }
+        if (stream_vad_failed) {
+            if (mic_pipe)
+                crispasr::crispasr_pclose(mic_pipe);
+            return report_stream_vad_failure();
         }
         // Issue #84 round 2: flush any open utterance as a final on
         // EOF so wrappers don't miss the tail of the last spoken

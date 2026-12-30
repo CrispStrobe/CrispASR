@@ -65,7 +65,7 @@ bool crispasr_vad_is_webrtc(const whisper_params& p);
 // Returns an empty vector if VAD was requested but detected no speech.
 //
 // When `out_vad_load_failed` is non-null it receives `true` iff a VAD model
-// was requested but could not be loaded (vs. loaded-and-found-no-speech, which
+// was requested but could not be resolved, loaded or run (vs. no speech, which
 // reports `false`). Issue #311 --strict-pipeline uses this to fail rather than
 // silently fall through to fixed/energy chunking. It stays `false` when no VAD
 // was requested.

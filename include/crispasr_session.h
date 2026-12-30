@@ -193,9 +193,9 @@ CRISPASR_SESSION_API int crispasr_vad_segments(const char* vad_model_path, const
                                                int sample_rate, float threshold, int min_speech_ms, int min_silence_ms,
                                                int n_threads, bool use_gpu, float** out_spans);
 // Returns the slice count (>= 0), or negative on error: -1 bad arguments,
-// -2 allocation failed, -3 the VAD model could not be loaded. -3 matters
-// because 0 ("loaded fine, found no speech") used to be the answer for a
-// missing model too, which made every binding read a broken install as silence.
+// -2 allocation failed, -3 the VAD model could not be loaded or detection failed.
+// -3 matters because 0 ("detection succeeded, found no speech") used to be the
+// answer for a missing model too, so bindings read a broken install as silence.
 CRISPASR_SESSION_API int crispasr_vad_slices(const char* vad_model_path, const float* pcm, int n_samples,
                                              int sample_rate, float threshold, int min_speech_ms, int min_silence_ms,
                                              int speech_pad_ms, float max_chunk_duration_s, int n_threads,
@@ -299,6 +299,10 @@ CRISPASR_SESSION_API crispasr_session_result* crispasr_session_transcribe_chunke
 CRISPASR_SESSION_API crispasr_session_result* crispasr_session_transcribe_chunked(crispasr_session* s, const float* pcm,
                                                                                   int n_samples, int chunk_seconds,
                                                                                   int overlap_seconds);
+// A requested VAD load/detection failure returns NULL without running ASR.
+// Successful VAD with no speech returns a valid empty result. A NULL/empty
+// vad_model_path keeps direct transcription. Result timestamps refer to the
+// original audio, including when VAD retains only one speech slice.
 CRISPASR_SESSION_API crispasr_session_result* crispasr_session_transcribe_vad_lang(
     crispasr_session* s, const float* pcm, int n_samples, int sample_rate, const char* vad_model_path,
     const crispasr_vad_abi_opts* opts_or_null, const char* language);

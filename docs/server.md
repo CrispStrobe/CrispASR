@@ -164,7 +164,7 @@ curl http://localhost:8080/v1/audio/transcriptions \
 | `alt_n` | Number of alternatives to emit with `show_alternatives` (default: 3) |
 | `stream` | `true`/`false` — for backends with `CAP_STREAMING`, stream partial text as Server-Sent Events (`data: {"text": "<delta>"}` … `data: [DONE]`, `Content-Type: text/event-stream`) instead of a buffered response. Ignored on backends without `CAP_STREAMING` |
 | `strict_pipeline` | `true`/`false` — #311: fail the request (HTTP 400) if an explicitly-requested aux stage (VAD, forced aligner, punctuation) could not load or produce its output, instead of degrading silently (default: `false`) |
-| `require_vad` | `true`/`false` — force the VAD-load-success requirement (needs `vad=true` in the request, or a server started with `--vad` / `-vm`; there is no per-request `vad_model` field) |
+| `require_vad` | `true`/`false` — require VAD loading and execution to succeed (needs `vad=true` in the request, or a server started with `--vad` / `-vm`; there is no per-request `vad_model` field) |
 | `require_word_timestamps` | `true`/`false` — fail unless every non-empty segment carries word timestamps (native or aligned) |
 | `require_punctuation` | `true`/`false` — fail unless a punctuation model is loaded (start the server with `--punc-model`) |
 
@@ -850,6 +850,16 @@ expose the boundary, and trailing silence auto-commits the turn. Without server 
 gate appends themselves, retain pre-roll/trailing padding, and commit after
 their silence threshold.
 
+With `--require-vad` or an applicable `--strict-pipeline`, a realtime VAD
+resolution failure stops server startup. A load or execution failure during a
+connection emits `input_audio_buffer.vad_failed` and an `error`, discards the
+failed batch and open turn, and closes that connection. Clients must reconnect
+after correcting the failure. Pending batches are checked before explicit
+commits or mode changes; a failed check cannot emit a completed transcript or
+`session.updated`. Normal incomplete-frame buffering after a successful
+incremental VAD call is unchanged. The permissive default still reports VAD
+failure and switches to client commits (#815).
+
 #### Turns decided by a model (`semantic_vad`)
 
 A fixed silence either cuts people off in a pause or makes them wait. With an Euphon
@@ -878,7 +888,8 @@ finished, in OpenAI's form:
 - `input_audio_buffer.commit` still works. The turn goes on, and if only silence follows it
   ends with `speech_stopped` and no second transcript.
 - `{"type": "server_vad"}` and `null` (client commits) switch to the other modes. An open
-  turn is committed first. Without a `session.update` nothing changes.
+  turn is committed first. Required VAD cannot be disabled with `null`. Without
+  a `session.update` nothing changes.
 
 A 30-second safety cap force-commits forgotten turns without dropping overflow:
 the remainder starts the next bounded turn. Completed events include

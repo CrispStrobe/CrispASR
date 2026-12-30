@@ -776,8 +776,9 @@ static transcription_result do_transcribe(const form_part& audio_file, CrispasrB
         // silent fall-through to fixed chunking (checked before the empty-slice
         // no-speech success path below).
         if (vad_load_failed && strict.vad) {
-            result.error = "required VAD model '" + rp.vad_model +
-                           "' failed to load (require_vad/strict_pipeline) — refusing to fall back to fixed chunking";
+            result.error =
+                "required VAD model '" + rp.vad_model +
+                "' failed to load or run (require_vad/strict_pipeline) — refusing to fall back to fixed chunking";
             return result;
         }
     }
@@ -1317,8 +1318,28 @@ static void crispasr_install_fatal_signal_handlers() {
 // Server entry point
 // ---------------------------------------------------------------------------
 
+// Resolve before opening any listener: a required realtime VAD must not
+// silently become a client-commit service when its download/path fails.
+static bool crispasr_prepare_realtime_vad(const whisper_params& params, whisper_params& realtime_params) {
+    realtime_params = params;
+    if (params.vad || !params.vad_model.empty())
+        realtime_params.vad_model = crispasr_resolve_vad_model(params);
+    if (crispasr_compute_strict_reqs(params).vad && realtime_params.vad_model.empty()) {
+        fprintf(stderr,
+                "crispasr-server: error: required realtime VAD model '%s' could not be resolved "
+                "(--require-vad/--strict-pipeline).\n",
+                params.vad_model.c_str());
+        return false;
+    }
+    return true;
+}
+
 int crispasr_run_server(whisper_params& params, const std::string& host, int port) {
     using namespace httplib;
+
+    whisper_params realtime_params;
+    if (params.server_ws_port >= 0 && !crispasr_prepare_realtime_vad(params, realtime_params))
+        return 30; // required VAD failed, before starting HTTP/WS/Wyoming listeners
 
     crispasr_install_fatal_signal_handlers();
 
@@ -4397,9 +4418,12 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                     ws_port);
         }
         const int rt_port = ws_port + 1; // vLLM Realtime API on ws_port + 1
-        whisper_params realtime_params = params;
-        if (params.vad || !params.vad_model.empty())
-            realtime_params.vad_model = crispasr_resolve_vad_model(params);
+        // ASR/backend/aligner/punctuation resolution above updates params after
+        // the early VAD guard. Keep those settings current without resolving VAD
+        // again or losing its concrete path.
+        const std::string realtime_vad_model = std::move(realtime_params.vad_model);
+        realtime_params = params;
+        realtime_params.vad_model = realtime_vad_model;
         if (realtime_server_start(backend.get(), model_mutex, realtime_params, rt_port, host, api_keys) == 0) {
             rt_started = true;
             fprintf(stderr, "  WS   ws://%s:%d/v1/realtime     — vLLM Realtime API (JSON WebSocket)\n", host.c_str(),

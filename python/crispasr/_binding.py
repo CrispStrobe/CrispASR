@@ -2201,15 +2201,17 @@ class Session(SessionExtras):
         n_threads: int = 4,
         language: Optional[str] = None,
     ) -> List[SessionSegment]:
-        """Transcribe with Silero VAD segmentation + crispasr-style stitching.
+        """Transcribe with VAD segmentation and crispasr-style stitching.
 
         Runs VAD on ``pcm``, merges short / overlong speech slices into usable
         chunks, stitches them into a single buffer with 0.1s silence gaps,
         calls the backend once, then remaps segment + word timestamps back to
         original-audio positions.
 
-        ``vad_model_path`` must point to a Silero GGUF on disk. If it fails
-        to load, this falls back to a plain :meth:`transcribe` call.
+        ``vad_model_path`` names a supported local VAD model, a Silero+Euphon
+        pair, or ``webrtc``. Load or detection failures raise ``RuntimeError``;
+        successful detection with no speech returns an empty list without
+        running ASR. An empty path keeps plain :meth:`transcribe` behavior.
 
         Compared to the fixed-chunk CLI loop, one stitched call preserves
         cross-segment context (no boundary artefacts like words split across

@@ -1,3 +1,15 @@
+### VAD failure propagation — #815 (implementation verified, 2026-12-29)
+
+- Propagate load/execution failures across all shared VAD backends, Session calls
+  and required streaming stages. Preserve permissive CLI/HTTP fallback and valid silence.
+- Required realtime failures end the affected connection without a successful
+  commit; pending batches are checked before commits and mode changes.
+- Keep both incremental C++ signatures and restore absolute timestamps for one-slice Session VAD.
+- 47 new native regression methods pass under UBSan; 19 adjacent session/binding
+  tests and all six changed C++ translation-unit syntax checks pass.
+- [Baseline reproductions, commands and scope](docs/validation/issue815-vad-failures.md).
+  Tests use the existing suite; no new workflow or issue reply.
+
 ### Qwen3 isolated timestamp ties — #816 (local review ready, 2026-12-29)
 
 - Fixed isolated single zero spans in the shared Qwen wrapper; preserved

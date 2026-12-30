@@ -153,30 +153,14 @@ std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* sam
             crispasr_compute_vad_slices(samples, n_samples, sample_rate, vad_path.c_str(), opts, &load_failed);
         if (out_vad_load_failed)
             *out_vad_load_failed = load_failed;
-        if (!slices.empty())
+        if (!load_failed)
             return slices;
-        // Issue #213: when the VAD model loaded successfully but detected
-        // no speech, return empty (= no transcription). Previously we fell
-        // through to energy-based chunking, which fed silent chunks to the
-        // ASR model and caused hallucinated text.
-        //
-        // Only fall through to the energy-chunk fallback when the model
-        // itself failed to load (the library logs a warning to stderr in
-        // that case). We detect this by checking if the model file exists
-        // and is readable — if it does, the VAD ran and "no speech" is the
-        // correct answer.
-        // WebRTC VAD has no model file — the sentinel "webrtc" means it ran.
-        // Nor is a Silero and Euphon pair one file.
-        if (vad_path == "webrtc" || (!load_failed && crispasr_vad_model_is_euphon(vad_path)))
-            return slices;
-        FILE* f = fopen(vad_path.c_str(), "rb");
-        if (f) {
-            fclose(f);
-            // Model file exists → VAD ran, no speech detected.
-            return slices;
-        }
-        // Model file missing/unreadable → fall through to energy chunking.
-        fprintf(stderr, "crispasr: VAD model '%s' not accessible, falling back to fixed chunking\n", vad_path.c_str());
+        // #213/#815: successful no-speech detection stays empty. A readable
+        // file does not prove that loading or inference succeeded; use the
+        // dispatcher status for the documented permissive fallback. Strict
+        // callers inspect out_vad_load_failed before using these chunks.
+        fprintf(stderr, "crispasr: VAD model '%s' failed to load or run, falling back to fixed chunking\n",
+                vad_path.c_str());
     }
 
     // VAD-free fallback: cut at lowest-RMS 100 ms within the last 5 s of
