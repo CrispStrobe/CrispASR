@@ -42,7 +42,10 @@ int main(int argc, char** argv) {
     using nemotron_fa::clean_unit_unicode;
     const std::vector<std::pair<std::string, std::string>> examples = {
         {"And!", "And"},
-        {"\xe2\x80\x98" "don\xe2\x80\x99t" "\xe2\x80\x99", "don't"},
+        {"\xe2\x80\x98"
+         "don\xe2\x80\x99t"
+         "\xe2\x80\x99",
+         "don't"},
         {"---wow---", "wow"},
         {u8"自然主義者、", u8"自然主義者"},
         {u8"ﾗﾃﾝ語", u8"ラテン語"},
@@ -50,10 +53,12 @@ int main(int argc, char** argv) {
         {"Cafe\xcc\x81", "Caf\xc3\xa9"},
         {"\xef\xac\x83", "ffi"},
         {"\xe2\x85\xa2", "III"},
-        {"a\xf0\x9f\x98\x81" "b", "ab"},
+        {"a\xf0\x9f\x98\x81"
+         "b",
+         "ab"},
         {"a\xcc\x81", "\xc3\xa1"},
         {"\xc2\xa8", "\xcc\x88"}, // NFKC space + combining diaeresis: trim the space.
-        {"\xc2\xbd", "12"}, // NFKC 1 + fraction slash + 2, filter slash.
+        {"\xc2\xbd", "12"},       // NFKC 1 + fraction slash + 2, filter slash.
         {std::string("a\0b", 3), "ab"},
     };
     std::string actual, error;
@@ -62,8 +67,19 @@ int main(int argc, char** argv) {
             return 1;
     }
     const std::vector<std::string> rejected = {
-        "", "-", u8"。、", "a b", "a\tb", " a", "a\x1c" "b", "a\xc2\xa0" "b", "\xff",
-        "\xed\xa0\x80", "\xef\xb7\xba", // U+FDFA NFKC expands to multiple words.
+        "",
+        "-",
+        u8"。、",
+        "a b",
+        "a\tb",
+        " a",
+        "a\x1c"
+        "b",
+        "a\xc2\xa0"
+        "b",
+        "\xff",
+        "\xed\xa0\x80",
+        "\xef\xb7\xba", // U+FDFA NFKC expands to multiple words.
     };
     for (const auto& text : rejected) {
         actual = "previous";

@@ -7,19 +7,14 @@ namespace {
 class fake_tokenizer final : public nemotron_fa::unit_tokenizer {
 public:
     std::map<std::string, std::vector<int>> model = {
-        {"one", {1, 4}}, {"two", {5}}, {"one two", {1, 4, 5}}, {"one one", {1, 4, 1, 4}},
-        {"only-space", {1}}, {"unknown", {0}}, {"invalid", {8}}, {"negative", {-1}}, {"empty", {}},
+        {"one", {1, 4}},           {"two", {5}},        {"one two", {1, 4, 5}},
+        {"one one", {1, 4, 1, 4}}, {"only-space", {1}}, {"unknown", {0}},
+        {"invalid", {8}},          {"negative", {-1}},  {"empty", {}},
     };
 
-    int piece_count() const override {
-        return 8;
-    }
-    int unknown_id() const override {
-        return 0;
-    }
-    int spacing_id() const override {
-        return 1;
-    }
+    int piece_count() const override { return 8; }
+    int unknown_id() const override { return 0; }
+    int spacing_id() const override { return 1; }
     bool encode(const std::string& text, std::vector<int>& ids) const override {
         auto it = model.find(text);
         if (it == model.end())
@@ -56,9 +51,8 @@ int main() {
         output.ids != std::vector<int>({1, 4, 1, 4}) || output.cuts[1].first_content != 3)
         return 2;
     const std::vector<std::vector<std::string>> failures = {
-        {}, {""}, {"one", "BAD"}, {"only-space"}, {"unknown"}, {"invalid"}, {"negative"}, {"empty"},
-        {"one", "missing"}, {"one", "two", "one"}
-    };
+        {},          {""},         {"one", "BAD"}, {"only-space"},     {"unknown"},
+        {"invalid"}, {"negative"}, {"empty"},      {"one", "missing"}, {"one", "two", "one"}};
     for (const auto& words : failures) {
         output.ids = {99};
         if (tokenize_units(model, mock_clean, words, output, error) || error.empty() || !output.ids.empty() ||

@@ -12,9 +12,8 @@ constexpr size_t max_tokens = 4000;
 constexpr size_t max_text_bytes = 1024 * 1024;
 
 bool valid_ids(const std::vector<int>& ids, int blank, int unknown) {
-    return !ids.empty() && std::all_of(ids.begin(), ids.end(), [&](int id) {
-        return id >= 0 && id < blank && id != unknown;
-    });
+    return !ids.empty() &&
+           std::all_of(ids.begin(), ids.end(), [&](int id) { return id >= 0 && id < blank && id != unknown; });
 }
 
 } // namespace
