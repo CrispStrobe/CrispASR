@@ -90,7 +90,20 @@
   source-reviewed unit filtering/cuts and joined-transcript agreement. Local
   generic and ICU tests pass, including ASan/UBSan and 149251 assigned scalars
   plus 10000 combined units against the pinned Python source. Real model
-  token IDs and joined native CTC gate await the hosted run.
+  token IDs and joined native CTC gate passed [run 52850983592](https://github.com/CrispStrobe/CrispASR/actions/runs/52850983592):
+  26/26 tokenizer controls (17 accepted, 9 rejected), zero differences among
+  144762 assigned Unicode scalars and 10000 combined units (Python Unicode
+  14.0, ICU Unicode 17.0; does not qualify subsequently added characters);
+  exact native IDs/cuts and CTC paths on JFK (35 tokens, 22 words) and FLEURS
+  Japanese (46 tokens, 14 words), 82/82 acoustic stage gates. English/Japanese
+  log-probability MAE 5.24e-6 / 6.07e-6 and 276/276 / 240/240 frame argmax.
+  Hosted build/controls and parity passed; only exact clang-format diff
+  required repair. Downloaded and SHA256-verified artifact 18281719978
+  before retaining [tokenizer](docs/validation/issue813-tokenizer-probe.json),
+  [Unicode sweep](docs/validation/issue813-unicode-sweep.json),
+  [English](docs/validation/issue813-tokenizer-acoustic-jfk.json) and
+  [Japanese](docs/validation/issue813-tokenizer-acoustic-japanese.json) receipts.
+  No START/END inference, full V2 CUDA or production dispatch.
 - [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
   acoustic preprocessing + full-attention encoder, CTC timestamp adapter
   and tokenizer/blank handling, monotonic CTC alignment of explicit units;
@@ -119,6 +132,16 @@
   its unrounded flux side channel, candidate mask and neighbor context.
   Test using captured Original acoustic states plus frozen reference START
   offsets; no head inference or full V2 claim.
+  Implemented native source-style single-window interval repair, START
+  BF16/FP16 preparation and END 77x98 windows, 4x1280 context, float32 flux,
+  and 61-candidate physical bound masks. Strict and ASan/UBSan controls pass,
+  including ties, overflow avoidance and overlap/boundary rejection. Exact
+  JFK capture plus independent NumPy END equations passed all 12 arrays;
+  END audio max absolute 9.77e-4 (one half bin), flux 2.87e-6,
+  repair, context, bounds, masks and separately isolated START rounding exact.
+  The local normalizer was synthetic; hosted direct pinned PyTorch feature
+  and real checkpoint normalizer gate is pending.
+  [Local receipt](docs/validation/issue813-local-end-features-numpy.json).
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16

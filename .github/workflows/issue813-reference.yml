@@ -150,14 +150,14 @@ jobs:
             test-nemotron-fa-tokenizer test-nemotron-fa-unicode test-nemotron-fa-tokenizer-reference \
             test-nemotron-fa-features test-nemotron-fa-features-reference -j 4
           ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode|features)-controls$' --output-on-failure
-      - name: Native local START feature parity on English and Japanese speech
+      - name: Native local START/END feature parity on English and Japanese speech
         if: github.event_name == 'push' || inputs.capture_original
         run: |
           features=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-features-reference -print -quit)
           test -x "$features"
-          python tools/ci-heavy/issue813_local_features_probe.py --audio samples/jfk.wav \
+          python tools/ci-heavy/issue813_local_features_probe.py --model model --audio samples/jfk.wav \
             --reference reference/original --probe "$features" --output reference/local-features-probe.json
-          python tools/ci-heavy/issue813_local_features_probe.py --audio /tmp/ja-fixture/audio.wav \
+          python tools/ci-heavy/issue813_local_features_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
             --reference reference/japanese --probe "$features" --output reference/japanese-local-features-probe.json
       - name: Native acoustic base parity on English and Japanese speech
         if: github.event_name == 'push' || inputs.capture_original

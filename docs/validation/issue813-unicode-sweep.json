@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "python_unicode": "14.0.0",
+  "assigned_scalars": 144762,
+  "combined_units": 10000,
+  "mismatches": 0,
+  "first_mismatches": [],
+  "scope": "assigned non-private Unicode scalars and seeded combinations; not future Unicode additions"
+}

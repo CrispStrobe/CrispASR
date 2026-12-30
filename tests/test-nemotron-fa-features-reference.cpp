@@ -23,7 +23,7 @@ template <typename T> bool write(const std::string& path, const std::vector<T>& 
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 3 && argc != 6)
+    if (argc != 3 && argc != 6 && argc != 7)
         return 1;
     std::vector<float> audio;
     if (!read_f32(argv[1], audio, 16000u * 120u))
@@ -71,5 +71,38 @@ int main(int argc, char** argv) {
         !write(dir + "/activity_mask.u8", out.audio_valid) || !write(dir + "/centers.i32", out.centers_ms) ||
         !write(dir + "/peak_rel.i32", out.peak_rel_ms))
         return 11;
+    if (argc == 6)
+        return 0;
+    std::vector<float> normalizer;
+    std::vector<nemotron_fa::local_interval> raw(words);
+    if (!read_f32(argv[6], normalizer, 2 * nemotron_fa::local_channels) ||
+        normalizer.size() != 2 * nemotron_fa::local_channels)
+        return 12;
+    for (auto& interval : raw)
+        if (!(spec >> interval.start >> interval.end))
+            return 13;
+    std::vector<nemotron_fa::local_interval> repaired;
+    nemotron_fa::start_features prepared;
+    nemotron_fa::end_features end;
+    const auto mid = normalizer.begin() + nemotron_fa::local_channels;
+    if (!nemotron_fa::prepare_start_features(out, {normalizer.begin(), mid}, {mid, normalizer.end()}, prepared, error) ||
+        !nemotron_fa::repair_local_intervals(raw, double(audio.size()) / 16000, repaired, error) ||
+        !nemotron_fa::make_end_features(timeline, audio.size(), logp, frames, vocab, blank, hidden, ids, cuts, spans,
+                                      out, repaired, end, error)) {
+        std::cerr << error << '\n';
+        return 14;
+    }
+    std::vector<double> fixed;
+    for (const auto& interval : repaired) {
+        fixed.push_back(interval.start);
+        fixed.push_back(interval.end);
+    }
+    if (!write(dir + "/prepared_audio.f32", prepared.audio) || !write(dir + "/prepared_context.f32", prepared.context) ||
+        !write(dir + "/prepared_curves.f32", prepared.curves) || !write(dir + "/repaired.f64", fixed) ||
+        !write(dir + "/end_audio.f32", end.audio) || !write(dir + "/end_context.f32", end.context) ||
+        !write(dir + "/end_flux.f32", end.flux) || !write(dir + "/end_valid.u8", end.candidate_valid) ||
+        !write(dir + "/end_centers.i32", end.centers_ms) || !write(dir + "/end_lower.f64", end.lower_ms) ||
+        !write(dir + "/end_upper.f64", end.upper_ms) || !write(dir + "/end_base.f64", end.base_ms))
+        return 15;
     return 0;
 }

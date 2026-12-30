@@ -53,6 +53,55 @@ int main() {
         !out.audio_valid[24] || out.curves[0] != 0.0f ||
         std::abs(out.curves[24 * 2 + 1] - std::exp(-2.0f)) > 1e-7f)
         return 9;
+    start_features prepared, rounding = out;
+    rounding.audio[0] = 1.00390625f;
+    rounding.audio[1] = 1.01171875f;
+    rounding.context[0] = 1.00048828125f;
+    rounding.context[1] = 1.00146484375f;
+    rounding.curves[0] = std::ldexp(1.0f, -25);
+    rounding.curves[1] = std::ldexp(3.0f, -25);
+    std::vector<float> mean(local_channels, 0.0f), stddev(local_channels, 1.0f);
+    if (!prepare_start_features(rounding, mean, stddev, prepared, error) ||
+        prepared.audio[0] != 1.0f || prepared.audio[1] != 1.015625f ||
+        prepared.context[0] != 1.0f || prepared.context[1] != 1.001953125f ||
+        prepared.curves[0] != 0.0f || prepared.curves[1] != std::ldexp(1.0f, -23) ||
+        prepared.centers_ms != out.centers_ms || prepared.context_valid != out.context_valid)
+        return 11;
+    stddev[0] = 0.0f;
+    if (prepare_start_features(rounding, mean, stddev, prepared, error) || !prepared.audio.empty())
+        return 12;
+    std::vector<local_interval> repaired;
+    if (!repair_local_intervals({{0.04, 0.19}, {0.16, 0.25}}, 0.2, repaired, error) ||
+        repaired.size() != 2 || repaired[0].start != 0.04 || repaired[0].end != 0.16 ||
+        repaired[1].start != 0.16 || repaired[1].end != 0.2)
+        return 13;
+    if (!repair_local_intervals({{-1.0, 1.0}, {-2.0, -1.0}}, 0.012, repaired, error) ||
+        repaired[0].start != 0.0 || repaired[0].end != repaired[1].start ||
+        repaired[1].end != 0.012 || repaired[0].end <= repaired[0].start)
+        return 14;
+    if (repair_local_intervals({{0.0, std::numeric_limits<double>::quiet_NaN()}}, 1.0, repaired, error) ||
+        !repaired.empty() || error.empty())
+        return 15;
+    if (!repair_local_intervals({{0.04, 0.12}, {0.16, 0.2}}, 0.2, repaired, error))
+        return 16;
+    timeline.values[52u * local_channels + 82] = 10000000.0f;
+    end_features end;
+    if (!make_end_features(timeline, audio_samples, logp, frames, vocab, blank, hidden, ids, cuts, spans, out,
+                           repaired, end, error) || end.centers_ms != std::vector<int>({120, 200}) ||
+        end.lower_ms != std::vector<double>({50, 170}) || end.upper_ms != std::vector<double>({160, 200}) ||
+        end.flux[20] != 10000000.0f || end.audio[20 * local_end_channels + 82] != 0.0f ||
+        end.context[0] != 4.0f || end.context[local_context_width] != 2.0f ||
+        end.audio[0 * local_end_channels + 97] != 0.0f || end.audio[20 * local_end_channels + 97] != 1.0f)
+        return 17;
+    for (int i = 0; i < local_end_offsets; ++i) {
+        if (end.candidate_valid[i] != (i >= 5 && i <= 16) ||
+            end.candidate_valid[local_end_offsets + i] != (i >= 9 && i <= 12))
+            return 18;
+    }
+    if (make_end_features(timeline, audio_samples, logp, frames, vocab, blank, hidden, ids, cuts, spans, out,
+                          {{0.04, 0.19}, {0.16, 0.2}}, end, error) ||
+        !end.audio.empty() || error.empty())
+        return 19;
     if (make_start_features(timeline, audio_samples, logp, frames, vocab, blank, hidden, ids, {{0, 3, 3}}, spans, out,
                             error) || !out.audio.empty() || error.empty())
         return 10;
