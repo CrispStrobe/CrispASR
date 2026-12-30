@@ -272,3 +272,21 @@ presegmented text verified against the dataset transcript. The source audio
 hash and unit list accompany its separate capture. It is an implementation
 parity fixture, not a reconstruction of the reporter's seven drama scenes,
 and contains no independently annotated word or subtitle boundary times.
+
+## Native acoustic base follow-up
+
+The internal `nemotron-fa-core` now contains the Original F32 32-block
+encoder, two-block timestamp adapter, stride-two transposed convolution,
+residual CTC projection and audio-grid crop. `nemotron-fa-gguf` uses the
+shared GGUF loader and GGML CPU matrix multiplication, validating the pinned
+architecture/revision and tensor types/shapes. This is intentionally not
+registered with product model dispatch. Local model-free controls passed
+optimized and UBSan builds (independent NumPy small transformer, parallel
+repeatability, convolution orientation, stable log-softmax, window geometry
+and malformed inputs). Actual checkpoint parity is gated by
+`issue813_acoustic_probe.py`: all 41 observed tensors, strict CTC numerical
+checks and exact native coarse token/word paths for English and Japanese.
+Reference token IDs are still supplied by the upstream tokenizer. Do not
+consider the actual-model gate passed until the hosted receipts exist.
+Multi-window real speech, native tokenizer and all learned refinement,
+CUDA BF16 Hybrid and production dispatch remain outstanding.
