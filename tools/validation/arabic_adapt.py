@@ -10,6 +10,7 @@ WORKER = None
 MIXED = None
 BALANCED = False
 DIAGNOSE = False
+WORD_REVIEW = None
 PROTECT = False
 CLASSICAL = None
 TEXT = None
@@ -157,7 +158,7 @@ def sample(chunk, codec):
     return sentence, [codec.IDS[c] for c in sentence], labels
 
 
-def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None, protection=None):
+def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None, protection=None, review=None):
     import copy
     import torch
     from torch.nn import functional as F
@@ -185,7 +186,7 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
 
     history = []
     best = None
-    for epoch in range(5):
+    for epoch in range(2 if review else 5):
         if epoch:
             model.train()
             if protection is not None:
@@ -231,6 +232,8 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
                         baseline = panel
                     else:
                         diagnostic.append(mixed.diagnose(baseline, panel))
+                        if review:
+                            review(baseline, panel)
                 if not total:
                     raise ValueError('Empty classical development panel')
                 hits = dict(modern=hits, marks=sum(v >= 0 for _, _, ys in dev for v in ys),
@@ -326,8 +329,15 @@ def main():
     if DIAGNOSE or PROTECT:
         report['changes'] = []
         report['labels'] = codec.LABELS
+    review = None
+    if WORD_REVIEW:
+        sampler = worker.load('review', WORD_REVIEW)
+
+        def review(baseline, trial):
+            report['word_review'] = sampler.sample(mixed, codec, baseline, trial)
+
     report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'),
-                            report.get('changes'), report.get('protection'))
+                            report.get('changes'), report.get('protection'), review)
     selected = mixed.choose(report['history']) if mixed else report['history'].index(max(report['history']))
     report['selected'] = selected
     if DIAGNOSE:

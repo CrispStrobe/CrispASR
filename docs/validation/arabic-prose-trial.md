@@ -22,10 +22,11 @@ Check at least 98% native versus PyTorch decision agreement on the first twelve 
 
 ## Reproduce
 
-For byte-identical version 4 and 5 scripts, use CrispASR commit `ae573b5b6ce0943962e652bdffd11f965e04a96f`. Use the [CrispEmbed text codec](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_text.py) from the cited commit.
+For byte-identical version 4 and 5 scripts, use CrispASR commit `ae573b5b6ce0943962e652bdffd11f965e04a96f`. Prepare a detached CrispEmbed worktree at the pinned revision. The packer checks the codec bytes, and later modes also check the scoring code and engine from that checkout. CrispEmbed main now defines the codec in `arabic.py`.
 
 ```sh
-python3 tools/validation/pack_arabic_adapt.py arabic_text.py arabic-prose.py
+git -C ../CrispEmbed worktree add --detach ../CrispEmbed-arabic-pinned ba12e3c33620a25e5b467a0385c1d2147903002a
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py arabic-prose.py
 python3 -B -m unittest discover -s tools/validation -p 'test_arabic_*.py'
 ```
 
@@ -56,7 +57,7 @@ On the 123 later prompts combined, exact matches rose from 143 to 166 of 325. In
 Use the same codec path inside the pinned CrispEmbed checkout so the packer can also verify its adjacent engine and scoring sources. Mount the trial GGUF as `arabic-prose-trial.gguf` alongside the two original Thaqalayn CSV editions specified in [the evaluator](../../tools/validation/arabic_classical.py), retaining their credits. Keep the original reader inputs mounted.
 
 ```sh
-python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py classical.py \
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py classical.py \
     --classical 88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf
 ```
 
@@ -84,7 +85,7 @@ The modern development measure counts supplied marks on Defoe. The classical mea
 Reject epochs below the original pilot on either development measure. Maximize the mean of the two accuracies among eligible epochs, choosing the earliest tie. Epoch zero preserves the original bytes. Only a selected continuation runs the paired classical evaluation. Neither the Crane scores, the Nahw answers nor the two classical evaluation scores enter selection.
 
 ```sh
-python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py mixed.py --mixed
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py mixed.py --mixed
 # After the private Kaggle CPU run, verify the downloaded files.
 python3 -B tools/validation/verify_arabic_mixed.py OUTPUT_DIRECTORY
 ```
@@ -168,3 +169,27 @@ The [version 9 receipt](arabic-protected-adapt-20261229.json) records 5,190 prot
 The smallest deficit fell from 42 to 33 exact words. At epoch two protection recovered 24 exact words relative to the balanced run at the same epoch, at a cost of 427 modern marks. Relative to the pilot, the protected run matched 927 additional modern marks and 54 additional supplied classical marks. It lost 48 internal blank matches and one final blank match. Whole words still fell short because those changes occurred in different words.
 
 The verifier confirmed that epoch zero won and the GGUF was byte-identical to the pilot. No trained epoch received native held-out evaluation. These single-seed development results support reviewing blank disagreements against the edition and intended speech reading before further tuning. Keep the existing selection criterion and published defaults.
+
+## Review of added internal marks
+
+Kaggle CPU version 10 replayed the balanced run through epoch one. It reproduced 43,804 of 50,795 supplied modern marks and 5,679 of 7,258 exact classical words. All paired counts matched version 8. The sampler took the lowest 24 SHA-256 ranks among the 73 exact losses caused solely by adding internal marks, with the rank computed from the development window and position. The order of the two readings varies by item. The receipt includes context from the edition so each word can be read in place.
+
+One preliminary editorial review found four patterns. The numbers count word occurrences. Several forms recur in nearby sentences. This sample measures the selected error category at one epoch.
+
+| Observations | Occurrences | Examples and interpretation |
+|---|---:|---|
+| Explicit fatḥa before long alif in the negative particle | 14 | `وَلا` → `وَلَا`. Same reading of the negative particle in context. |
+| Duplicate fatḥatan | 5 | `نَفْساً` → `نَفْسًاً` and `أَبَداً` → `أَبَدًاً`. The adaptation added tanwīn to the consonant while retaining tanwīn on the following alif. Both conventions put a single tanwīn in this word. |
+| Kasra on the definite article's lām | 3 | `الاشْيَاءِ` → `الِاشْيَاءِ` and similar changes in the words for ratification and names. The normalized source has bare alif where ordinary spelling expects hamzat al-qaṭʿ. The added kasra on lām is unsupported by these readings. |
+| Sukūn on the long-vowel letter | 2 | `رُوحٌ` → `رُوْحٌ` and `الْمَخْلُوقِينَ` → `الْمَخْلُوقِيْنَ`. These need an explicit editorial convention before assigning a separate speech error. |
+
+The five duplicate tanwīn items have IDs `203ea21e5c64`, `20b54692fda1`, `2502352ddff1`, `2c5e7b9086b5` and `5af57171d60d`. The three lām items have IDs `056d86f3c0ce`, `107a17068554` and `773110eae3bc`. The two long-vowel sukūn items have IDs `07ada6611385` and `1019d572ce09`. The other 14 items are the negative particle. This review retains the published exact-word scores. It offers examples to use in a separate orthographic validity test.
+
+The [review packet](arabic-word-review-20261230.json) quotes normalized windows from Muḥammad ibn Yaʿqūb al-Kulaynī, *al-Kāfī*, volume 1, book 3, *Kitāb al-tawḥīd*. Stichting Thaqalayn provided the Arabic edition under CC BY 4.0. The comparison normalizes whitespace and Arabic letter and mark sequences with the pinned codec. [Edition](https://thaqalayn.com/book/1) · [Pinned CSV](https://huggingface.co/datasets/cstr/crispfolio-sources/resolve/b4253ecdc1f70891806e56ff7956761b0461601d/authors/al-kulayni/works/al-kafi-vol-1-book-3/thaqalayn/ar-vocalized.csv) · [License](https://creativecommons.org/licenses/by/4.0/)
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py review.py --word-review
+python3 -B tools/validation/verify_arabic_word_review.py docs/validation/arabic-word-review-20261230.json
+```
+
+The version 10 source SHA-256 was `eb4650d9ef80f6e90059bf2d98ab3b1ba30f3127b2304f6b1f18a802afeccb76`. The review uses PyTorch development predictions and a single seed. It has no second editorial reading or audio scoring.

@@ -11,7 +11,7 @@
 
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
-- [Internal blank protection](docs/validation/arabic-prose-trial.md#internal-blank-protection) reduced the smallest classical development loss from 42 to 33 words. The pilot remains selected. Review a sample of blank disagreements against editorial conventions before further tuning. Keep the modern-only candidate private.
+- [Classical word review](docs/validation/arabic-prose-trial.md#review-of-added-internal-marks) found 14 equivalent vocalizations of وَلَا and five duplicate tanwīn errors in 24 sampled losses. Track duplicate tanwīn separately from edition agreement in the next fit.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123
   additional prompts. Keep the selector experimental. Require separate
