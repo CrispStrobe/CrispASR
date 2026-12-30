@@ -132,34 +132,43 @@ def compare(baseline, actual, expected, width, seconds, reference=None, teacher_
     return row
 
 
-def summary(pairs, count, warmups, runs, compare_defaults=False):
+def summary(pairs, count, warmups, runs, compare_defaults=False, correctness_only=False):
+    if correctness_only and (not compare_defaults or warmups != 0 or runs != 1):
+        raise ValueError("correctness-only needs one full three-arm pass")
     expected = {(i, j) for i in range(count) for j in range(warmups + runs)}
-    if (len(pairs) != len(expected) or {(p["clip"], p["rep"]) for p in pairs} != expected
+    if (count < 1 or len(pairs) != len(expected) or {(p["clip"], p["rep"]) for p in pairs} != expected
             or any(p.get("error") for p in pairs)):
         raise ValueError("failed or incomplete paired coverage")
     measured = [p for p in pairs if p["rep"] >= warmups]
     out = {k: sum(p[k] for p in measured) for k in ("tokens", "forwards", "accepted", "proposed", "corrections",
-                                                     "empty_fallback", "greedy_ms", "spec_ms")}
+                                                     "empty_fallback")}
     out["pairs"] = len(measured)
     out["pairs_with_proposals"] = sum(p["proposed"] > 0 for p in measured)
     out["teacher_drift_clips"] = len({p["clip"] for p in pairs if not p["teacher_match"]})
     out["max_abs_logprob_error"] = max(p["max_abs_logprob_error"] for p in pairs)
-    out["total_wall_ratio"] = out["greedy_ms"] / out["spec_ms"]
-    out["paired_wall_ratio"] = bench.stats([p["greedy_ms"] / p["spec_ms"] for p in measured])
-    out["paired_decode_ratio"] = bench.stats([p["greedy_decode_ms"] / p["spec_decode_ms"] for p in measured])
-    out["draft_ms"] = bench.stats([p["draft_ms"] for p in measured])
-    for key in ("greedy_ms", "spec_ms"):
-        out["per_call_" + key] = bench.stats([p[key] for p in measured])
+    if correctness_only and (out["teacher_drift_clips"] or any(
+            type(p.get("reference_words")) is not int or p["reference_words"] < 1 or
+            type(p.get("word_errors")) is not int or p["word_errors"] < 0 for p in pairs)):
+        raise ValueError("correctness-only requires frozen teacher IDs and complete human WER coverage")
+    if not correctness_only:
+        out.update({k: sum(p[k] for p in measured) for k in ("greedy_ms", "spec_ms")})
+        out["total_wall_ratio"] = out["greedy_ms"] / out["spec_ms"]
+        out["paired_wall_ratio"] = bench.stats([p["greedy_ms"] / p["spec_ms"] for p in measured])
+        out["paired_decode_ratio"] = bench.stats([p["greedy_decode_ms"] / p["spec_decode_ms"] for p in measured])
+        out["draft_ms"] = bench.stats([p["draft_ms"] for p in measured])
+        for key in ("greedy_ms", "spec_ms"):
+            out["per_call_" + key] = bench.stats([p[key] for p in measured])
     if compare_defaults:
         if any(not all(k in p and math.isfinite(p[k]) and p[k] > 0 for k in ("default_ms", "default_decode_ms"))
                or not 0 <= p.get("default_max_abs_logprob_error", math.inf) <= 1e-4 for p in pairs):
             raise ValueError("failed or incomplete production-default coverage")
-        out["default_ms"] = sum(p["default_ms"] for p in measured)
-        out["default_total_wall_ratio"] = out["default_ms"] / out["spec_ms"]
-        out["default_paired_wall_ratio"] = bench.stats([p["default_ms"] / p["spec_ms"] for p in measured])
-        out["default_paired_decode_ratio"] = bench.stats([p["default_decode_ms"] / p["spec_decode_ms"] for p in measured])
         out["default_max_abs_logprob_error"] = max(p["default_max_abs_logprob_error"] for p in pairs)
-        out["per_call_default_ms"] = bench.stats([p["default_ms"] for p in measured])
+        if not correctness_only:
+            out["default_ms"] = sum(p["default_ms"] for p in measured)
+            out["default_total_wall_ratio"] = out["default_ms"] / out["spec_ms"]
+            out["default_paired_wall_ratio"] = bench.stats([p["default_ms"] / p["spec_ms"] for p in measured])
+            out["default_paired_decode_ratio"] = bench.stats([p["default_decode_ms"] / p["spec_decode_ms"] for p in measured])
+            out["per_call_default_ms"] = bench.stats([p["default_ms"] for p in measured])
     first = [p for p in measured if p["rep"] == warmups]
     if "reference_words" in first[0]:
         out["reference_words"] = sum(p["reference_words"] for p in first)
@@ -214,6 +223,10 @@ def bind_reference_receipt(path, references, pins, holdout, language):
 def run(args):
     # This is a standalone CLI. Never inherit head, batch or tuning settings.
     compare_defaults = getattr(args, "compare_defaults", False)
+    correctness_only = getattr(args, "correctness_only", False)
+    if correctness_only and (not compare_defaults or not args.references or not args.reference_receipt
+                             or args.warmups != 0 or args.runs != 1):
+        raise ValueError("correctness-only requires three arms, frozen reference receipt and one full pass")
     if compare_defaults and args.allow_teacher_drift:
         raise ValueError("default qualification requires frozen teacher IDs")
     configure_arm("spec", args.head, args.width)
@@ -230,6 +243,9 @@ def run(args):
                   model_revision=args.model_revision, device_label=args.device_label, width=args.width,
                   warmups=args.warmups, runs=args.runs, allow_teacher_drift=args.allow_teacher_drift,
                   heldout=holdout, pairs=[], compare_defaults=compare_defaults,
+                  evaluation_mode="correctness-only" if correctness_only else "paired-timing",
+                  timing_sample=not correctness_only,
+                  resident_contexts=2 if compare_defaults and not correctness_only else 1,
                   strict_tuning=STRICT_TUNING,
                   default_tuning={} if compare_defaults else None,
                   benchmark_source_sha256=bench.sha256(Path(__file__)))
@@ -241,46 +257,70 @@ def run(args):
         tmp.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
         tmp.replace(args.output / "report.json")
 
+    def initialize(arm):
+        configure_arm(arm, args.head, args.width)
+        startup = args.output / ("default-startup.log" if arm == "default" else "startup.log")
+        with bench.stderr_log(startup):
+            context = bench.Native(args.lib.resolve(), args.model.resolve(), args.threads, "cpu", False)
+        try:
+            log = startup.read_text(errors="replace")
+            match = bench.BACKEND_RE.search(log)
+            head_ok = ("spec-head" not in log if arm == "default" else "loaded local spec-head (CPU)" in log)
+            if not match or match[1].strip().lower() != "cpu" or not head_ok:
+                raise ValueError(f"missing CPU/{arm} initialization proof")
+            report.setdefault("startup_options", {})["default" if arm == "default" else "strict"] = [
+                line for line in log.splitlines() if line.startswith("cohere_v2: options:")]
+            return context
+        except Exception:
+            context.close()
+            raise
+
+    def audio(path, audio_sha):
+        pcm = bench.read_pcm(path)
+        if bench.sha256(path) != audio_sha:
+            raise ValueError("changed held-out WAV")
+        return pcm
+
+    def transcribe(context, pcm, i, rep, arm):
+        configure_arm(arm, args.head, args.width)
+        logfile = args.output / f"{i}-{rep}-{arm}.log"
+        load = list(os.getloadavg())
+        with bench.stderr_log(logfile):
+            result = context.transcribe(pcm, args.language, False)
+        result["log"] = logfile.read_text(errors="replace")
+        return result, load
+
     save()
     native = default_native = None
     try:
-        startup = args.output / "startup.log"
-        with bench.stderr_log(startup):
-            native = bench.Native(args.lib.resolve(), args.model.resolve(), args.threads, "cpu", False)
-        log = startup.read_text(errors="replace")
-        match = bench.BACKEND_RE.search(log)
-        if not match or match[1].strip().lower() != "cpu" or "loaded local spec-head (CPU)" not in log:
-            raise ValueError("missing CPU/head initialization proof")
-        if compare_defaults:
-            configure_arm("default", args.head, args.width)
-            with bench.stderr_log(args.output / "default-startup.log"):
-                default_native = bench.Native(args.lib.resolve(), args.model.resolve(), args.threads, "cpu", False)
-            default_log = (args.output / "default-startup.log").read_text(errors="replace")
-            default_match = bench.BACKEND_RE.search(default_log)
-            if not default_match or default_match[1].strip().lower() != "cpu" or "spec-head" in default_log:
-                raise ValueError("missing CPU/no-head default initialization proof")
-            # Persist observed options in addition to the environment contract.
-            report["startup_options"] = {
-                arm: [line for line in log_text.splitlines() if line.startswith("cohere_v2: options:")]
-                for arm, log_text in (("strict", log), ("default", default_log))
-            }
+        default_results = {}
+        if correctness_only:
+            # Correctness is not a timing experiment. Finish and release the no-head
+            # context before opening the strict one, avoiding overlapping model RAM.
+            default_native = initialize("default")
             save()
+            for i, (path, (audio_sha, _)) in enumerate(clips.items()):
+                default_results[i] = transcribe(default_native, audio(path, audio_sha), i, 0, "default")
+            default_native.close()
+            default_native = None
+        native = initialize("spec")
+        if compare_defaults and not correctness_only:
+            default_native = initialize("default")
+        save()
         for i, (path, (audio_sha, targets)) in enumerate(clips.items()):
-            pcm = bench.read_pcm(path)
-            if bench.sha256(path) != audio_sha:
-                raise ValueError("changed held-out WAV")
+            pcm = audio(path, audio_sha)
             for rep in range(args.runs + args.warmups):
                 arms, loads = {}, {}
-                order = arm_order(i, rep, compare_defaults)
+                if correctness_only:
+                    arms["default"], loads["default"] = default_results.pop(i)
+                    order = ("default", *arm_order(i, rep, False))
+                else:
+                    order = arm_order(i, rep, compare_defaults)
                 for arm in order:
-                    configure_arm(arm, args.head, args.width)
-                    logfile = args.output / f"{i}-{rep}-{arm}.log"
+                    if arm in arms:
+                        continue  # default already ran in its now-released context
                     context = default_native if arm == "default" else native
-                    loads[arm] = list(os.getloadavg())
-                    with bench.stderr_log(logfile):
-                        result = context.transcribe(pcm, args.language, False)
-                    result["log"] = logfile.read_text(errors="replace")
-                    arms[arm] = result
+                    arms[arm], loads[arm] = transcribe(context, pcm, i, rep, arm)
                 pair = dict(clip=i, rep=rep, audio_sha256=audio_sha, order=list(order), loadavg=loads)
                 try:
                     pair.update(compare(arms["greedy"], arms["spec"], targets, args.width, len(pcm)/16000,
@@ -293,7 +333,7 @@ def run(args):
         if (any(bench.sha256(p) != pins[k] for k, p in files.items())
                 or any(bench.sha256(p) != vals[0] for p, vals in clips.items())):
             raise ValueError("benchmark input changed")
-        report["summary"] = summary(report["pairs"], len(clips), args.warmups, args.runs, compare_defaults)
+        report["summary"] = summary(report["pairs"], len(clips), args.warmups, args.runs, compare_defaults, correctness_only)
         report.update(complete=True, passed=True)
         save()
     except Exception as exc:
@@ -325,16 +365,28 @@ def main():
                         help="compare with live greedy only, and count clips that left the frozen teacher tokens")
     # K=3 and K=6 fill whole three-row tiles where the CPU verifier needs them.
     parser.add_argument("--width", type=int, choices=sorted({3, 6, *bench.WIDTHS}), default=8)
-    parser.add_argument("--warmups", type=int, default=1)
-    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--correctness-only", action="store_true",
+                        help="single full three-arm WER/exactness audit, without timing aggregates; requires pinned references")
+    parser.add_argument("--warmups", type=int)
+    parser.add_argument("--runs", type=int)
     args = parser.parse_args()
     args.head = args.training_dir / "head.gguf"
     if args.compare_defaults and args.allow_teacher_drift:
         parser.error("--compare-defaults requires frozen teacher IDs; incompatible with --allow-teacher-drift")
     if args.reference_receipt and not args.references:
         parser.error("--reference-receipt requires --references")
-    if not 1 <= args.threads <= 256 or args.runs < 3 or args.warmups < 1:
-        parser.error("require 1..256 threads, at least three measured pairs and one warmup")
+    if args.correctness_only:
+        if (not args.compare_defaults or not args.references or not args.reference_receipt
+                or args.warmups is not None or args.runs is not None):
+            parser.error("--correctness-only requires --compare-defaults and pinned references, without --runs/--warmups")
+        args.warmups, args.runs = 0, 1
+    else:
+        args.warmups = 1 if args.warmups is None else args.warmups
+        args.runs = 3 if args.runs is None else args.runs
+        if args.runs < 3 or args.warmups < 1:
+            parser.error("timing requires at least three measured pairs and one warmup")
+    if not 1 <= args.threads <= 256:
+        parser.error("require 1..256 threads")
     if sys.platform not in ("linux", "darwin"):
         parser.error("native capture requires a POSIX host")
     run(args)

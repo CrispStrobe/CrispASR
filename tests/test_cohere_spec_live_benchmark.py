@@ -113,6 +113,22 @@ class TestLive(unittest.TestCase):
             with self.assertRaises(ValueError):
                 live.summary([bad, *pairs[1:]], 1, 1, 3, True)
 
+    def test_correctness_only_has_no_speed_aggregates_or_relaxed_gates(self):
+        p = live.compare(sample(), sample(TRACE), [10, 11], 4, 1, "test words", default=sample())
+        pair = dict(p, clip=0, rep=0)
+        result = live.summary([pair], 1, 0, 1, True, True)
+        self.assertEqual(result["default_wer"], 0.)
+        self.assertEqual(result["accepted"], 1)
+        self.assertFalse(any("ratio" in k or k.endswith("_ms") for k in result))
+        for invalid in ([], [dict(pair, teacher_match=False)], [dict(pair, error="decode")],
+                        [dict(pair, reference_words=0)], [dict(pair, default_max_abs_logprob_error=.01)]):
+            with self.assertRaises(ValueError):
+                live.summary(invalid, 1, 0, 1, True, True)
+        with self.assertRaises(ValueError):
+            live.summary([pair], 1, 0, 1, False, True)
+        with self.assertRaises(ValueError):
+            live.summary([pair], 1, 1, 3, True, True)
+
     def test_reporting(self):
         p = live.compare(sample(), sample(TRACE), [10, 11], 4, 1, "a b")
         pairs = [dict(p, clip=0, rep=n) for n in range(4)]
@@ -146,7 +162,9 @@ class LiveIntegration(unittest.TestCase):
         # Default context must have neither a head nor constrained tuning at initialization and request time.
         native_source = FAKE_NATIVE.replace('strcmp(getenv("CRISPASR_COHERE_V2_BATCH"),"1")',
                                            '(getenv("CRISPASR_COHERE_V2_BATCH") && strcmp(getenv("CRISPASR_COHERE_V2_BATCH"),"1"))')
-        native_source = native_source.replace('return malloc(1);', 'unsigned char *ctx = malloc(1); *ctx = getenv("CRISPASR_COHERE_V2_SPEC_HEAD") != NULL;\n    if (!*ctx && getenv("CRISPASR_COHERE_V2_BATCH")) abort(); return ctx;')
+        native_source = native_source.replace('void *cohere_v2_init_from_file', 'static int live_contexts;\nvoid *cohere_v2_init_from_file')
+        native_source = native_source.replace('void cohere_v2_free(void *ctx) { free(ctx); }', 'void cohere_v2_free(void *ctx) { --live_contexts; free(ctx); }')
+        native_source = native_source.replace('return malloc(1);', 'if (++live_contexts > 1 && getenv("SPEC_MOCK_SINGLE_RESIDENT")) abort(); unsigned char *ctx = malloc(1); *ctx = getenv("CRISPASR_COHERE_V2_SPEC_HEAD") != NULL;\n    if (!*ctx && getenv("CRISPASR_COHERE_V2_BATCH")) abort(); return ctx;')
         native_source = native_source.replace('(void)ctx;\n    if (pcm', 'if (!*(unsigned char *)ctx && (getenv("CRISPASR_COHERE_V2_SPEC_HEAD") || getenv("CRISPASR_COHERE_V2_BATCH") || getenv("CRISPASR_COHERE_V2_SPEC_DECODE"))) abort();\n    if (pcm')
         c.write_text(native_source.replace("pcm[0] != 0.0f || n != 16000", "pcm[0] != 9.0f/32768.0f || n != 128")
                      .replace("bench 1.00 s audio:", "bench 0.01 s audio:").replace("{10,11}", "{2,3}")
@@ -183,6 +201,37 @@ class LiveIntegration(unittest.TestCase):
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("requires frozen teacher IDs", rejected.stderr)
         self.assertFalse((root / "drift").exists())
+        # This source is a model-free test fixture, not a real corpus receipt.
+        refs = root / "refs.json"
+        refs.write_text(json.dumps({"audio9": "test words"}))
+        receipt = root / "refs-receipt.json"
+        receipt.write_text(json.dumps(dict(schema_version=1, ready_for_wer=True,
+            reference_file=refs.name, reference_sha256=live.bench.sha256(refs),
+            audio_manifest_sha256=live.bench.sha256(fixture.stub.manifest),
+            feature_manifest_sha256=live.bench.sha256(fixture.manifest),
+            teacher_sha256=live.bench.sha256(fixture.stub.teacher), language="en",
+            selected_test=1, reserved_test=2, excluded=[{"id": "audio4"}],
+            source_sha256="a" * 64, source="mock", license="MIT", license_url="mock", attribution="mock")))
+        audit = args + ["--language", "en", "--compare-defaults", "--correctness-only"]
+        reference_args = ["--references", str(refs), "--reference-receipt", str(receipt)]
+        result = subprocess.run(audit + reference_args + ["--output", str(root / "audit")],
+                                text=True, capture_output=True, timeout=30,
+                                env=dict(os.environ, SPEC_MOCK_SINGLE_RESIDENT="1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads((root / "audit/report.json").read_text())
+        self.assertTrue(report["complete"] and report["passed"])
+        self.assertEqual(report["evaluation_mode"], "correctness-only")
+        self.assertFalse(report["timing_sample"])
+        self.assertEqual(report["resident_contexts"], 1)
+        self.assertEqual(report["pairs"][0]["order"], ["default", "greedy", "spec"])
+        self.assertEqual((report["warmups"], report["runs"], len(report["pairs"])), (0, 1, 1))
+        self.assertEqual(report["summary"]["default_wer"], 0.)
+        self.assertFalse(any("ratio" in k or k.endswith("_ms") for k in report["summary"]))
+        for bad, label in ((audit, "no-refs"), (audit + reference_args + ["--runs", "3"], "extra-runs"),
+                           (args + ["--runs", "1", "--warmups", "0"], "weak-timing")):
+            rejected = subprocess.run(bad + ["--output", str(root / label)], text=True, capture_output=True, timeout=30)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertFalse((root / label).exists())
 
 
 if __name__ == "__main__":

@@ -639,6 +639,26 @@ native head parity and test acceptance; compare predeclared K=2 and K=8
 against default and strict baselines on quiet hardware. Do not enable until
 actual measured wins and all SPEC-11 correctness/compatibility gates pass.
 
+**2026-12-30 SPEC-10/11 expanded German head and bounded correctness audit.**
+[Receipt](docs/validation/cohere-spec-nano-de-expanded-20261230.md):
+all 220 DE rows sealed (203 accepted, 17 forbidden-target exclusions),
+full manifest validated and independent DE compact training 14/14 complete.
+178 training, 9 validation, 16 reserved test; 1,580 learned classes.
+Best epoch 14: 230/528 validation ID edit operations (43.56%), 4/528
+matching prefix IDs; not ASR WER or a performance claim. Private Apache-2.0
+head `bc5f3c149722ec8db77bc92daa40306c51b5e4ff6b21d9dffa961124bab6cb17`.
+Opt-in single-resident `--correctness-only` audit releases the untouched
+CPU default context before loading strict greedy/spec; requires every test
+clip, pinned human references, exact frozen IDs/text/logprobs/EOS and actual
+SPEC accounting. No speed aggregates or reduced repeated timing gate.
+25/25 focused local controls pass including compiled native mock. Bounded
+small-head validation completed without full teacher load: native 5,275,970
+logits, zero outside tolerance, 32/32 collapsed IDs exact. Independent DE
+16 test clips: 420/886 edits (47.40% ID error), one matching prefix ID,
+no blank/forbidden drafts; 16/16 WER references ready. EN 133/284; real
+three-arm WER/exactness and quiet timing remain pending. No new hosted CI
+or routing change.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights
