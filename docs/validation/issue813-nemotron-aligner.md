@@ -286,8 +286,7 @@ repeatability, convolution orientation, stable log-softmax, window geometry
 and malformed inputs). Actual checkpoint parity is gated by
 `issue813_acoustic_probe.py`: all 41 observed tensors, strict CTC numerical
 checks and exact native coarse token/word paths for English and Japanese.
-Reference token IDs are still supplied by the upstream tokenizer. Do not
-consider the actual-model gate passed until the hosted receipts exist.
+Reference token IDs are still supplied by the upstream tokenizer. The real-checkpoint results follow below.
 Multi-window real speech, native tokenizer and all learned refinement,
 CUDA BF16 Hybrid and production dispatch remain outstanding.
 
@@ -299,3 +298,26 @@ run it). The GGUF loader uses the shared CPU backend shim; both static and
 `GGML_BACKEND_DL` translation units compile against the currently available
 fork headers. This header check is not a substitute for the pinned hosted build.
 See [PR #821](https://github.com/CrispStrobe/CrispASR/pull/821) for gate status.
+
+## Real-checkpoint native acoustic parity (2026-12-30)
+
+[Hosted run 52846394116](https://github.com/CrispStrobe/CrispASR/actions/runs/52846394116)
+verified the exact public checkpoint revision (Original CPU F32), including
+the GGUF converter and direct native PCM-to-log-probability path. All 41
+stage comparisons passed on each of two fixtures (82 total), and all token
+and word frame spans matched using the native CTC emissions. The test target
+built and its control passed. The job failed only the subsequent formatting
+check; the exact emitted clang-format patch was applied, and the optimized
+local control passed again.
+
+| Fixture | Stage checks | CTC log-prob MAE | Max absolute log-prob error | Frame argmax | Exact token spans | Exact word spans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| English JFK | 41/41 | 4.223734e-6 | 4.816055e-5 | 276/276 | 35/35 | 22/22 |
+| Japanese FLEURS | 41/41 | 5.584696e-6 | 6.103516e-5 | 240/240 | 46/46 | 14/14 |
+
+Full measured receipts: [English](issue813-acoustic-jfk.json),
+[Japanese](issue813-acoustic-ja.json), [Japanese fixture provenance](issue813-japanese-provenance.json).
+The raw source and activation artifact SHA-256 is
+`6116cde435227f611ab21034f189324930ff87a489931ecc1f76e243a4ab9b06`.
+These are Original acoustic-base and coarse-alignment parity results with
+**reference tokenizer IDs**, not full Ultra V2 or independent timing accuracy.

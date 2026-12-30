@@ -325,8 +325,8 @@ bool acoustic_forward(const acoustic_weights& weights, const std::vector<float>&
             x = hidden;
             const acoustic_detail::transformer_config config{acoustic_width, 16, 640, 2};
             const int window = int(index);
-            const bool ok =
-                acoustic_detail::transformer(weights, "adapter.block", config, x, rows, window, observe, threads, error);
+            const bool ok = acoustic_detail::transformer(weights, "adapter.block", config, x, rows, window, observe,
+                                                         threads, error);
             if (!ok)
                 return false;
             for (size_t j = 0; j < hidden.size(); ++j)

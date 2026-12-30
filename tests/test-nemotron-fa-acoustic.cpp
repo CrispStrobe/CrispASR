@@ -67,8 +67,7 @@ struct zero_acoustic : acoustic_weights {
             return zeros.data();
         if (name == "adapter.residual_scale" && dims == std::vector<int>{1})
             return broken ? nullptr : &scale;
-        if (dims == std::vector<int>{acoustic_width} || dims == std::vector<int>{128} ||
-            dims == std::vector<int>{80}) {
+        if (dims == std::vector<int>{acoustic_width} || dims == std::vector<int>{128} || dims == std::vector<int>{80}) {
             if (name.find(".weight") != std::string::npos)
                 return ones.data();
             if (name.find(".bias") != std::string::npos)
@@ -113,23 +112,22 @@ int main() {
     w.norm("test.final_norm", 8, 27);
     // Independent NumPy reference: nonidentity affine layer/head norms,
     // two attention heads, partial split-half RoPE, true GELU and both residuals.
-    const std::vector<float> expected = {
-        0.084841162f, 0.810584374f, -1.650484374f, -0.144047231f, 0.813177192f, 1.506346473f,
-        -1.162184909f, 0.438585984f, 1.282472948f, -0.604911575f, -1.211699110f, 0.515308373f,
-        -1.392191008f, -0.029762873f, 0.591526271f, 1.457880594f, -0.656288841f, 1.125209708f,
-        0.465357921f, -0.642319788f, 1.136935154f, 0.824351352f, -1.940781364f, 0.348224882f
-    };
+    const std::vector<float> expected = {0.084841162f,  0.810584374f,  -1.650484374f, -0.144047231f, 0.813177192f,
+                                         1.506346473f,  -1.162184909f, 0.438585984f,  1.282472948f,  -0.604911575f,
+                                         -1.211699110f, 0.515308373f,  -1.392191008f, -0.029762873f, 0.591526271f,
+                                         1.457880594f,  -0.656288841f, 1.125209708f,  0.465357921f,  -0.642319788f,
+                                         1.136935154f,  0.824351352f,  -1.940781364f, 0.348224882f};
     const auto input = w.tensors["input"].data;
     std::string error;
     auto x = input;
     int seen = 0;
-    acoustic_observer observe = [&](const std::string& name, int index, int rows, int width, const std::vector<float>& a) {
-        if (index == 4 && rows == 3 && width == 8 && a.size() == 24 &&
-            (name == l || name == "test.final"))
+    acoustic_observer observe = [&](const std::string& name, int index, int rows, int width,
+                                    const std::vector<float>& a) {
+        if (index == 4 && rows == 3 && width == 8 && a.size() == 24 && (name == l || name == "test.final"))
             ++seen;
     };
-    if (!acoustic_detail::transformer(w, "test", {8, 2, 12, 1}, x, 3, 4, observe, 1, error) ||
-        !near(x, expected) || seen != 2)
+    if (!acoustic_detail::transformer(w, "test", {8, 2, 12, 1}, x, 3, 4, observe, 1, error) || !near(x, expected) ||
+        seen != 2)
         return 1;
     auto parallel = input;
     if (!acoustic_detail::transformer(w, "test", {8, 2, 12, 1}, parallel, 3, 4, {}, 3, error) || x != parallel)
@@ -155,11 +153,10 @@ int main() {
     if (acoustic_detail::log_softmax(x, 2, 3))
         return 7;
     const auto windows = acoustic_ctc_windows(1101);
-    if (windows.size() != 3 || windows[0].left != 0 || windows[0].right != 550 ||
-        windows[1].left != 450 || windows[1].right != 1050 || windows[1].core_begin != 500 ||
-        windows[1].core_end != 1000 || windows[2].left != 950 || windows[2].right != 1101 ||
-        windows[2].core_begin != 1000 || windows[2].core_end != 1101 ||
-        !acoustic_ctc_windows(0).empty() || !acoustic_ctc_windows(1501).empty())
+    if (windows.size() != 3 || windows[0].left != 0 || windows[0].right != 550 || windows[1].left != 450 ||
+        windows[1].right != 1050 || windows[1].core_begin != 500 || windows[1].core_end != 1000 ||
+        windows[2].left != 950 || windows[2].right != 1101 || windows[2].core_begin != 1000 ||
+        windows[2].core_end != 1101 || !acoustic_ctc_windows(0).empty() || !acoustic_ctc_windows(1501).empty())
         return 8;
     acoustic_output output;
     output.hidden = {1};
@@ -173,8 +170,7 @@ int main() {
     };
     if (!acoustic_forward(zero, std::vector<float>(160 * 9, 0.0f), output, error, count, 2) ||
         output.encoder_frames != 2 || output.hidden_frames != 4 || output.ctc_frames != 4 || stages != 41 ||
-        output.hidden.size() != size_t(4 * acoustic_width) ||
-        output.log_probs.size() != size_t(4 * acoustic_vocab))
+        output.hidden.size() != size_t(4 * acoustic_width) || output.log_probs.size() != size_t(4 * acoustic_vocab))
         return 10;
     for (float v : output.hidden)
         if (v != 0.0f)
@@ -183,8 +179,8 @@ int main() {
         if (std::abs(v + std::log(float(acoustic_vocab))) > 2e-5f)
             return 12;
     zero.broken = true;
-    if (acoustic_forward(zero, std::vector<float>(160 * 9, 0.0f), output, error) ||
-        !output.hidden.empty() || !output.log_probs.empty() || error.empty())
+    if (acoustic_forward(zero, std::vector<float>(160 * 9, 0.0f), output, error) || !output.hidden.empty() ||
+        !output.log_probs.empty() || error.empty())
         return 13;
     return 0;
 }
