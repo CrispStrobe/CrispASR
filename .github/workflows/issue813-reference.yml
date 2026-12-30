@@ -39,7 +39,7 @@ jobs:
           from huggingface_hub import snapshot_download
           snapshot_download('17slever17/Nemotron-3.5-ForcedAligner-Ultra-V2',
               revision=bench.REVISION, local_dir='model',
-              allow_patterns=[*bench.MODEL_FILES, 'hybrid_manifest.json',
+              allow_patterns=[*bench.MODEL_FILES, 'hybrid_manifest.json', 'README.md',
                   'companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl'])
           bench.verify_model('model')
           bench.verify_wheel('model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl')
@@ -50,6 +50,10 @@ jobs:
           wheel=model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl
           python tools/benchmark_nemotron_aligner.py inventory --model model --wheel "$wheel" --output reference/inventory.json
           python tools/ci-heavy/issue813_reference.py inventory --wheel "$wheel" --output reference/source-inventory.json
+          # Keep the exact, publicly released companion and config with the
+          # reference fixture for reproducible source review. No model weights.
+          mkdir -p reference/source
+          cp "$wheel" model/config.json model/hybrid_manifest.json model/README.md reference/source/
           python - <<'PY'
           import json, zipfile
           with zipfile.ZipFile('model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl') as z:
