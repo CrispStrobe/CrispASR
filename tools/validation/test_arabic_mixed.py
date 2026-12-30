@@ -163,3 +163,16 @@ class MixedTests(unittest.TestCase):
         self.assertFalse(duplicate_fathatan('نَفْسًا'))
         self.assertFalse(duplicate_fathatan('نَفْساً'))
         self.assertFalse(duplicate_fathatan('وَلَا'))
+
+    def test_tanwin_receipt_rejects_double_counted_reference_endings(self):
+        from pathlib import Path
+        from verify_arabic_tanwin import read, verify
+        docs = Path(__file__).resolve().parents[2]/'docs/validation'
+        receipt = read(docs/'arabic-tanwin-20261230.json')
+        baseline = read(docs/'arabic-balanced-adapt-20261229.json')
+        verify(receipt, baseline)
+        epoch = receipt['comparison']['penalty']['tanwin'][1]
+        epoch['single'] = epoch['reference_single']
+        epoch['reference_single_retained'] = epoch['reference_single']
+        with self.assertRaisesRegex(ValueError, 'Reference endings counted twice'):
+            verify(receipt, baseline)

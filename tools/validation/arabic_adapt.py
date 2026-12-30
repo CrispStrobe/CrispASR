@@ -11,6 +11,7 @@ MIXED = None
 BALANCED = False
 DIAGNOSE = False
 WORD_REVIEW = None
+TANWIN = None
 PROTECT = False
 CLASSICAL = None
 TEXT = None
@@ -158,7 +159,8 @@ def sample(chunk, codec):
     return sentence, [codec.IDS[c] for c in sentence], labels
 
 
-def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None, protection=None, review=None):
+def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagnostic=None, protection=None, review=None,
+        *, epochs=4, tanwin=None, tanwin_weight=0.0):
     import copy
     import torch
     from torch.nn import functional as F
@@ -186,7 +188,7 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
 
     history = []
     best = None
-    for epoch in range(2 if review else 5):
+    for epoch in range(epochs + 1):
         if epoch:
             model.train()
             if protection is not None:
@@ -210,6 +212,8 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
                 unknown = (y == -100) & (x > 1)
                 kl = F.kl_div(logits.log_softmax(-1), prior, reduction='none').sum(-1)
                 loss = ce + 0.6 * (kl * unknown).sum() / unknown.sum().clamp_min(1)
+                if tanwin_weight:
+                    loss = loss + tanwin_weight * tanwin.penalty(x, logits)
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1, error_if_nonfinite=True)
                 optimizer.step()
@@ -219,14 +223,21 @@ def fit(model, train, dev, mixed=None, classical_dev=None, sampling=None, diagno
             if mixed:
                 correct = total = 0
                 panel = []
+                if tanwin is not None:
+                    from collections import Counter
+                    tally = Counter()
                 for x, y in batches(classical_dev, False):
                     predictions = model(x).argmax(-1)
+                    if tanwin is not None:
+                        tally.update(tanwin.counts(x, y, predictions))
                     for seq, gold, pred in zip(x.tolist(), y.tolist(), predictions.tolist(), strict=True):
                         good, count = mixed.exact(seq, gold, pred)
                         if diagnostic is not None:
                             panel.append((seq, gold, pred))
                         correct += good
                         total += count
+                if tanwin is not None:
+                    tanwin.epochs.append(dict(tally))
                 if diagnostic is not None:
                     if epoch == 0:
                         baseline = panel
@@ -324,6 +335,11 @@ def main():
         report['replay'] = dict(train=len(replay), dev=len(classical_dev), sources=mixed.SOURCES)
     if BALANCED:
         report['sampling'] = dict(modern_pool=len(train)-len(replay), epochs=[])
+    if TANWIN:
+        audit = worker.load('tanwin', TANWIN)
+        report['comparison'] = audit.compare(fit, model, train, dev, classical_dev, mixed, codec, report.pop('sampling'))
+        (out/'tanwin.json').write_text(json.dumps(report, indent=2)+'\n')
+        return
     if PROTECT:
         report['protection'] = dict(threshold=0.8, epochs=[])
     if DIAGNOSE or PROTECT:
@@ -337,7 +353,7 @@ def main():
             report['word_review'] = sampler.sample(mixed, codec, baseline, trial)
 
     report['history'] = fit(model, train, dev, mixed, classical_dev, report.get('sampling'),
-                            report.get('changes'), report.get('protection'), review)
+                            report.get('changes'), report.get('protection'), review, epochs=1 if review else 4)
     selected = mixed.choose(report['history']) if mixed else report['history'].index(max(report['history']))
     report['selected'] = selected
     if DIAGNOSE:

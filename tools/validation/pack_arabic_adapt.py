@@ -5,8 +5,8 @@ import re
 from pathlib import Path
 
 
-def pack(codec, candidate=None, engine=None, scoring=None, mixed=False, balanced=False, diagnose=False, protect=False, review=False):
-    diagnose = diagnose or review
+def pack(codec, candidate=None, engine=None, scoring=None, mixed=False, balanced=False, diagnose=False, protect=False, review=False, tanwin=False):
+    diagnose = diagnose or review or tanwin
     if diagnose and protect:
         raise ValueError("Choose either baseline diagnostics or protected training")
     balanced = balanced or diagnose or protect
@@ -37,6 +37,9 @@ def pack(codec, candidate=None, engine=None, scoring=None, mixed=False, balanced
                 raise ValueError('Mixed training starts from the original pilot')
             classical = source.replace('TEXT = None', 'TEXT = '+repr(text))
             source = (root / 'arabic_adapt.py').read_text(encoding='utf-8')
+            if tanwin:
+                source = source.replace('TANWIN = None',
+                                        'TANWIN = '+repr((root/'arabic_tanwin.py').read_text()), 1)
             if review:
                 source = source.replace('WORD_REVIEW = None',
                                         'WORD_REVIEW = '+repr((root/'arabic_word_review.py').read_text()), 1)
@@ -58,6 +61,7 @@ if __name__ == '__main__':
     parser.add_argument('codec', type=Path)
     parser.add_argument('output', type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--tanwin', action='store_true', help='Compare a duplicate tanwin penalty after one matched epoch')
     mode.add_argument('--word-review', action='store_true', help='Sample classical word disagreements at epoch one')
     mode.add_argument('--protect', action='store_true', help='Retain confident internal pilot blanks in modern training')
     mode.add_argument('--diagnose', action='store_true', help='Replay balanced training for development diagnostics only')
@@ -66,11 +70,11 @@ if __name__ == '__main__':
     mode.add_argument('--mixed', action='store_true', help='Train with classical replay and evaluate both domains')
     args = parser.parse_args()
     train = args.codec.parent
-    native = args.classical or args.mixed or args.balanced or args.diagnose or args.protect or args.word_review
+    native = args.classical or args.mixed or args.balanced or args.diagnose or args.protect or args.word_review or args.tanwin
     payload = pack(args.codec.read_bytes(), args.classical,
                    (train.parent/'engine.py').read_bytes() if native else None,
                    (train/'eval_arabic.py').read_bytes() if native else None, mixed=args.mixed, balanced=args.balanced,
-                   diagnose=args.diagnose, protect=args.protect, review=args.word_review)
+                   diagnose=args.diagnose, protect=args.protect, review=args.word_review, tanwin=args.tanwin)
     with args.output.open('xb') as output:
         output.write(payload)
     print(hashlib.sha256(payload).hexdigest())

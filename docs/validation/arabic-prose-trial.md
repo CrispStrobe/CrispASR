@@ -172,7 +172,7 @@ The verifier confirmed that epoch zero won and the GGUF was byte-identical to th
 
 ## Review of added internal marks
 
-Kaggle CPU version 10 replayed the balanced run through epoch one. It reproduced 43,804 of 50,795 supplied modern marks and 5,679 of 7,258 exact classical words. All paired counts matched version 8. The sampler took the lowest 24 SHA-256 ranks among the 73 exact losses caused solely by adding internal marks, with the rank computed from the development window and position. The order of the two readings varies by item. The receipt includes context from the edition so each word can be read in place.
+For the byte-identical version 10 script use CrispASR commit `f63e94f31648407dfb8fcba28c680a84537fbe27`. Kaggle CPU version 10 replayed the balanced run through epoch one. It reproduced 43,804 of 50,795 supplied modern marks and 5,679 of 7,258 exact classical words. All paired counts matched version 8. The sampler took the lowest 24 SHA-256 ranks among the 73 exact losses caused solely by adding internal marks, with the rank computed from the development window and position. The order of the two readings varies by item. The receipt includes context from the edition so each word can be read in place.
 
 One preliminary editorial review found four patterns. The numbers count word occurrences. Several forms recur in nearby sentences. This sample measures the selected error category at one epoch.
 
@@ -193,3 +193,29 @@ python3 -B tools/validation/verify_arabic_word_review.py docs/validation/arabic-
 ```
 
 The version 10 source SHA-256 was `eb4650d9ef80f6e90059bf2d98ab3b1ba30f3127b2304f6b1f18a802afeccb76`. The review uses PyTorch development predictions and a single seed. It has no second editorial reading or audio scoring.
+
+## Duplicate fatḥatan training trial
+
+Version 11 compares one balanced training epoch with and without a penalty on double fatḥatan at the end of words. Both arms start from the pinned pilot, use 92 updates on the same contexts and restore the same initial PyTorch random state for sampling and dropout. The comparison uses the version 7 optimizer and training loss. The new term has weight 0.6, chosen for this trial, and adds the mean product of the predicted fatḥatan probabilities on a final alif and its preceding letter. The probability includes both fatḥatan labels, with and without shadda. This discourages emitting the mark twice and allows a single mark on either letter.
+
+On al-Kāfī development windows, count predictions with two, one or zero fatḥatan marks on each eligible final pair. Also count those outcomes where the edition has exactly one analyzable fatḥatan on the pair. This metric catches suppression of legitimate endings as well as duplicate output. The original Defoe mark and al-Kāfī exact-word measures still determine checkpoint eligibility. Only development panels enter this run.
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py tanwin.py --tanwin
+python3 -B tools/validation/verify_arabic_tanwin.py OUTPUT_DIRECTORY/tanwin.json
+```
+
+The version 11 script downloaded from Kaggle matched SHA-256 `b372a6b5da48cbe7e5fbc34bbca9fbbfa9923c1112d8973361878087756d9c58`.
+
+The [version 11 receipt](arabic-tanwin-20261230.json) reproduced the prior balanced control's exact development scores, inputs and sampling counts. Both arms covered 863 eligible final letter pairs, including 135 with a single supplied fatḥatan in the edition.
+
+| Development measure | Pilot | Balanced control, epoch 1 | Penalty, epoch 1 |
+|---|---:|---:|---:|
+| Duplicate fatḥatan / 863 | 6 | 26 | 2 |
+| Single prediction where edition supplies one / 135 | 107 | 93 | 104 |
+| Duplicate prediction where edition supplies one / 135 | 6 | 26 | 2 |
+| No prediction where edition supplies one / 135 | 22 | 16 | 29 |
+| Classical exact words / 7,258 | 5,721 | 5,679 | 5,692 |
+| Modern supplied marks / 50,795 | 42,900 | 43,804 | 43,570 |
+
+The penalty prevented most duplicate outputs and yielded 11 more single predictions than the balanced control on the 135 supplied endings. It also left 13 more supplied endings without fatḥatan. On the full development panels it recovered 13 classical exact words and gave up 234 modern mark matches relative to the balanced control. Both trained checkpoints fell below the pilot on classical exact words, so both arms selected epoch zero. This single-seed PyTorch comparison stops before GGUF export and native or audio evaluation.

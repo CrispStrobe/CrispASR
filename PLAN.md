@@ -11,6 +11,7 @@
 
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- [Duplicate fatḥatan trial](docs/validation/arabic-prose-trial.md#duplicate-fathatan-training-trial) cut duplicate endings from 26 to 2 and recovered 13 exact classical words relative to the balanced control. The pilot still led on classical exact words.
 - [Classical word review](docs/validation/arabic-prose-trial.md#review-of-added-internal-marks) found 14 equivalent vocalizations of وَلَا and five duplicate tanwīn errors in 24 sampled losses. Track duplicate tanwīn separately from edition agreement in the next fit.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123
