@@ -98,6 +98,11 @@
   English/Japanese clips, including repeats, silence, infeasible paths and
   clipping. Fail explicitly on incomplete input; preserve original text
   and offsets. No quantization until unquantized reference parity.
+- **NFA03 feature follow-up claim (2026-12-30, Codex):** independently
+  port the 10 ms / 91-channel acoustic timeline shared by the Original START
+  and END heads. Reuse existing Qwen acoustic filter bank/FFT primitives;
+  qualify unnormalized timeline against the pinned source on English and
+  Japanese PCM and synthetic edge cases before head inference.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
