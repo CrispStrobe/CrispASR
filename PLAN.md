@@ -103,6 +103,16 @@
   and END heads. Reuse existing Qwen acoustic filter bank/FFT primitives;
   qualify unnormalized timeline against the pinned source on English and
   Japanese PCM and synthetic edge cases before head inference.
+  Implemented the shared PCM timeline and raw START batch (first-content
+  center/peak, context means and masks, blank/token curves). Strict standalone
+  controls and ASan/UBSan pass. On exact JFK PCM/captured original CTC states,
+  all eight arrays pass pinned acoustic.py plus independent NumPy equations:
+  feature max abs 2.87e-6, curves 1.20e-7, context and integer/mask outputs
+  exact; full timeline includes high-dynamic-range spectral flux (combined
+  per-element tolerance). Direct upstream local_features PyTorch comparison
+  on JFK and pinned FLEURS Japanese is queued, not yet qualified. No network
+  heads, precision preparation, final intervals or production dispatch.
+  [Local receipt](docs/validation/issue813-local-start-features-numpy.json).
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
