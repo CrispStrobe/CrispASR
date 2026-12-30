@@ -659,6 +659,16 @@ no blank/forbidden drafts; 16/16 WER references ready. EN 133/284; real
 three-arm WER/exactness and quiet timing remain pending. No new hosted CI
 or routing change.
 
+**2026-12-30 DE Nano live correctness follow-up.** Both single-resident
+three-arm K=2/K=8 audits pass all 16 held-out clips each (96 native calls),
+frozen IDs/text/EOS and token logprobs exact against both default and strict
+greedy. K=2 244/612 accepted, 642/886 forwards (27.54% fewer); K=8
+379/3,159 accepted, 507/886 forwards (42.78% fewer). No empty fallback;
+all clips accept guesses; human WER 7/496 (1.4113%) for all three arms at
+both widths. See [receipt](docs/validation/cohere-spec-nano-de-expanded-20261230.md).
+No speed claim or production enablement. English extraction resumed from
+133/284 automatically after DE reservation release; RAM guards preserved.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights

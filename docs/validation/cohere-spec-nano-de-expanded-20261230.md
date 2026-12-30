@@ -121,3 +121,46 @@ map are complete as above. Actual live WER/correctness are pending; the
 full-model memory guard remains enforced.
 Full native timing on quiet hardware, further independent languages/modes,
 compatibility and explicit enable/opt-out are still SPEC-11 release gates.
+
+## Live German native correctness follow-up (K=2 and K=8)
+
+Completed both predeclared one-resident three-arm audits on all **16/16**
+eligible German reserved test clips at each width (96 actual transcribe calls). Untouched native CPU
+default startup observed `batch=8`; the strict arm observed `batch=1`.
+Same pinned Nano, head, features, references and 4 CPU threads. All returned
+frozen IDs, exact text, EOS-accounted SPEC traces and log probabilities
+matched both real greedy baselines (maximum absolute logprob error 0).
+
+| Metric | K=2 | K=8 |
+|---|---:|---:|
+| Eligible clips with exact outcomes | 16 / 16 | 16 / 16 |
+| Clips with accepted guesses | 16 / 16 | 16 / 16 |
+| Target IDs | 886 | 886 |
+| Decoder forwards | 642 | 507 |
+| Accepted / submitted guesses | 244 / 612 | 379 / 3,159 |
+| Corrections | 368 | 464 |
+| Empty-draft fallbacks | 0 | 0 |
+| Decoder forwards reduced | 27.54% | 42.78% |
+| Word errors / human reference words | 7 / 496 | 7 / 496 |
+| WER (all three arms) | 1.4113% | 1.4113% |
+
+Per-clip forward savings at K=2 range 17.82–35.71% (median 28.87%),
+at K=8 23.76–64.71% (median 44.53%); every clip at both widths
+had actual accepted proposals. This is a more useful draft than the earlier
+small German pilot's zero proposals, but distinct test cohorts prevent a
+controlled head-to-head generalization. The poor initial-prefix metric does
+not imply zero acceptance: actual native suffix realignment is effective.
+The private exact report SHA-256 pins are K=2
+`3911e178f52ad3221cd1da0c3ae5226ac17d914ea8433469c7dbedf4f1a1f061`
+and K=8 `d16be0c021bf9eb7fb01e009a0a22eef734c9aae1fba98e613ed101e4b386262`;
+benchmark source SHA-256
+`0100c8dcf373bbf6887f0e86b8b86f67fee3cb43f3e0d37915d98d1e631e8f14`.
+No timing aggregates: the shared-host K=2 load averages ranged from 5.17
+to 8.22 at call start, and the correctness design intentionally runs
+sequential contexts. Forward savings are not latency/throughput speedup.
+K=2 accepts 39.87% of submitted guesses vs K=8 12.00%; K=8 saves more
+forwards but submits over five times as many guesses. Do not select or tune a
+release width on this test set; repeated quiet-host default-relative timing
+and other release gates remain required. Both correctness audits completed;
+English extraction resumed automatically from 133/284 after the reserved
+local worker lock was released. No hosted job, weights or inputs published.
