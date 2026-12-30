@@ -2,7 +2,7 @@
 
 #include "core/cpu_ops.h"
 #include "core/gguf_loader.h"
-#include "ggml-cpu.h"
+#include "core/ggml_cpu_backend.h"
 
 #include <cstring>
 #include <utility>
@@ -83,12 +83,12 @@ bool gguf_acoustic::load(const char* path, int threads, std::string& error) {
     }
 
     auto model = std::make_unique<impl>();
-    model->cpu = ggml_backend_cpu_init();
+    model->cpu = core_cpu_backend::init();
     if (!model->cpu) {
         error = "cannot initialize CPU backend";
         return false;
     }
-    ggml_backend_cpu_set_n_threads(model->cpu, threads);
+    core_cpu_backend::set_n_threads(model->cpu, threads);
     if (!core_gguf::load_weights_filtered(path, model->cpu, include_acoustic, nullptr, "nemotron-fa",
                                           model->weights)) {
         error = "cannot load acoustic GGUF weights";

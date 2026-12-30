@@ -70,6 +70,15 @@
   transformer and CTC adapter against the pinned Original CPU English and
   Japanese staged receipts. Do not register a usable full V2 backend before
   refinement and CUDA evidence; no paid compute is authorized in this step.
+  Implementation in PR #821: native F32 encoder (32 blocks), GGUF CPU loader
+  and two-block timestamp adapter with split-half RoPE, transposed convolution,
+  residual CTC projection and window/core cropping. Model-free strict build,
+  optimized, UBSan and ASan/UBSan controls pass (LeakSanitizer unavailable in
+  the sandbox); the fixed-width synthetic path emits all 41 expected stages.
+  Added hosted English/Japanese all-stage parity and native-logit CTC gate;
+  actual pinned model results must pass before this step can be qualified.
+  Tokenizer IDs remain supplied by the reference capture, and NFA02 stays
+  open until exact native text processing and broader audio parity.
 - [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
   acoustic preprocessing + full-attention encoder, CTC timestamp adapter
   and tokenizer/blank handling, monotonic CTC alignment of explicit units;

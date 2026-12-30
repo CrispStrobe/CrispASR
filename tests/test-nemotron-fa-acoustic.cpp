@@ -43,6 +43,49 @@ struct fake_weights : acoustic_weights {
     }
 };
 
+// Fixed-width synthetic provider exercises actual acoustic_forward orchestration
+// without the multi-gigabyte checkpoint. Matrix math is covered independently
+// by the tiny transformer fixture; this provider deliberately gives zero
+// projections, norms with unit scales, and a zero convolution.
+struct zero_acoustic : acoustic_weights {
+    std::vector<float> zeros = std::vector<float>(acoustic_width, 0.0f);
+    std::vector<float> ones = std::vector<float>(acoustic_width, 1.0f);
+    std::vector<float> bank = std::vector<float>(128 * 257, 0.0f);
+    std::vector<float> conv = std::vector<float>(size_t(acoustic_width) * acoustic_width * 2, 0.0f);
+    float scale = 0.1f;
+    bool broken = false;
+
+    const float* get(const std::string& name, std::initializer_list<int> shape) const override {
+        const std::vector<int> dims(shape);
+        if (name == "frontend.window" && dims == std::vector<int>{400})
+            return zeros.data();
+        if (name == "frontend.fb" && dims == std::vector<int>{1, 128, 257})
+            return bank.data();
+        if (name == "adapter.upsample.weight" && dims == std::vector<int>{acoustic_width, acoustic_width, 2})
+            return conv.data();
+        if (name == "adapter.upsample.bias" && dims == std::vector<int>{acoustic_width})
+            return zeros.data();
+        if (name == "adapter.residual_scale" && dims == std::vector<int>{1})
+            return broken ? nullptr : &scale;
+        if (dims == std::vector<int>{acoustic_width} || dims == std::vector<int>{128} ||
+            dims == std::vector<int>{80}) {
+            if (name.find(".weight") != std::string::npos)
+                return ones.data();
+            if (name.find(".bias") != std::string::npos)
+                return zeros.data();
+        }
+        return nullptr;
+    }
+    bool linear(const std::string& name, const std::vector<float>& input, int rows, int in, int out, bool bias,
+                bool pointwise, std::vector<float>& output) const override {
+        if (input.size() != size_t(rows) * in || pointwise != (name == "adapter.ctc") ||
+            (pointwise && (in != acoustic_width || out != acoustic_vocab || !bias)))
+            return false;
+        output.assign(size_t(rows) * out, 0.0f);
+        return true;
+    }
+};
+
 bool near(const std::vector<float>& a, const std::vector<float>& b, float tolerance = 2e-5f) {
     if (a.size() != b.size())
         return false;
@@ -122,5 +165,26 @@ int main() {
     output.hidden = {1};
     if (acoustic_forward(w, {1}, output, error) || !output.hidden.empty() || error.empty())
         return 9;
+    zero_acoustic zero;
+    int stages = 0;
+    acoustic_observer count = [&](const std::string&, int window, int rows, int width, const std::vector<float>& a) {
+        if (window == 0 && rows > 0 && a.size() == size_t(rows) * width)
+            ++stages;
+    };
+    if (!acoustic_forward(zero, std::vector<float>(160 * 9, 0.0f), output, error, count, 2) ||
+        output.encoder_frames != 2 || output.hidden_frames != 4 || output.ctc_frames != 4 || stages != 41 ||
+        output.hidden.size() != size_t(4 * acoustic_width) ||
+        output.log_probs.size() != size_t(4 * acoustic_vocab))
+        return 10;
+    for (float v : output.hidden)
+        if (v != 0.0f)
+            return 11;
+    for (float v : output.log_probs)
+        if (std::abs(v + std::log(float(acoustic_vocab))) > 2e-5f)
+            return 12;
+    zero.broken = true;
+    if (acoustic_forward(zero, std::vector<float>(160 * 9, 0.0f), output, error) ||
+        !output.hidden.empty() || !output.log_probs.empty() || error.empty())
+        return 13;
     return 0;
 }

@@ -290,3 +290,12 @@ Reference token IDs are still supplied by the upstream tokenizer. Do not
 consider the actual-model gate passed until the hosted receipts exist.
 Multi-window real speech, native tokenizer and all learned refinement,
 CUDA BF16 Hybrid and production dispatch remain outstanding.
+
+Additional local controls: the fixed-width synthetic end-to-end path checks all
+41 stage callbacks, hidden/CTC shapes and normalized logits, including a failure
+that must clear partial results. The expanded controls pass strict optimized
+compilation and ASan/UBSan (LeakSanitizer disabled because this sandbox cannot
+run it). The GGUF loader uses the shared CPU backend shim; both static and
+`GGML_BACKEND_DL` translation units compile against the currently available
+fork headers. This header check is not a substitute for the pinned hosted build.
+See [PR #821](https://github.com/CrispStrobe/CrispASR/pull/821) for gate status.
