@@ -1,0 +1,22 @@
+Randomness seeded to: 2222120381
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+test-gap-baseline is a Catch2 v3.7.1 host application.
+Run with -? for options
+
+-------------------------------------------------------------------------------
+issue #818: delayed punctuation cannot hide or reject a lexical tail
+-------------------------------------------------------------------------------
+tests/test-issue-605-gap-fill-junk.cpp:115
+...............................................................................
+
+tests/test-issue-605-gap-fill-junk.cpp:124: FAILED:
+  REQUIRE( all_text(segs).find("world") != std::string::npos )
+with expansion:
+  18446744073709551615 (0xffffffffffffffff)
+  !=
+  18446744073709551615 (0xffffffffffffffff)
+
+===============================================================================
+test cases:  7 |  6 passed | 1 failed
+assertions: 11 | 10 passed | 1 failed

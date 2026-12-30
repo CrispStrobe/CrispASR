@@ -1,0 +1,27 @@
+{
+  "base_commit": "086d283aed6eae2243272a99430c99ecd3207498",
+  "platform": "Linux CPU, GCC 14, no BLAS, flash attention enabled, 4 inference threads",
+  "native_precision_requests": 30,
+  "final_q8_native_requests": 24,
+  "full_endpoint_inference": {
+    "cli": "NOT RUN",
+    "http": "NOT RUN",
+    "session": "NOT RUN"
+  },
+  "full_build_status": "Earlier disk exhaustion/compiler killed; final continuation manually stopped at approximately 242 MB free on 20 GB volume",
+  "final_full_build_exit_code": 130,
+  "open_limits": [
+    "C omission",
+    "second reported longform interval",
+    "human review of added text",
+    "full CLI/HTTP/Session runtime tests",
+    "Windows/CUDA"
+  ],
+  "final_native_build": "Current orchestrator compiled at -O2, linked before Release Parakeet/ggml archives; later standard CMake rebuild passed without repeating model inference after weights were removed",
+  "final_checks": {
+    "ctest_haas_recovery": "PASS 1/1",
+    "strict_backend_syntax": "PASS",
+    "clang_format_18_1_8": "PASS",
+    "python_surface_runner_syntax": "PASS"
+  }
+}

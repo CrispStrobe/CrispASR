@@ -1,0 +1,12 @@
+Test project $REPO/build
+    Start 438: haas-recovery
+1/1 Test #438: haas-recovery ....................   Passed    0.05 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+gap-fill    =   0.05 sec*proc (1 test)
+haas        =   0.05 sec*proc (1 test)
+unit        =   0.05 sec*proc (1 test)
+
+Total Test time (real) =   1.00 sec
