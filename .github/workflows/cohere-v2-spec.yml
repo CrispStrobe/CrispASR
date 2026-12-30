@@ -19,6 +19,7 @@ on:
       - tools/prepare_cohere_minilibrispeech.py
       - tests/test_prepare_cohere_minilibrispeech.py
       - tools/prepare_cohere_mls_de.py
+      - tools/prepare_cohere_spec_references.py
       - tests/test_prepare_cohere_mls_de.py
       - tools/check_cohere_spec_head.py
       - tools/ci-heavy/cohere_v2_spec_model.sh
@@ -72,6 +73,7 @@ jobs:
           python3 tests/test_cohere_spec_subset.py
           python3 tests/test_prepare_cohere_minilibrispeech.py
           python3 tests/test_cohere_spec_live_benchmark.py
+          python3 tests/test_cohere_spec_references.py
           COHERE_SPEC_HEAD_PROBE=build/bin/test-cohere-spec-head python3 tests/test_cohere_spec_head_parity.py
           python3 tools/cohere_spec_draft.py fixture --output-dir spec-fixture
           build/bin/test-cohere-spec-head spec-fixture

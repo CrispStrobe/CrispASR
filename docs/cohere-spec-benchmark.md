@@ -143,6 +143,37 @@ test WAV stem** to its licensed human transcript. For example, the key for
 clips. Duplicate keys, repeated stems, missing or extra keys and references
 without words fail validation. Keep human text separate from the teacher IDs.
 
+For the pinned LibriSpeech test-clean and German MLS test sources, use
+the local source-aware preparation tool instead of a hand-built map. It
+verifies the published source SHA-256, original test row provenance and
+speaker partition, and the original selected FLAC digests from the
+LibriSpeech archive. MLS text is pinned to the same dataset revision and
+the test audio shard pins. No test references are supplied to training.
+Before extraction finishes, leave out `--features` to prepare a private
+reserve, which is intentionally **not** a usable benchmark reference map.
+After the complete feature manifest is available, regenerate the eligible
+references and receipt in a new private directory:
+
+```sh
+python3 tools/prepare_cohere_spec_references.py \
+  --audio-manifest "$AUDIO_MANIFEST" --source "$PUBLISHED_TEST_SOURCE" \
+  --language "$DRAFT_LANGUAGE" --features "$FEATURES" \
+  --output "$WORK/wer"
+```
+
+For English the source is the publisher's `test-clean.tar.gz`; for German
+it is the pinned MLS `test/transcripts.txt` (see the [reference preparation
+receipt](validation/cohere-spec-human-references-20261230.md)). The
+`references.json` contains exactly the eligible WAV stems; the receipt
+records source attribution and digest, exact teacher and audio/feature
+manifest hashes, eligible/excluded counts, and the reference digest.
+Pass both `--references "$WORK/wer/references.json"` and
+`--reference-receipt "$WORK/wer/receipt.json"` to the real CPU runner for
+an explicit provenance check. Keep these private until rights review
+permits distribution. The published audiobook reference is independent
+of the teacher IDs but is evaluated with the benchmark's normalized word
+metric, not punctuation/casing accuracy.
+
 If your local `HUMAN_BY_ID` JSON maps original audio manifest sample IDs
 to human text, this conversion selects eligible rows using the feature
 manifest and looks up stems from the original WAV paths.

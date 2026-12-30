@@ -130,6 +130,32 @@ def load_references(path, clips):
     return refs
 
 
+
+def bind_reference_receipt(path, references, pins, holdout, language):
+    """Optional independent reference receipt gate; never infer rights from text."""
+    from cohere_spec_extract import read_json, require_hash, require_text
+    receipt = read_json(path)
+    if (not isinstance(receipt, dict) or type(receipt.get("schema_version")) is not int
+            or receipt["schema_version"] != 1 or receipt.get("ready_for_wer") is not True
+            or references is None or receipt.get("reference_file") != references.name
+            or receipt.get("reference_sha256") != pins.get("references")
+            or receipt.get("audio_manifest_sha256") != pins.get("heldout_audio_manifest")
+            or receipt.get("feature_manifest_sha256") != pins.get("heldout_features")
+            or receipt.get("teacher_sha256") != pins.get("model")
+            or receipt.get("language") != language):
+        raise ValueError("WER reference receipt identity mismatch")
+    excluded = receipt.get("excluded")
+    if (not isinstance(excluded, list) or type(receipt.get("selected_test")) is not int
+            or receipt["selected_test"] != holdout["test_audio_eligible"]
+            or len(excluded) != holdout["test_audio_excluded"]
+            or receipt.get("reserved_test") != receipt["selected_test"] + len(excluded)):
+        raise ValueError("WER reference receipt test partition mismatch")
+    require_hash(receipt.get("source_sha256"), "WER reference source")
+    for key in ("source", "license", "license_url", "attribution"):
+        require_text(receipt.get(key), "WER reference " + key)
+    return receipt
+
+
 def run(args):
     # This is a standalone CLI. Never inherit head, batch or tuning settings.
     for key in list(os.environ):
@@ -141,12 +167,17 @@ def run(args):
     pins = {k: bench.sha256(v) for k, v in files.items()}
     holdout, clips = bench.bind_holdout(args)
     refs = load_references(args.references, clips) if args.references else None
+    receipt_path = getattr(args, "reference_receipt", None)
+    reference_receipt = (bind_reference_receipt(receipt_path, args.references, pins, holdout, args.language)
+                         if receipt_path else None)
     args.output.mkdir(parents=True, exist_ok=False)
     report = dict(schema=1, complete=False, passed=False, scope="resident native CPU greedy vs real decode",
                   sha256=pins, threads=args.threads, language=args.language, build=args.build_revision,
                   model_revision=args.model_revision, device_label=args.device_label, width=args.width,
                   warmups=args.warmups, runs=args.runs, allow_teacher_drift=args.allow_teacher_drift,
                   heldout=holdout, pairs=[])
+    if reference_receipt is not None:
+        report["human_reference_receipt"] = reference_receipt
 
     def save():
         tmp = args.output / "report.tmp"
@@ -215,6 +246,7 @@ def main():
     for name in ("model-revision", "build-revision", "device-label"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--references", type=Path, help="optional JSON map of eligible test WAV stems to human text")
+    parser.add_argument("--reference-receipt", type=Path, help="optional pinned held-out reference provenance receipt")
     parser.add_argument("--language", choices=("en", "de"), default="en")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--allow-teacher-drift", action="store_true",
@@ -225,6 +257,8 @@ def main():
     parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()
     args.head = args.training_dir / "head.gguf"
+    if args.reference_receipt and not args.references:
+        parser.error("--reference-receipt requires --references")
     if not 1 <= args.threads <= 256 or args.runs < 3 or args.warmups < 1:
         parser.error("require 1..256 threads, at least three measured pairs and one warmup")
     if sys.platform not in ("linux", "darwin"):

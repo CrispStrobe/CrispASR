@@ -608,6 +608,22 @@ unsealed German archives match bit-identically, never imported. Continue
 both journals with the same extractor/native identity and finish before
 training. No new hosted CI, model redistribution or production routing.
 
+**2026-12-30 SPEC-10 pinned WER references.**
+[Receipt](docs/validation/cohere-spec-human-references-20261230.md):
+12/12 LibriSpeech and 16/16 MLS German reserved test IDs matched the
+pinned CC BY 4.0 published corpus transcripts; no text used for training or
+checkpoint selection. Create a usable WER map only from the complete
+feature manifest with exact eligible/excluded row accounting; optional
+benchmark receipt binds source, audio/features/teacher and reference
+hashes. Four reference and six native benchmark controls pass; extend
+existing CI step only, no new hosted job. Prior concurrent extraction
+workers exited 137 at 92/220 DE and 133/284 EN; journals intact. First
+sequential DE batch passed, now 108/220 DE (98 accepted) and 133/284 EN
+(132 accepted); both reference reserves reproduce byte-for-byte. Continue
+sequential 16-row batches with 3 GiB available memory before each; train
+only after full validation, same pilot architecture/seed, checkpoint
+epochs and 3.5 GiB available memory. No WER or speedup claim yet.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights
