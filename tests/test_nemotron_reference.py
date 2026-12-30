@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -14,6 +15,14 @@ spec.loader.exec_module(reference)
 
 
 class ReferenceTest(unittest.TestCase):
+    def test_audio_metadata_preserves_ieee_float_waveform(self):
+        base = dict(channels=1, samplerate=16000, format="WAV", subtype="PCM_16", frames=16000)
+        self.assertEqual(reference.audio_duration(SimpleNamespace(**base)), 1.0)
+        self.assertEqual(reference.audio_duration(SimpleNamespace(**{**base, "subtype": "FLOAT"})), 1.0)
+        for changed in ({"subtype": "PCM_24"}, {"channels": 2}, {"samplerate": 44100}, {"frames": 0}):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                reference.audio_duration(SimpleNamespace(**{**base, **changed}))
+
     def test_inventory_lists_symbols_without_executing_wheel(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "package.whl"

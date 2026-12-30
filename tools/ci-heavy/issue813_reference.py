@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 import sys
 import time
-import wave
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,6 +41,15 @@ def read_units(path):
     if not isinstance(value, list) or not value or any(not bench.norm(x) or "<spk:" in x for x in value):
         raise ValueError("expected a nonempty JSON list of plain-text units")
     return value
+
+
+def audio_duration(info):
+    if (info.channels, info.samplerate, info.format) != (1, 16000, "WAV") or info.subtype not in ("PCM_16", "FLOAT"):
+        raise ValueError("use mono 16 kHz PCM16 or IEEE float32 WAV")
+    duration = info.frames / 16000
+    if not 0 < duration <= 120:
+        raise ValueError("fixture duration must be in (0, 120] seconds")
+    return duration
 
 
 def tensors(value, tensor_type, path="output"):
@@ -128,6 +136,7 @@ class Trace:
 
 def capture(args):
     import numpy as np
+    import soundfile as sf
     import torch
 
     model = Path(args.model).resolve()
@@ -150,18 +159,14 @@ def capture(args):
     torch.set_num_threads(args.threads)
     audio = Path(args.audio).resolve()
     units = read_units(args.units_json)
-    with wave.open(str(audio), "rb") as stream:
-        if (stream.getnchannels(), stream.getsampwidth(), stream.getframerate()) != (1, 2, 16000):
-            raise ValueError("use mono 16 kHz PCM16 WAV")
-        duration = stream.getnframes() / 16000
-    if not 0 < duration <= 120:
-        raise ValueError("fixture duration must be in (0, 120] seconds")
+    info = sf.info(str(audio))
+    duration = audio_duration(info)
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=False)
     report = {"schema": 1, "revision": bench.REVISION, "wheel_sha256": wheel_sha,
               "model_sha256": bench.MODEL_FILES, "torch_version": str(torch.__version__),
               "device": args.device, "requested_mode": args.mode, "actual_hybrid_verified": False,
-              "audio_sha256": bench.sha256(audio), "duration": duration, "units": units,
+              "audio_sha256": bench.sha256(audio), "audio_subtype": info.subtype, "duration": duration, "units": units,
               "stage_filter": args.stages, "max_mib": args.max_mib}
     trace = None
     hooks = []
