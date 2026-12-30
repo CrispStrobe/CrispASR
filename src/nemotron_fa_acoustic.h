@@ -17,19 +17,20 @@ class acoustic_weights {
 public:
     virtual ~acoustic_weights() = default;
     virtual const float* get(const std::string& name, std::initializer_list<int> shape) const = 0;
-    virtual bool linear(const std::string& name, const std::vector<float>& input, int rows, int in, int out,
-                        bool bias, bool pointwise, std::vector<float>& output) const;
+    virtual bool linear(const std::string& name, const std::vector<float>& input, int rows, int in, int out, bool bias,
+                        bool pointwise, std::vector<float>& output) const;
 };
 
 // Every callback observes a complete, time-major [rows, width] tensor before
 // it is reused. Window index is local to the encoder or adapter respectively.
-using acoustic_observer =
-    std::function<void(const std::string&, int, int, int, const std::vector<float>&)>;
+using acoustic_observer = std::function<void(const std::string&, int, int, int, const std::vector<float>&)>;
 
 struct acoustic_output {
     int encoder_frames = 0;
-    int hidden_frames = 0; // full, untrimmed projection input (like Original)
-    int ctc_frames = 0; // cropped to the input sample grid
+    // Full, untrimmed projection input (like Original).
+    int hidden_frames = 0;
+    // Cropped to the input sample grid.
+    int ctc_frames = 0;
     std::vector<float> hidden;
     std::vector<float> log_probs;
 };

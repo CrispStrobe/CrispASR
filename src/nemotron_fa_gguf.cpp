@@ -69,13 +69,13 @@ bool gguf_acoustic::load(const char* path, int threads, std::string& error) {
         error = "cannot read GGUF metadata";
         return false;
     }
-    const bool valid =
-        core_gguf::kv_str(metadata, "general.architecture", "") == "nemotron-fa-reference" &&
-        core_gguf::kv_str(metadata, "nemotron-fa-reference.source_revision", "") ==
-            "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1" &&
-        core_gguf::kv_u32(metadata, "nemotron-fa-reference.sample_rate", 0) == 16000 &&
-        core_gguf::kv_u32(metadata, "nemotron-fa-reference.blank_id", 0) == acoustic_vocab - 1 &&
-        core_gguf::kv_u32(metadata, "nemotron-fa-reference.ctc_vocab_size", 0) == acoustic_vocab;
+    const auto arch = core_gguf::kv_str(metadata, "general.architecture", "");
+    const auto rev = core_gguf::kv_str(metadata, "nemotron-fa-reference.source_revision", "");
+    const auto rate = core_gguf::kv_u32(metadata, "nemotron-fa-reference.sample_rate", 0);
+    const auto blank = core_gguf::kv_u32(metadata, "nemotron-fa-reference.blank_id", 0);
+    const auto vocab = core_gguf::kv_u32(metadata, "nemotron-fa-reference.ctc_vocab_size", 0);
+    const bool valid = arch == "nemotron-fa-reference" && rev == "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1" &&
+                       rate == 16000 && blank == acoustic_vocab - 1 && vocab == acoustic_vocab;
     core_gguf::free_metadata(metadata);
     if (!valid) {
         error = "unsupported Nemotron reference metadata";
@@ -89,8 +89,7 @@ bool gguf_acoustic::load(const char* path, int threads, std::string& error) {
         return false;
     }
     core_cpu_backend::set_n_threads(model->cpu, threads);
-    if (!core_gguf::load_weights_filtered(path, model->cpu, include_acoustic, nullptr, "nemotron-fa",
-                                          model->weights)) {
+    if (!core_gguf::load_weights_filtered(path, model->cpu, include_acoustic, nullptr, "nemotron-fa", model->weights)) {
         error = "cannot load acoustic GGUF weights";
         return false;
     }

@@ -174,20 +174,24 @@ bool acoustic_weights::linear(const std::string& name, const std::vector<float>&
     if (!w || (bias && !b))
         return false;
     output.resize(elements(rows, out));
-    for (int t = 0; t < rows; ++t)
+    for (int t = 0; t < rows; ++t) {
+        const auto* row = input.data() + elements(t, in);
         for (int i = 0; i < out; ++i)
-            output[elements(t, out) + i] = dot(input.data() + elements(t, in), w + elements(i, in), in) + (b ? b[i] : 0);
+            output[elements(t, out) + i] = dot(row, w + elements(i, in), in) + (b ? b[i] : 0);
+    }
     return true;
 }
 
 namespace acoustic_detail {
 
-bool transformer(const acoustic_weights& w, const std::string& p, transformer_config c, std::vector<float>& x,
-                 int rows, int window, const acoustic_observer& observe, int threads, std::string& error) {
+bool transformer(const acoustic_weights& w, const std::string& p, transformer_config c, std::vector<float>& x, int rows,
+                 int window, const acoustic_observer& observe, int threads, std::string& error) {
     error.clear();
-    if (rows <= 0 || rows > 1200 || c.width <= 0 || c.width > 1280 || c.heads <= 0 || c.width % c.heads ||
-        (c.width / c.heads) % 4 || c.layers <= 0 || c.layers > 32 || c.inner <= 0 || c.inner > 5120 ||
-        threads <= 0 || x.size() != elements(rows, c.width) || !finite(x)) {
+    const bool valid_shape = rows > 0 && rows <= 1200 && c.width > 0 && c.width <= 1280;
+    const bool valid_heads = c.heads > 0 && c.width % c.heads == 0 && (c.width / c.heads) % 4 == 0;
+    const bool valid_layers = c.layers > 0 && c.layers <= 32 && c.inner > 0 && c.inner <= 5120;
+    if (!valid_shape || !valid_heads || !valid_layers || threads <= 0 || x.size() != elements(rows, c.width) ||
+        !finite(x)) {
         error = "invalid transformer dimensions or input";
         return false;
     }
@@ -222,8 +226,8 @@ bool transformer(const acoustic_weights& w, const std::string& p, transformer_co
 bool upsample(const acoustic_weights& weights, const std::vector<float>& x, int rows, int width,
               std::vector<float>& output, int threads) {
     output.clear();
-    if (rows <= 0 || rows > 600 || width <= 0 || width > 1280 || threads <= 0 ||
-        x.size() != elements(rows, width) || !finite(x))
+    if (rows <= 0 || rows > 600 || width <= 0 || width > 1280 || threads <= 0 || x.size() != elements(rows, width) ||
+        !finite(x))
         return false;
     const auto* w = weights.get("adapter.upsample.weight", {width, width, 2});
     const auto* b = weights.get("adapter.upsample.bias", {width});
@@ -296,8 +300,8 @@ bool acoustic_forward(const acoustic_weights& weights, const std::vector<float>&
                 throw std::runtime_error("invalid feature stack");
             project(weights, "enc.pre_encode.proj", stacked, rows, 1024, acoustic_width, false, false, x);
             emit(observe, "enc.pre_encode", index, rows, acoustic_width, x);
-            if (!acoustic_detail::transformer(weights, "enc", {acoustic_width, 10, 5120, 32}, x, rows, index,
-                                              observe, threads, error))
+            const acoustic_detail::transformer_config config{acoustic_width, 10, 5120, 32};
+            if (!acoustic_detail::transformer(weights, "enc", config, x, rows, index, observe, threads, error))
                 return false;
             states.insert(states.end(), x.begin(), x.end());
         }
@@ -319,8 +323,11 @@ bool acoustic_forward(const acoustic_weights& weights, const std::vector<float>&
                 throw std::runtime_error("invalid adapter upsample");
             emit(observe, "adapter.upsample", int(index), rows, acoustic_width, hidden);
             x = hidden;
-            if (!acoustic_detail::transformer(weights, "adapter.block", {acoustic_width, 16, 640, 2}, x, rows,
-                                              int(index), observe, threads, error))
+            const acoustic_detail::transformer_config config{acoustic_width, 16, 640, 2};
+            const int window = int(index);
+            const bool ok =
+                acoustic_detail::transformer(weights, "adapter.block", config, x, rows, window, observe, threads, error);
+            if (!ok)
                 return false;
             for (size_t j = 0; j < hidden.size(); ++j)
                 hidden[j] += *scale * x[j];
