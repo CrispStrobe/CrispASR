@@ -94,6 +94,18 @@ flag for full-vocabulary training. Validation expands the logits back to
 the full ID space and counts `unseen_target_tokens`. Every validation target
 still contributes, including labels absent from training.
 
+For larger CPU validation sets, add `--compact-validation` to an existing
+`--compact-vocab` command. This opt-in path keeps one column per trained ID,
+blank and distinct unseen reference ID instead of expanding every unused row.
+The softmax denominator still incorporates **all** omitted logits at −1024;
+the CTC recurrence uses the same reference IDs (including repeated unseen
+IDs). Greedy argmax still compares to the earliest omitted teacher ID, so
+ties agree with the dense projection. The path is not a new loss, vocabulary,
+or model format. Floating-point reduction order can differ; dense validation
+remains the default and reference. The checkpoint identity pins the validation
+implementation, so a resumed run cannot change between the two paths.
+Neither path touches the test split during checkpoint selection.
+
 Both export paths produce the same full `V+1` output shape. Unseen rows in
 compact exports have zero weights and bias −1024. The receipt includes
 `training_classes` (including blank), `training_rows_sha256` (ordered

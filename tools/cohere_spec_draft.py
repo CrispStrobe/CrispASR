@@ -446,6 +446,40 @@ class CompactVocabulary:
                     unused_logit=-MAX_ABS_VALUE)
 
 
+
+def compact_validation(logits, ids, compact, active):
+    """CPU validation without expanding all unused output columns.
+
+    CTC's forward recurrence reads only the reference labels and blank.
+    Keep each distinct unseen reference label separate (including repeats),
+    and normalize over *all* omitted columns, even forbidden IDs. Greedy
+    argmax compares against the first omitted teacher ID for exact ties.
+    Returns normalized sparse log probabilities, mapped labels, and full IDs.
+    """
+    import torch
+
+    omitted = len(compact.inverse) + 1 - len(compact.rows)
+    if not omitted:
+        return torch.log_softmax(logits, dim=-1), compact.targets(ids), active[logits.argmax(dim=-1)]
+    unseen = np.unique(ids[compact.inverse[ids] < 0])
+    mapped = compact.inverse[ids].copy()
+    mask = mapped < 0
+    mapped[mask] = len(compact.rows) - 1 + np.searchsorted(unseen, ids[mask])
+    # Shift first to avoid cancellation when all learned logits are very low.
+    maxima, winners = logits.max(dim=-1)
+    shift = maxima.clamp_min(-MAX_ABS_VALUE).unsqueeze(1)
+    shifted = logits - shift
+    constant = -MAX_ABS_VALUE - shift
+    log_z = torch.logaddexp(torch.logsumexp(shifted, dim=-1, keepdim=True),
+                            constant + math.log(omitted))
+    lp = torch.cat((shifted[:, :-1], constant.expand(-1, len(unseen)), shifted[:, -1:]), dim=-1) - log_z
+    greedy = active[winners]
+    first = int(np.flatnonzero(compact.inverse < 0)[0])
+    greedy = torch.where((maxima < -MAX_ABS_VALUE) |
+                         ((maxima == -MAX_ABS_VALUE) & (greedy > first)), first, greedy)
+    return lp, mapped, greedy
+
+
 def edit_distance(a, b):
     prev = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
@@ -618,6 +652,9 @@ def train(args):
     rng = random.Random(args.seed)
     device = torch.device(args.device)
     compact = CompactVocabulary.from_train(dataset) if getattr(args, "compact_vocab", False) else None
+    sparse_validation = getattr(args, "compact_validation", False)
+    require(not sparse_validation or (compact is not None and args.device == "cpu"),
+            "compact validation requires --compact-vocab and CPU")
     training_contract = c
     if compact is not None:
         training_contract = dataclasses.replace(c, vocab_size=len(compact.rows) - 1).validate()
@@ -636,6 +673,14 @@ def train(args):
         logits = model(torch.from_numpy(x).to(device))
         if not bool(torch.isfinite(logits).all()):
             raise ValueError(f"nonfinite logits in {sample.id}")
+        if sparse_validation and sample.split == "val":
+            lp, mapped, greedy = compact_validation(logits, y, compact, active)
+            loss = F.ctc_loss(lp.unsqueeze(1), torch.from_numpy(mapped).to(device),
+                              torch.tensor([UPSAMPLE * len(x)], dtype=torch.long),
+                              torch.tensor([len(y)], dtype=torch.long),
+                              blank=lp.shape[-1] - 1, reduction="mean", zero_infinity=False)
+            require(bool(torch.isfinite(loss)), f"nonfinite CTC loss in {sample.id}")
+            return loss, greedy, y
         if compact is not None:
             if sample.split == "train":
                 y = compact.targets(y)
@@ -652,7 +697,7 @@ def train(args):
                           blank=logits.shape[-1] - 1, reduction="mean", zero_infinity=False)
         if not bool(torch.isfinite(loss)):
             raise ValueError(f"nonfinite CTC loss in {sample.id}")
-        return loss, logits, y
+        return loss, logits.argmax(dim=-1) if sample.split == "val" else None, y
 
     best = None
     best_score = None
@@ -662,6 +707,8 @@ def train(args):
     identity = {"manifest_sha256": dataset.sha256, "contract": dataclasses.asdict(c), "compact": compact is not None,
                 "seed": args.seed, "device": args.device, "threads": args.threads, "lr": args.lr,
                 "weight_decay": args.weight_decay, "torch_version": str(torch.__version__)}
+    if sparse_validation:
+        identity["validation"] = "compact-cpu-v1"
     if checkpoint is not None and checkpoint.is_file():
         progress, best = load_training_state(checkpoint, identity, model, opt)
         history, best_epoch = progress["history"], progress["best_epoch"]
@@ -685,10 +732,10 @@ def train(args):
         targets, drafts = [], []
         with torch.no_grad():
             for sample in val_samples:
-                loss, logits, y = one(sample)
+                loss, greedy, y = one(sample)
                 val_loss += float(loss.item())
                 targets.append(y.tolist())
-                drafts.append(ctc_collapse(logits.argmax(dim=-1).cpu().tolist(), c.vocab_size))
+                drafts.append(ctc_collapse(greedy.cpu().tolist(), c.vocab_size))
         measured = metrics_totals(targets, drafts)
         if compact is not None:
             measured["unseen_target_tokens"] = sum(int((compact.inverse[y] < 0).sum()) for y in targets)
@@ -722,6 +769,8 @@ def train(args):
               "note": "Held-out ID-level proxies only; no verified speculative speed or WER claim."}
     if compact is not None:
         report.update(compact.receipt())
+    if sparse_validation:
+        report["validation"] = "compact-cpu-v1"
     write_json(out / "training-report.json", report)
     if checkpoint is not None:
         checkpoint.unlink(missing_ok=True)
@@ -891,6 +940,8 @@ def main(argv=None):
     p.add_argument("--weight-decay", type=float, default=.01)
     p.add_argument("--compact-vocab", action="store_true",
                    help="Train only on observed training IDs and blank. Validate and export the full v1 vocabulary.")
+    p.add_argument("--compact-validation", action="store_true",
+                   help="CPU compact CTC validation, retaining full-vocabulary normalization and teacher IDs.")
     p.add_argument("--checkpoint", action="store_true",
                    help="Save the state after every epoch. The same command continues an interrupted run.")
     p = commands.add_parser("evaluate-test", help="evaluate the reserved test split with the pinned trained checkpoint")

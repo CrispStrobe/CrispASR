@@ -66,6 +66,80 @@ class CompactVocabularyTests(unittest.TestCase):
         np.testing.assert_array_equal(logits.argmax(-1), compact.rows[small_logits.argmax(-1)])
 
     @unittest.skipUnless(importlib.util.find_spec("torch"), "optional PyTorch not installed")
+    def test_compact_validation_dense_ctc_and_ties(self):
+        import torch
+        from torch.nn import functional as F
+        torch.set_num_threads(1)
+        rng = np.random.default_rng(42)
+        for vocab, rows in ((5, [0, 2, 5]), (5, [0, 1, 2, 3, 4, 5]),
+                            (32000, [0, 2, 100, 32000])):
+            inverse = np.full(vocab, -1, dtype=np.int64)
+            inverse[rows[:-1]] = np.arange(len(rows) - 1)
+            compact = draft.CompactVocabulary(np.array(rows), inverse)
+            active = torch.tensor(rows)
+            for offset in (0., -1024., -1030., 1024.):
+                x = torch.from_numpy((rng.normal(size=(18, len(rows))) + offset).astype(np.float32))
+                x[0] = -1024.  # all equal, including the suppressed classes
+                x[1] = -1025.  # first omitted wins if any
+                x[2] = -1025.
+                x[2, -1] = -1024.  # omitted vs blank tie
+                for ids in (np.array([0, 0, 2]), np.array([1, 1, 3, 0, 3])):
+                    with self.subTest(vocab=vocab, offset=offset, ids=ids):
+                        full = x.new_full((len(x), vocab + 1), -draft.MAX_ABS_VALUE)
+                        full[:, active] = x
+                        expected = F.log_softmax(full, dim=-1)
+                        sparse, mapped, greedy = draft.compact_validation(x, ids, compact, active)
+                        np.testing.assert_array_equal(greedy.numpy(), full.argmax(-1).numpy())
+                        torch.testing.assert_close(sparse[:, mapped], expected[:, ids], atol=2e-4, rtol=2e-6)
+                        torch.testing.assert_close(sparse[:, -1], expected[:, -1], atol=2e-4, rtol=2e-6)
+                        lens = [len(x)]
+                        target_lens = [len(ids)]
+                        loss = F.ctc_loss(sparse.unsqueeze(1), torch.from_numpy(mapped), lens, target_lens,
+                                          blank=sparse.shape[-1] - 1)
+                        ref = F.ctc_loss(expected.unsqueeze(1), torch.from_numpy(ids), lens, target_lens,
+                                         blank=vocab)
+                        torch.testing.assert_close(loss, ref, atol=2e-4, rtol=2e-6)
+                        self.assertLessEqual(sparse.shape[1], len(rows) + len(np.unique(ids)))
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "optional PyTorch not installed")
+    def test_opt_in_validation_training_matches_dense(self):
+        common = ["train", "--manifest", str(self.path), "--license", "MIT",
+                  "--attest-derivative-rights", "--compact-vocab", "--epochs", "3",
+                  "--threads", "1", "--hidden-dim", "3", "--layers", "1",
+                  "--kernel-size", "3", "--device", "cpu"]
+        other = self.root / "sparse"
+        with contextlib.redirect_stdout(io.StringIO()):
+            draft.main(common + ["--output-dir", str(self.trained)])
+            draft.main(common + ["--output-dir", str(other), "--compact-validation"])
+        resumed = self.root / "resumed"
+        save = draft.save_training_state
+
+        class Interrupted(Exception):
+            pass
+
+        def stop(*args):
+            save(*args)
+            raise Interrupted
+
+        command = common + ["--output-dir", str(resumed), "--checkpoint"]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.object(draft, "save_training_state", stop), self.assertRaises(Interrupted):
+                draft.main(command + ["--compact-validation"])
+            with self.assertRaises(SystemExit) as mismatch:
+                draft.main(command)
+            self.assertEqual(mismatch.exception.code, 2)
+            draft.main(command + ["--compact-validation"])
+        a, b = [json.loads((d / "training-report.json").read_text()) for d in (self.trained, other)]
+        self.assertNotIn("validation", a)
+        self.assertEqual(b["validation"], "compact-cpu-v1")
+        self.assertEqual(a["best_epoch"], b["best_epoch"])
+        self.assertEqual(a["head_sha256"], b["head_sha256"])
+        self.assertEqual(b, json.loads((resumed / "training-report.json").read_text()))
+        for x, y in zip(a["epochs"], b["epochs"]):
+            self.assertAlmostEqual(x.pop("val_ctc_loss"), y.pop("val_ctc_loss"), places=4)
+            self.assertEqual(x, y)
+
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "optional PyTorch not installed")
     def test_train_and_evaluate_unseen_labels(self):
         with contextlib.redirect_stdout(io.StringIO()):
             draft.main(["train", "--manifest", str(self.path), "--output-dir", str(self.trained),

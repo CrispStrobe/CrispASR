@@ -581,6 +581,20 @@ full Whisper window/retry and fallback. No new hosted CI.
 - [ ] **SPEC-10 — Multilingual heads.** Distil frozen teacher IDs on cleared
   EN/DE data first. Publish provenance and held-out acceptance, WER and timing
   per language/mode. Qualify Nano independently before broader language work.
+**2026-12-30 SPEC-10 local preparation.**
+[Receipt](docs/validation/cohere-spec-compact-validation-20261230.md):
+opt-in CPU compact CTC validation retains all omitted-class normalization,
+distinct unseen targets and original teacher argmax. 40/40 synthetic timed
+pairs match frame IDs and CTC losses, including the actual 16,384-ID Nano
+vocabulary shape (7.96x smaller logprob tensor, exploratory 5.87x component
+timing). Dense stays the reference default; checkpoint mode is pinned.
+61/65 Python tests pass (four optional native/live skips), focused native
+CTest 4/4 and compact tests with native head fixture 5/5. Pin Nano Q8_0 and
+prepare 284 EN / 220 DE CC BY 4.0 clips with fresh reserved test readers.
+Native DE extraction started; finish both extractions, train and evaluate
+held-out acceptance, WER and total native latency before enabling. No new
+hosted CI, model redistribution or production routing.
+
 - [ ] **SPEC-11 — Selection and release.** Expose off/auto/explicit draft,
   K and statistics in CLI/API. Require measured wins over tuned defaults,
   documented compatibility, negative tests for missing/incompatible weights
