@@ -426,9 +426,8 @@ inline Result hf_search_batch(const float* prefill_logits, const Config& cfg, St
         // among the old finishes; the remaining slots are sorted behind it.
         if (cfg.repetition_step && cur + 1 >= (int)core_repetition::min_repeats &&
             (!fin_done[0] || fin[0].repetition.looping) && running[0].score > 0.5f * NEG &&
-            std::all_of(running.begin(), running.end(), [&](const HfBeam<State>& h) {
-                return h.score <= 0.5f * NEG || h.repetition.looping;
-            })) {
+            std::all_of(running.begin(), running.end(),
+                        [&](const HfBeam<State>& h) { return h.score <= 0.5f * NEG || h.repetition.looping; })) {
             *cfg.repetition_step = cur + 1;
             return result;
         }
