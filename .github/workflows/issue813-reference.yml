@@ -16,6 +16,8 @@ on:
       - 'tools/ci-heavy/issue813_reference.py'
       - 'models/convert-nemotron-fa-reference-to-gguf.py'
       - 'src/nemotron_fa_*'
+      - 'src/CMakeLists.txt'
+      - 'tests/CMakeLists.txt'
       - 'tools/ci-heavy/issue813_native_probe.py'
       - 'tools/ci-heavy/issue813_acoustic_probe.py'
       - 'tools/ci-heavy/issue813_tokenizer_probe.py'

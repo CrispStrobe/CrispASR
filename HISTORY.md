@@ -1,3 +1,52 @@
+## 2026-12-31 — Tiny-Voca on Hugging Face and in the registry: the F16 is the default
+
+`cstr/tiny-voca-GGUF` (revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`,
+Apache-2.0, upstream `oddadmix/tiny-voca-arabic-code-switching` at
+`3b44d63ef4e4c81ba412dbeb81afed1ea909e807`) publishes three GGUFs:
+`tiny-voca-f16.gguf` (13,222,624 B, sha256 `1925f109…5b416e`; 67 2-D weights
+F16, 117 F32; exact durations, waveform cos 0.9916, English ASR 0/110),
+`tiny-voca-q4_0.gguf` (13,589,088 B, sha256 `74e38dc7…bbcd7b`; the guard
+recipe, 44 block matmuls F16 + 8 small matrices F32, no Q4_0 tensors;
+waveform cos 0.9993 male / 0.9998 female) and `tiny-voca-f32.gguf`
+(22,239,776 B, sha256 `8cec8315…2bf089`; converter reference). All three
+reproduce byte-for-byte from the upstream `model.safetensors` on merged main
+`d5bdac3cd`. Q8_0/Q6_K (phase drift), Q5_K and unguarded Q4_0/Q4_K stay
+unpublished.
+
+`-m auto --backend tiny-voca` now downloads the F16 into `~/.cache/crispasr`;
+`-m tiny-voca`, `-m tiny-voca-f16`, `-m tiny-voca-q4_0`, `-m tiny-voca-f32`
+and `--model-quant f16|q4_0|f32` resolve the published files (pinned revision;
+q8_0 printed as unregistered rather than a 404), and `-m <file.gguf` still
+works. `CAP_AUTO_DOWNLOAD` is on the backend. Online smoke on the downloaded
+F16: 44,288 samples @ 24 kHz for the pinned probe, and
+`tools/tts_asr_roundtrip.py` 0/110 English word errors with both Moonshine-tiny
+and parakeet-tdt-0.6b-v3 Q4_K. Quantized files remain a disk-size win only —
+the runtime dequantises to F32 at load. Evidence:
+docs/validation/tiny-voca-20261231.md, card hf_readmes/tiny-voca-GGUF.md.
+
+## 2026-12-31 — Tiny-Voca: 4.54M-param Arabic + English code-switching TTS, and what its weights survive
+
+`oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0) is now the `tiny-voca`
+backend: converter (`models/convert-tiny-voca-to-gguf.py`, bakes the 86-symbol
+inventory, dizione's 124,926-word English lexicon and a CATT-derived Arabic
+vowel glossary), CPU runtime (`src/tiny_voca_tts.cpp`, hand-written float
+loops + core FFT), Arabic MSA + English front end (`src/core/tiny_voca_text.cpp`),
+CLI/session-ABI wiring, two voices (`arcs_male`, `arcs_female`), 24 kHz.
+PyTorch parity on the pinned probe: waveform cos 0.99999999, max abs 4.77e-05.
+English roundtrip (Moonshine-tiny): 0/110. Jais-ASR reads the Arabic clips back
+word for word. The neural CATT diacritizer is approximated by the glossary,
+pre-vowelled input runs the exact MSA rules; dizione's sentence-level
+de-stressing is not ported (docs/tts.md).
+
+Quantization (`crispasr-quantize`, probe + both voices + ASR): every weight row
+is 192 or 640 wide, so K-quants do not tile — Q6_K->Q8_0 (9.40 MB, acoustic cos
+0.99998, EN 0/110), Q5_K->Q5_0 (7.77 MB, acoustic 0.90), Q4_K->Q4_0 (7.22 MB,
+acoustic 0.70, 5 durations drifted, EN 1/110, one female Jais token changed).
+Keeping the 44 block matmuls at F16 and the 8 small projection/embedding
+matrices at F32 gives 13.59 MB with exact durations and waveform cos 0.9993
+male / 0.9998 female; that is now a floor for sub-8-bit requests in the
+quantizer, and the runtime dequantises quantized tensors to F32 at load.
+
 ## 2026-12-28 — Zonos gets the phonemes of the original: every word alone, all marks between them
 
 The original's call of phonemizer lists the space among the punctuation marks, so espeak-ng sees one word at a time and reads its full form ("mˈɪt", "ˈaɪ hˈæv

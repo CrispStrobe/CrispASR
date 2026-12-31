@@ -3188,6 +3188,22 @@ catch_discover_tests(test-fastpitch-params
     PROPERTIES LABELS "unit;fastpitch"
 )
 
+# ─── test-tiny-voca-tts — Tiny-Voca TTS runtime + Arabic/English front end ────
+add_executable(test-tiny-voca-tts
+    test-tiny-voca-tts.cpp
+)
+target_include_directories(test-tiny-voca-tts PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-tiny-voca-tts PRIVATE
+    Catch2::Catch2WithMain
+    tiny-voca-tts
+)
+catch_discover_tests(test-tiny-voca-tts
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;tiny-voca"
+)
+
 # ─── test-glmasr-params — Catch2 unit tests for glm_asr_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-glmasr-params

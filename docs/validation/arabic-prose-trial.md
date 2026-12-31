@@ -196,7 +196,7 @@ The version 10 source SHA-256 was `eb4650d9ef80f6e90059bf2d98ab3b1ba30f3127b2304
 
 ## Duplicate fatḥatan training trial
 
-Version 11 compares one balanced training epoch with and without a penalty on double fatḥatan at the end of words. Both arms start from the pinned pilot, use 92 updates on the same contexts and restore the same initial PyTorch random state for sampling and dropout. The comparison uses the version 7 optimizer and training loss. The new term has weight 0.6, chosen for this trial, and adds the mean product of the predicted fatḥatan probabilities on a final alif and its preceding letter. The probability includes both fatḥatan labels, with and without shadda. This discourages emitting the mark twice and allows a single mark on either letter.
+For the byte-identical version 11 script use CrispASR commit `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`. Version 11 compares one balanced training epoch with and without a penalty on double fatḥatan at the end of words. Both arms start from the pinned pilot, use 92 updates on the same contexts and restore the same initial PyTorch random state for sampling and dropout. The comparison uses the version 7 optimizer and training loss. The new term has weight 0.6, chosen for this trial, and adds the mean product of the predicted fatḥatan probabilities on a final alif and its preceding letter. The probability includes both fatḥatan labels, with and without shadda. This discourages emitting the mark twice and allows a single mark on either letter.
 
 On al-Kāfī development windows, count predictions with two, one or zero fatḥatan marks on each eligible final pair. Also count those outcomes where the edition has exactly one analyzable fatḥatan on the pair. This metric catches suppression of legitimate endings as well as duplicate output. The original Defoe mark and al-Kāfī exact-word measures still determine checkpoint eligibility. Only development panels enter this run.
 
@@ -219,3 +219,17 @@ The [version 11 receipt](arabic-tanwin-20261230.json) reproduced the prior balan
 | Modern supplied marks / 50,795 | 42,900 | 43,804 | 43,570 |
 
 The penalty prevented most duplicate outputs and yielded 11 more single predictions than the balanced control on the 135 supplied endings. It also left 13 more supplied endings without fatḥatan. On the full development panels it recovered 13 classical exact words and gave up 234 modern mark matches relative to the balanced control. Both trained checkpoints fell below the pilot on classical exact words, so both arms selected epoch zero. This single-seed PyTorch comparison stops before GGUF export and native or audio evaluation.
+
+## Combining the two training changes
+
+Kaggle CPU version 12 combined the 0.6 duplicate penalty and the 0.8 pilot blank threshold for one balanced epoch. The [receipt](arabic-tanwin-combined-20261231.json) matches the version 11 input hashes, initial predictions and sampling counts. The blank protection redirected 1,313 of 120,508 marked modern training positions.
+
+| Measure | Pilot | Balanced | Blank protection | Duplicate penalty | Combined |
+|---|---:|---:|---:|---:|---:|
+| Classical exact words / 7,258 | 5,721 | 5,679 | 5,685 | 5,692 | 5,697 |
+| Modern supplied marks / 50,795 | 42,900 | 43,804 | 43,457 | 43,570 | 43,388 |
+| Duplicate fatḥatan / 863 | 6 | 26 | Unmeasured | 2 | 1 |
+
+The combined treatment recovered 18 exact classical words relative to the balanced control and matched 488 additional modern marks relative to the pilot. On the 135 endings where the edition supplies one fatḥatan, it produced 102 single marks, one duplicate and 32 omissions. The balanced control produced 93 single marks, 26 duplicates and 16 omissions. The original pilot won selection by 24 exact classical words. These are development results from the same seed. The worker saved counts only.
+
+Pack with `--tanwin-protected` alongside the original version 11 inputs. The submitted script SHA-256 was `9df3611dddcf9fbf232446fbc988c123f6e93a2f1615be06dc0fe4dc9f9fcb20`. Verify with the same `verify_arabic_tanwin.py` command.

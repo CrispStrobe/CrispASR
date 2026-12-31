@@ -1,3 +1,88 @@
+### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
+
+- PR: https://github.com/CrispStrobe/CrispASR/pull/832 (branch `feat/tiny-voca-tts-20261231`).
+
+- Source `oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0, 4.54M params,
+  24 kHz, voices `arcs_male`/`arcs_female`, 86-symbol Arabic+English IPA
+  inventory), built on Muhammed Nazeem's Tiny-Voca v2 architecture. Verified
+  from the Hugging Face reference code: **not VITS** — a feed-forward
+  transformer (4 encoder / 2 prosody / 5 acoustic rotary+conv+FFN blocks) with
+  a pitch-driven source-filter head (harmonic pulse train + gaussian noise
+  shaped by complex-cepstrum STFT filters). `config.json` from the
+  safetensors metadata: 192 ch, 4 heads, FF 640, hop 256, synth FFT 512/128,
+  noise FFT 256/64, cepstra 80+16/32, `voicing_gate=true`, `pulsed_noise=false`,
+  duration calibration phone +0.008 / pause 0.0. ONNX inputs `tokens, stress,
+  voice, speed, pitch_shift, pitch_range`; outputs `audio, durations`.
+- Landed on branch `feat/tiny-voca-tts-20261231`:
+  - `models/convert-tiny-voca-to-gguf.py` — safetensors/.pt → GGUF (arch
+    `tiny-voca`), bakes the 86 symbols, voices and dizione's 124,926-word
+    English lexicon (`phonemizer/lexicon.tsv`, every phone already in the
+    inventory) and an optional CATT-derived Arabic vowel glossary
+    (`tools/tiny_voca_ar_glossary.tsv`, 19,829 words, from top-20k
+    FrequencyWords AR + curated; `tools/gen_tiny_voca_ar_glossary.py`). Verifies
+    all 184 tensors bit-exact on read-back.
+  - `src/tiny_voca_tts.{h,cpp}` + `src/core/tiny_voca_text.{h,cpp}` — CPU
+    runtime and text front end; CLI adapter, factory/filename/arch-map/caps
+    wiring, session C ABI (open/synthesize/speaker id+name/n_speakers/seed/
+    sample rate/available-backends/free), python binding docstrings.
+  - `tools/reference_backends/tiny_voca_tts.py` — PyTorch reference dumper +
+    per-stage comparator.
+  - `tests/test-tiny-voca-tts.cpp` — params/null guards, front-end tokens
+    against reference `tiny_voca.text.phonemize` (vowelled Arabic MSA rules,
+    article+English assimilation, tanween, punctuation, 5G digits, glossary
+    prefix split), and a model test gated on `CRISPASR_TINY_VOCA_GGUF`.
+  - `tools/tts_asr_roundtrip.py` sanity run and docs (README table, docs/tts.md,
+    docs/architecture.md#tiny-voca, docs/environment-variables.md, feature
+    matrix regenerated).
+- Measured local parity (M1 CPU, tokens from the reference front end, noise
+  pinned to seed 0, 177 frames / 45,312 samples): hidden 1.43e-06, prosody
+  4.77e-06, acoustic 9.06e-06, voicing 4.77e-07, audio max abs 4.77e-05,
+  cos 0.99999999; durations exact.
+- Approximations (documented in docs/tts.md): no neural CATT diacritizer in
+  C++ (CATT-derived word glossary + prefix split + default vowel rule;
+  pre-vowelled input runs the exact reference MSA rules); dizione's
+  sentence-level function-word de-stressing, homograph/morphology and
+  date/money/unit normalizers are not ported (digits become English cardinals
+  inside English names, Arabic cardinals elsewhere).
+- Quantize/diff phase (2026-12-31, same PR): `crispasr-quantize` built and run
+  for q8_0/q6_k/q5_k/q4_k/q4_0 (q6_k falls back to q8_0; q5_k to q5_0; q4_k to
+  q4_0 because every row is 192/640 wide). Measured on the pinned probe +
+  both voices + Moonshine English roundtrip + Jais-ASR: Q8_0 9.40 MB, acoustic
+  cos 0.99998, EN ASR 0/110, Jais equal, waveform cos 0.707 (phase drift);
+  unguarded Q4_0 7.22 MB acoustic cos 0.70, 5 drifted durations, EN ASR 1/110;
+  minimal high-precision set = 44 block matmuls F16 + 8 small matrices F32
+  (13.59 MB, exact durations, waveform cos 0.9993 male/0.9998 female, EN ASR
+  0/110, Jais equal to F32), now a guard in `examples/crispasr-quantize/main.cpp`
+  for arch tiny-voca; runtime dequantises quantized tensors to F32 at load.
+  Evidence + JSON: docs/validation/tiny-voca-20261231.md#quantization,
+  docs/validation/tiny-voca-quant-20261231.json.
+- Published (2026-12-31, follow-up lane `feat/tiny-voca-hf-publish-20261231`,
+  PR https://github.com/CrispStrobe/CrispASR/pull/833):
+  `cstr/tiny-voca-GGUF` revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`
+  (public; uploaded private, read back + SHA-256 checked, then public) with
+  `tiny-voca-f16.gguf` (13,222,624 B, sha256 `1925f109…5b416e`, default),
+  `tiny-voca-q4_0.gguf` (13,589,088 B, sha256 `74e38dc7…bbcd7b`, guard recipe)
+  and `tiny-voca-f32.gguf` (22,239,776 B, sha256 `8cec8315…2bf089`, reference);
+  card `hf_readmes/tiny-voca-GGUF.md` + upstream LICENSE/NOTICE/UPSTREAM.md/
+  manifest.json. All three reproduce byte-for-byte from upstream
+  `model.safetensors` (revision `3b44d63e…09e807`) on merged main `d5bdac3cd`.
+  Registry: `tiny-voca` (F16 default) + aliases `tiny-voca-f16`,
+  `tiny-voca-q4_0`, `tiny-voca-f32` pinned to that revision, published quants
+  allowlisted (`--model-quant f16|q4_0|f32`; q8_0 refused), `CAP_AUTO_DOWNLOAD`
+  added (`src/core/backend_caps_table.h` regenerated). Online smoke: `-m auto`,
+  each alias and `--model-quant q4_0` downloaded with matching SHA-256 and
+  synthesized; `tts_asr_roundtrip.py` on the downloaded F16 read 0/110 English
+  words with both moonshine-tiny and parakeet-tdt-0.6b-v3 q4_k. Evidence:
+  docs/validation/tiny-voca-20261231.md#publication-hugging-face--registry-20261231;
+  regression manifest entry `tiny-voca-f16-en`. Q8_0/Q6_K, Q5_K and unguarded
+  Q4_0/Q4_K stay unpublished (lossy).
+- Open: reuse CrispEmbed Ichkil/crisp-tashkeel instead of the glossary; ggml
+  graph path for GPU (runtime is CPU-only today; quantized files dequantise to
+  F32 at load, so they are a disk-size win only); hosted CI consumer test of
+  the tiny-voca auto-download path (local online smoke only); multi-split
+  sentence parity against the reference tokenizer for arbitrary texts; larger
+  ASR-roundtrip sweep on Kaggle/Colab if desired.
+
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 
 - Source `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`; [request and reported comparison](https://github.com/CrispStrobe/CrispASR/issues/813).
@@ -11,6 +96,7 @@
   Main weights 1,669,272,382 bytes; five weight files together 1,684,548,064
   bytes (not measured runtime memory). Config: 128 mel features, 10 ms hop,
   32-layer width-1280 RoPE Transformer at 80 ms, two-layer CTC timestamp
+- [Combined Arabic ending trial](docs/validation/arabic-prose-trial.md#combining-the-two-training-changes) reduced duplicate endings from 26 to 1 and recovered 18 classical words versus the balanced control. The pilot still led on classical exact words.
   adapter at 40 ms, Start/End Local Heads, Dense Boundary and Adaptive
   Fusion. Reference wheel 0.7.0; full plain-text hybrid is CUDA BF16 with
   both local heads and interval repair. Other device/precision paths may
@@ -233,7 +319,8 @@
   15-file formatter patch from the job log and verified output blob IDs.
   [Log-derived receipt](docs/validation/issue813-hybrid-hosted-f32.json)
   records measured arrays, exact checks and artifact metadata; artifact
-  ZIP download not available this turn. Confirmation run pending.
+  ZIP download not available this turn. Confirmation run 53027731365 passed;
+  combined-tree reference rerun pending.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
@@ -267,10 +354,12 @@
   [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
   receipts from SHA-256 verified artifact 18320418366. The only job failure
   was five-file clang-format; applied its exact patch and blob-verified.
-  Original confirmation run 52944545259 passed; PR #827 broad CI had only
-  a cancelled iOS job (rerun requested). START/END PR #825 merged into main
-  as de1803fb797187e653b51743f26acaa6fd54921d after reference and broad CI.
-  No CUDA BF16, V2, or public dispatch claim.
+  Original confirmation run 52944545259 passed; PR #827 broad CI passed all
+  13 jobs after the iOS rerun and merged as ab0edee9b1abc2c6cef51340b55249efb2f39600.
+  START/END PR #825 merged as de1803fb797187e653b51743f26acaa6fd54921d.
+  Hybrid exact-head reference confirmation 53027731365 passed. Reconciled
+  current main without discarding its unrelated changes; final combined-tree
+  qualification pending. No CUDA BF16, V2, or public dispatch claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and

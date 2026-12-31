@@ -7,11 +7,20 @@ from arabic_tanwin import WEIGHT
 from verify_arabic_mixed import check, read
 
 
-def verify(report, baseline):
+def verify(report, baseline, comparison=None):
     for key in ('books', 'inputs', 'rows', 'torch', 'pilot_sha256', 'replay', 'dev_total'):
         check(report[key] == baseline[key], 'Changed '+key)
-    control = report['comparison']['control']
-    penalty = report['comparison']['penalty']
+    if 'combined' in report['comparison']:
+        check(comparison is not None, 'Expected version 11 control')
+        control = comparison['comparison']['control']
+        penalty = report['comparison']['combined']
+        exposure = penalty['protection']
+        check(exposure['threshold'] == 0.8 and len(exposure['epochs']) == 1, 'Invalid protection settings')
+        first, = exposure['epochs']
+        check(0 < first['protected'] < first['supplied'], 'Invalid protection exposure')
+    else:
+        control = report['comparison']['control']
+        penalty = report['comparison']['penalty']
     check(control['weight'] == 0 and penalty['weight'] == WEIGHT, 'Unexpected loss weights')
     check(control['history'] == baseline['history'][:2], 'Different control trajectory')
     check(control['tanwin'][0] == penalty['tanwin'][0], 'Different initial predictions')
@@ -42,5 +51,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('receipt', type=Path)
     folder = Path(__file__).resolve().parents[2]/'docs/validation'
-    verify(read(parser.parse_args().receipt), read(folder/'arabic-balanced-adapt-20261229.json'))
+    verify(read(parser.parse_args().receipt), read(folder/'arabic-balanced-adapt-20261229.json'),
+           read(folder/'arabic-tanwin-20261230.json'))
     print('Matched control and duplicate tanwīn counts verified')

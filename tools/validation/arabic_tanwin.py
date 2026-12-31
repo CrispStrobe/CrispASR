@@ -45,18 +45,22 @@ class Tanwin:
         )
 
 
-def compare(fit, model, train, dev, classical_dev, mixed, codec, sampling):
+def compare(fit, model, train, dev, classical_dev, mixed, codec, sampling, protected=False):
     import torch
 
     # Both arms start with the same weights and consume the same random draws.
     rng = torch.get_rng_state()
     results = {}
-    for arm, weight in [('control', 0.0), ('penalty', WEIGHT)]:
+    arms = [('combined', WEIGHT)] if protected else [('control', 0.0), ('penalty', WEIGHT)]
+    for arm, weight in arms:
         torch.set_rng_state(rng)
         copies = copy.deepcopy(sampling)
         audit = Tanwin(codec)
+        protection = dict(threshold=0.8, epochs=[]) if protected else None
         history = fit(copy.deepcopy(model), train, dev, mixed, classical_dev, copies,
-                      epochs=1, tanwin=audit, tanwin_weight=weight)
+                      protection=protection, epochs=1, tanwin=audit, tanwin_weight=weight)
         results[arm] = dict(weight=weight, history=history, sampling=copies, tanwin=audit.epochs,
                             selected=mixed.choose(history))
+        if protected:
+            results[arm]['protection'] = protection
     return results
