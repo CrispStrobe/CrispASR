@@ -261,6 +261,35 @@
   retain independent component fixtures and compare full V2 on CUDA BF16
   reference. Qualify CPU/device variants separately; do not inherit full
   V2 scores for the partial port.
+- **NFA04 Original pipeline claim (2026-12-31, Codex):** independently
+  join native SentencePiece, acoustic/CTC inference, START/END feature and
+  head execution, repair and explicit-unit output in a transactional
+  internal CPU provider. Preserve neighbor pools across head batches,
+  original text/CTC/refined timestamps and original head/repair options;
+  test invalid inputs and chunking. Hosted gate must begin with PCM and
+  text plus the verified GGUF only (no upstream logits, hidden, IDs or
+  paths fed into native execution); compare both existing fixtures to the
+  captured Original. No production dispatch, quantization or V2 claim.
+  Implemented original_align_encoded and original_align (generic) plus
+  opt-in gguf_original provider composing the actual weights/tokenizer and
+  ICU cleaner. Full model-independent controls pass: preserved original
+  strings, exact CTC paths, one/multi-batch identical results, real neighbor
+  pools across chunk boundaries, separate START/END/raw controls, invalid
+  paths and transactional failures; invalid text stops before the encoder.
+  Hosted probe accepts only PCM, UTF-8 units and pinned GGUF, uses batch
+  size seven, checks IDs/cuts/CTC paths and repair flags exactly, compares
+  refined/final seconds with existing Original capture and checks physical
+  interval invariants. Hosted run 52941669843 passed all functional steps,
+  including the complete native Original pipeline on both speech fixtures.
+  Exact IDs/cuts/CTC paths/text/repair flags on 35 English and 46 Japanese
+  tokens; 36 positive, bounded, nonoverlapping words. Final interval max
+  error 2.80762 microseconds JFK and 1.11759 microseconds Japanese, from
+  PCM plus text only (implementation parity, not accuracy ground truth).
+  [English](docs/validation/issue813-original-pipeline-jfk.json) and
+  [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
+  receipts from SHA-256 verified artifact 18320418366. The only job failure
+  was five-file clang-format; applied its exact patch and blob-verified.
+  Confirmation run pending. No CUDA BF16, V2, or public dispatch claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
