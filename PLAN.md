@@ -2812,3 +2812,7 @@ model or native build. No threshold/pin/feature waiver. Runtime result pending.
 - Recovered the short-window alignment and parallel VAD state fixes from the
   October validation branches. The 15 model-free timeline tests pass,
   including one- to four-frame DTW windows and offsets beyond available audio.
+
+### Piper catalogue provenance
+
+- Piper catalogue provenance (2026-12-31): exact December Cori/MLS/Thorsten-emotional payloads only; legacy Lessac/Ryan and unpinned M-AILABS held. No deletion. Resolve the original May ONNX revision and weight rights before reinstatement; qualify replacement Thorsten-medium from rdh. HF card write access is pending.

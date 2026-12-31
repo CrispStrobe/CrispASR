@@ -999,6 +999,15 @@ TEST_CASE("registry: bark has entry", "[unit][registry]") {
 TEST_CASE("registry: piper has entry", "[unit][registry]") {
     CrispasrRegistryEntry e;
     REQUIRE(crispasr_registry_lookup("piper", e));
+    CHECK(e.filename == "piper-en_GB-cori-hifitts-20261228-medium-f16.gguf");
+    CHECK(e.url.find("e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-en_GB-cori-medium-f16.gguf") != std::string::npos);
+    CHECK_FALSE(crispasr_registry_lookup("piper", e, "q4_k"));
+    for (const char* held : {"piper-en_US-lessac-medium-f16.gguf", "piper-de_DE-thorsten-medium-f16.gguf",
+                             "piper-de_DE-thorsten-high-f16.gguf", "piper-de_DE-kerstin-low-f16.gguf",
+                             "piper-de_DE-karlsson-low-f16.gguf", "piper-en_US-libritts_r-medium-f16.gguf"}) {
+        CHECK_FALSE(crispasr_registry_lookup_by_filename(held, e));
+        CHECK(crispasr_registry_blocks_default_fallback(held));
+    }
 }
 
 TEST_CASE("resolver: exact unregistered Piper voice wins over backend default (#397)", "[unit][registry]") {
