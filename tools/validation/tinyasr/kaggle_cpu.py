@@ -163,6 +163,12 @@ def main():
                 subprocess.run(['cmake', '--build', build, '--parallel', '4', '--target', 'crispasr-cli'],
                                stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=2700)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            from itertools import islice
+            with log.open(encoding='utf-8', errors='replace') as stream:
+                diagnostics = (line.rstrip() for line in stream
+                               if 'error:' in line or line.startswith(('FAILED:', 'CMake Error')))
+                for line in islice(diagnostics, 20):
+                    print(line[:800], flush=True)
             with log.open('rb') as stream:
                 stream.seek(max(0, log.stat().st_size - 10000))
                 print(stream.read().decode(errors='replace'), flush=True)

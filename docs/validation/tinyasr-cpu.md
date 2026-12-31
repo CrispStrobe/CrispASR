@@ -46,3 +46,9 @@ Kaggle CPU version 15 completed the adapter probe. All three packs matched the d
 | ko | Zapformer | 15 | 8, 8 |
 
 Each pack produced the same live final text after reset and rejected an unavailable language. The script SHA-256 was `e442c969fce1b8dbe5a0fbb5cf64d70547a9b8c13cb46601d47a8fc57aa22095`. The two recognition modes can produce different text. These are three clips on one CPU host. [Adapter receipt](tinyasr-cpu-20261231.json)
+
+## Full CLI, Session and HTTP build
+
+Version 16 reproduced the three adapter controls and stopped at configuration. The archive included both pinned submodules, but the normal tar reader stopped before the final C2PA archive. Version 17 unpacked all sections and reached the full C++ build. C++20 returned `std::u8string` from filesystem paths and rejected its use at the C API boundary. Convert paths to explicit UTF-8 bytes before passing them to TinyASR. The repaired translation unit passes C++17 and C++20 syntax checks with deprecated calls treated as errors.
+
+The full integration worker reuses the recorded adapter evidence, builds the stock CrispASR binary and library, and runs an English pack through CLI transcription, Session transcription and streaming, and HTTP transcription with language validation. That is a separate check from the three-pack adapter probe.

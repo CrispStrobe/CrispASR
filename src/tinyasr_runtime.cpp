@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -19,6 +20,14 @@
 
 namespace crispasr_tinyasr {
 namespace {
+
+std::filesystem::path utf8_path(const char* text) {
+#if defined(__cpp_char8_t)
+    return std::filesystem::path(std::u8string(text, text + std::strlen(text)));
+#else
+    return std::filesystem::u8path(text);
+#endif
+}
 
 struct tinyasr_models;
 struct tinyasr_file;
@@ -69,7 +78,7 @@ struct Runtime {
             return false;
         }
 #ifdef _WIN32
-        library = LoadLibraryW(std::filesystem::u8path(path).c_str());
+        library = LoadLibraryW(utf8_path(path).c_str());
 #else
         library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -117,6 +126,11 @@ struct Runtime {
 };
 
 using Json = nlohmann::json;
+
+std::string utf8_bytes(const std::filesystem::path& path) {
+    const auto text = path.u8string();
+    return {reinterpret_cast<const char*>(text.data()), text.size()};
+}
 
 std::string lower(std::string text) {
     for (char& byte : text) {
@@ -172,13 +186,13 @@ Model::~Model() = default;
 bool Model::matches(const char* path) {
     if (!path)
         return false;
-    std::ifstream input(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream input(utf8_path(path), std::ios::binary);
     char magic[4];
     if (!input.read(magic, sizeof(magic)))
         return false;
     if (magic[0] == 'T' && magic[1] == 'Z' && magic[2] == 'F' && magic[3] >= '1' && magic[3] <= '7')
         return true;
-    const std::string name = lower(std::filesystem::u8path(path).filename().u8string());
+    const std::string name = lower(utf8_bytes(utf8_path(path).filename()));
     constexpr char suffix[] = ".tzf.gz";
     return static_cast<unsigned char>(magic[0]) == 0x1f && static_cast<unsigned char>(magic[1]) == 0x8b &&
            name.size() >= sizeof(suffix) - 1 &&
@@ -190,8 +204,8 @@ std::shared_ptr<Model> Model::load(const char* path, int threads, std::string& e
         error = "missing TinyASR pack path";
         return {};
     }
-    const auto pack = std::filesystem::u8path(path);
-    if (lower(pack.extension().u8string()) == ".gz") {
+    const auto pack = utf8_path(path);
+    if (lower(utf8_bytes(pack.extension())) == ".gz") {
         error = "decompress the TinyASR pack to .tzf before loading";
         return {};
     }
@@ -199,7 +213,7 @@ std::shared_ptr<Model> Model::load(const char* path, int threads, std::string& e
     if (!state->runtime.open(error))
         return {};
     const char* vad = crispasr_env::get("CRISPASR_TINYASR_VAD");
-    const auto companion = (pack.parent_path() / "silero_vad.onnx").u8string();
+    const auto companion = utf8_bytes(pack.parent_path() / "silero_vad.onnx");
     char detail[512] = {};
     state->models = state->runtime.load_file(path, vad && *vad ? vad : companion.c_str(), detail, sizeof(detail));
     if (!state->models) {
