@@ -47,6 +47,7 @@
 #include "core/mel.h"
 #include "core/bpe.h"
 #include "core/gpu_backend_pref.h"
+#include "core/loop_guard.h"
 #include "core/ngram_loop_fix.h"
 #include "core/crispasr_env.h"
 #include "core/ggml_cpu_backend.h"
@@ -234,6 +235,7 @@ struct moss_diarize_context {
     // length of the recording. --max-new-tokens / the session setter override it.
     int max_new_tokens = 0;
     int window_seconds = 300;
+    bool looped = false; // see moss_diarize_last_looped
     std::string hotwords;
     std::string ask_override; // custom system instruction (set_ask)
     std::string language;     // language hint
@@ -1564,6 +1566,11 @@ static bool moss_diarize_decode_window(struct moss_diarize_context* ctx, const f
         sp.top_k = ctx->top_k;
         sp.top_p = ctx->top_p;
         std::mt19937_64 rng(ctx->seed != 0 ? ctx->seed : (uint64_t)std::random_device{}());
+        // Stop at the first repetition loop, without the guard's ban: a banned
+        // MOSS closes the line and goes on, often into the next loop, and the
+        // halves decoded instead hold more of the speech in less time.
+        const bool guard_on = !crispasr_env::truthy("CRISPASR_LOOP_GUARD_OFF");
+        core_loop_guard::Guard guard;
         for (int step = 0; step < max_new; step++) {
             core_sampling::apply_repetition_penalty(logits, vocab, generated, ctx->repetition_penalty);
             // NaN-robust argmax (see canary_qwen note): seed -inf, skip non-finite,
@@ -1595,6 +1602,12 @@ static bool moss_diarize_decode_window(struct moss_diarize_context* ctx, const f
             if (best_id == (int)hp.im_end_id)
                 break;
             generated.push_back(best_id);
+            if (guard_on && (!guard.accept(best_id, (int32_t)hp.im_end_id) || guard.ban >= 0)) {
+                ctx->looped = true;
+                fprintf(stderr, "moss_diarize: repetition loop in %.1f s of audio, stopped after %zu tokens\n",
+                        n_samples / (double)hp.sample_rate, generated.size());
+                break;
+            }
             float* next_emb = moss_diarize_embed_tokens(ctx, &best_id, 1);
             if (!next_emb)
                 break;
@@ -1646,6 +1659,7 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
     if (!ctx || !samples || n_samples <= 0)
         return nullptr;
     moss_diarize_bench_stage _b_total("total");
+    ctx->looped = false;
     const size_t sr = ctx->model.hparams.sample_rate;
     std::vector<std::pair<size_t, size_t>> windows = {{0, (size_t)n_samples}};
     if (ctx->window_seconds > 0)
@@ -1666,6 +1680,10 @@ static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* sa
 
 extern "C" char* moss_diarize_transcribe(struct moss_diarize_context* ctx, const float* samples, int n_samples) {
     return moss_diarize_impl(ctx, samples, n_samples);
+}
+
+extern "C" bool moss_diarize_last_looped(const struct moss_diarize_context* ctx) {
+    return ctx && ctx->looped;
 }
 
 extern "C" int moss_diarize_transcribe_segments(struct moss_diarize_context* ctx, const float* samples, int n_samples,

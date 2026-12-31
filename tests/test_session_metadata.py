@@ -86,6 +86,8 @@ extern "C" void moss_diarize_set_max_new_tokens(moss_diarize_context*, int) {}
 extern "C" void moss_diarize_set_beam_size(moss_diarize_context*, int) {}
 extern "C" void moss_diarize_set_sampling(moss_diarize_context*, float, int, float, uint64_t) {}
 extern "C" char* moss_diarize_transcribe(moss_diarize_context*, const float*, int) { return strdup(transcript.c_str()); }
+static bool moss_looped = false;
+extern "C" bool moss_diarize_last_looped(const moss_diarize_context*) { return moss_looped; }
 static crispasr_session_result* cohere_package() {
     crispasr_session session; auto* s = &session;
     auto* r = new crispasr_session_result;
@@ -119,6 +121,12 @@ extern "C" crispasr_session_result* inject_cohere(const char* text) {
 }
 extern "C" crispasr_session_result* inject_moss(const char* text) {
     transcript = text; return moss_package();
+}
+extern "C" int moss_looped_flag(const char* text, int looped) {
+    moss_looped = looped != 0;
+    transcript = text; auto* r = moss_package();
+    moss_looped = false;
+    const int flag = r->looped; delete r; return flag;
 }
 extern "C" crispasr_session_result* inject_untimed() {
     auto* r = new crispasr_session_result; crispasr_session_seg seg;
@@ -294,6 +302,13 @@ extern "C" crispasr_session_result* inject_remapped() {
                          [('Hello', .12, .87, '(Speaker 1) '), ('世界', 1., 2., '(Speaker 2) ')])
         self.assertEqual(segs[0].words, [])
         self.assertEqual(segs[0].tokens, [])
+
+    def test_moss_loop_reaches_the_result(self):
+        # transcribe_piece decodes a looped result again in halves; a loop can leave no complete segment
+        for text in ('[0.12][S01] Hello [0.87]', '[0.12][S01] a, a, a, a,'):
+            for looped in (0, 1):
+                with self.subTest(text=text, looped=looped):
+                    self.assertEqual(self.fixture.moss_looped_flag(text.encode(), looped), looped)
 
     def test_moss_more_than_cli_fixed_capacity_and_plain_text_fallback(self):
         raw = '[0][S01] hello[1]' * 300

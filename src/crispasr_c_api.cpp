@@ -9239,6 +9239,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             // Language hint not auto-injected — model auto-detects language.
             // Only inject when explicitly set by the caller (not LID-resolved).
             text = moss_diarize_transcribe(s->moss_diarize_ctx, pcm, n_samples);
+            r->looped = moss_diarize_last_looped(s->moss_diarize_ctx);
             if (text) {
                 const auto native = moss_diarize_parse_output(text);
                 if (!native.empty()) {
