@@ -230,6 +230,7 @@ void OggOpusWriter::write_page(const uint8_t* body, size_t len, int htype,
 void OggOpusWriter::begin(int channels, int pre_skip,
                           uint32_t input_sample_rate) {
     out_.clear();
+    pending_.clear();
     pageno_ = 0;
     granule_ = 0;
     pre_skip_ = pre_skip;
@@ -265,19 +266,31 @@ void OggOpusWriter::add_packet(const uint8_t* data, size_t len,
     // carry the EOS flag. Granule = decoded samples INCLUDING pre-skip
     // (RFC 7845 section 4).
     if (!pending_.empty()) {
-        write_page(pending_.data(), pending_.size(), 0,
-                   granule_ + pre_skip_);
+        write_page(pending_.data(), pending_.size(), 0, granule_);
     }
     pending_.assign(data, data + len);
     granule_ += static_cast<uint64_t>(samples48);
     pending_samples_ = samples48;
 }
 
-const std::vector<uint8_t>& OggOpusWriter::finish() {
+std::vector<uint8_t> OggOpusWriter::drain() {
+    std::vector<uint8_t> pages;
+    pages.swap(out_);
+    return pages;
+}
+
+const std::vector<uint8_t>& OggOpusWriter::finish(int64_t audible_samples) {
     if (open_) {
-        if (!pending_.empty())
-            write_page(pending_.data(), pending_.size(), 0x04 /*EOS*/,
-                       granule_ + pre_skip_);
+        if (!pending_.empty()) {
+            const uint64_t end = audible_samples == -1 ? granule_ :
+                static_cast<uint64_t>(audible_samples) + pre_skip_;
+            if (audible_samples < -1 || end > granule_ ||
+                end < granule_ - pending_samples_) {
+                out_.clear();
+            } else {
+                write_page(pending_.data(), pending_.size(), 0x04 /*EOS*/, end);
+            }
+        }
         pending_.clear();
         open_ = false;
     }

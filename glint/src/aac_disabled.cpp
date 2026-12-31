@@ -10,6 +10,7 @@
 
 extern "C" {
 
+int glint_version(void) { return GLINT_VERSION_CODE; }
 int glint_has_aac(void) { return 0; }
 
 glint_aac_t glint_aac_create(const struct glint_aac_config*) { return nullptr; }
