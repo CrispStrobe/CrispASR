@@ -8455,6 +8455,19 @@ set_tests_properties(nemotron-fa-acoustic-controls PROPERTIES LABELS "unit;align
 # Actual checkpoint probe is opt-in via the issue813 reference workflow.
 add_executable(test-nemotron-fa-acoustic-reference test-nemotron-fa-acoustic-reference.cpp)
 target_link_libraries(test-nemotron-fa-acoustic-reference PRIVATE nemotron-fa-gguf)
+add_executable(test-nemotron-fa-tokenizer test-nemotron-fa-tokenizer.cpp)
+target_link_libraries(test-nemotron-fa-tokenizer PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-tokenizer-controls COMMAND test-nemotron-fa-tokenizer)
+set_tests_properties(nemotron-fa-tokenizer-controls PROPERTIES LABELS "unit;alignment;nemotron")
+if (CRISPASR_NEMOTRON_FA_TOKENIZER)
+    add_executable(test-nemotron-fa-unicode test-nemotron-fa-unicode.cpp)
+    target_link_libraries(test-nemotron-fa-unicode PRIVATE nemotron-fa-tokenizer-gguf)
+    add_test(NAME nemotron-fa-unicode-controls COMMAND test-nemotron-fa-unicode)
+    set_tests_properties(nemotron-fa-unicode-controls PROPERTIES LABELS "unit;alignment;nemotron")
+    add_executable(test-nemotron-fa-tokenizer-reference test-nemotron-fa-tokenizer-reference.cpp)
+    target_link_libraries(test-nemotron-fa-tokenizer-reference PRIVATE nemotron-fa-tokenizer-gguf)
+endif()
+
 
 add_test(NAME qwen3-ultra-boundary-reference COMMAND test-qwen3-ultra-boundary)
 set_tests_properties(qwen3-ultra-boundary-reference PROPERTIES LABELS "unit;qwen3-asr;alignment")

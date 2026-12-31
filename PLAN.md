@@ -82,6 +82,29 @@
   matched. Only formatting failed; applied the runner's exact diff.
   Tokenizer IDs remain supplied by the reference capture, and NFA02 stays
   open until exact native text processing and broader audio parity.
+- **NFA02 tokenizer follow-up claim (2026-12-30, Codex):** while PR #821
+  completes its formatting-only rerun, port exact SentencePiece protobuf loading
+  and source-reviewed Unicode cleaning / explicit-unit cuts in an opt-in native
+  C++ target. Use pinned-model English/Japanese IDs and multilingual normalization
+  controls; no approximation, no runtime dispatch, no paid compute.
+  Implemented opt-in native SentencePiece/ICU from the GGUF protobuf, exact
+  source-reviewed unit filtering/cuts and joined-transcript agreement. Local
+  generic and ICU tests pass, including ASan/UBSan and 149251 assigned scalars
+  plus 10000 combined units against the pinned Python source. Real model
+  token IDs and joined native CTC gate passed [run 52850983592](https://github.com/CrispStrobe/CrispASR/actions/runs/52850983592):
+  26/26 tokenizer controls (17 accepted, 9 rejected), zero differences among
+  144762 assigned Unicode scalars and 10000 combined units (Python Unicode
+  14.0, ICU Unicode 17.0; does not qualify subsequently added characters);
+  exact native IDs/cuts and CTC paths on JFK (35 tokens, 22 words) and FLEURS
+  Japanese (46 tokens, 14 words), 82/82 acoustic stage gates. English/Japanese
+  log-probability MAE 5.24e-6 / 6.07e-6 and 276/276 / 240/240 frame argmax.
+  Hosted build/controls and parity passed; only exact clang-format diff
+  required repair. Downloaded and SHA256-verified artifact 18281719978
+  before retaining [tokenizer](docs/validation/issue813-tokenizer-probe.json),
+  [Unicode sweep](docs/validation/issue813-unicode-sweep.json),
+  [English](docs/validation/issue813-tokenizer-acoustic-jfk.json) and
+  [Japanese](docs/validation/issue813-tokenizer-acoustic-japanese.json) receipts.
+  No START/END inference, full V2 CUDA or production dispatch.
 - [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
   acoustic preprocessing + full-attention encoder, CTC timestamp adapter
   and tokenizer/blank handling, monotonic CTC alignment of explicit units;

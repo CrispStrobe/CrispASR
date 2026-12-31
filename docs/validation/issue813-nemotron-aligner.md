@@ -321,3 +321,34 @@ The raw source and activation artifact SHA-256 is
 `6116cde435227f611ab21034f189324930ff87a489931ecc1f76e243a4ab9b06`.
 These are Original acoustic-base and coarse-alignment parity results with
 **reference tokenizer IDs**, not full Ultra V2 or independent timing accuracy.
+
+## Native tokenizer follow-up
+
+The optional `CRISPASR_NEMOTRON_FA_TOKENIZER=ON` target loads only the exact
+632302-byte SentencePiece protobuf from the reference GGUF with the shared
+CPU backend/filtered loader. It uses native libsentencepiece for the model,
+ICU NFKC and Unicode L/N/M categories, Python-compatible whitespace rejection,
+curly apostrophe folding, boundary trimming and exact wordwise/full-transcript
+ID agreement. The standalone spacing token stays in the coarse DP but not the
+word start. Failure is transactional and preserves the original units. The
+option is OFF by default and fails configure explicitly if its dependencies
+are absent; no approximate fallback or runtime dispatch is enabled.
+
+Local strict and ASan/UBSan controls pass for explicit-unit IDs/cuts and
+Unicode cleaning (LeakSanitizer disabled in sandbox). Actual ICU 76 linked
+against its matching public headers passes an exhaustive sweep of 149251
+assigned non-private Unicode 15.0 Python scalars and 10000 seeded combined
+units against the pinned companion's `clean_word`, with zero mismatches.
+The tokenizer/GGUF translation unit also compiles against SentencePiece
+0.1.99 and available ggml headers in static and dynamic-backend modes. Native
+SentencePiece linkage/model parity still requires the hosted gate; the
+local header check is not a real checkpoint result.
+
+Hosted controls will record the reference Python Unicode and ICU versions,
+compare every assigned non-private reference Unicode scalar and combined units,
+compare multilingual, punctuation, whitespace, invalid UTF-8, repetition and
+normalization cases against actual checkpoint SentencePiece, and then use
+**native tokenizer IDs and cuts** with native acoustic log-probabilities for
+English/Japanese coarse CTC parity. No claim is made for UCD additions absent
+from the reference Unicode version, untested audio/window combinations, full
+refinement, CUDA Hybrid, or production dispatch.
