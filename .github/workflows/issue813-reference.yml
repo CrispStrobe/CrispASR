@@ -5,6 +5,8 @@ on:
       - codex/issue813-nemotron-aligner-groundwork
       - codex/issue813-nemotron-native-base
       - codex/issue813-nemotron-native-tokenizer
+      - codex/issue813-nemotron-local-features
+      - codex/issue813-nemotron-local-heads
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
@@ -14,6 +16,8 @@ on:
       - 'tools/ci-heavy/issue813_acoustic_probe.py'
       - 'tools/ci-heavy/issue813_tokenizer_probe.py'
       - 'tools/ci-heavy/issue813_unicode_sweep.py'
+      - 'tools/ci-heavy/issue813_local_features_probe.py'
+      - 'tools/ci-heavy/issue813_local_heads_probe.py'
       - 'tests/test-nemotron-fa-*'
       - 'tools/ci-heavy/issue813_japanese_fixture.py'
   workflow_dispatch:
@@ -137,6 +141,7 @@ jobs:
             --reference reference/japanese --frontend-probe /tmp/nemotron-fa-frontend \
             --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-native-probe.json
       - name: Build native GGUF acoustic base
+        id: build_native
         if: github.event_name == 'push' || inputs.capture_original
         run: |
           sudo apt-get update
@@ -145,10 +150,32 @@ jobs:
             -DGGML_NATIVE=OFF -DGGML_OPENBLAS=ON -DCRISPASR_BUILD_TESTS=ON \
             -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_OPUS=OFF -DCRISPASR_NEMOTRON_FA_TOKENIZER=ON
           cmake --build /tmp/nemotron-native-build --target test-nemotron-fa-acoustic test-nemotron-fa-acoustic-reference \
-            test-nemotron-fa-tokenizer test-nemotron-fa-unicode test-nemotron-fa-tokenizer-reference -j 4
-          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode)-controls$' --output-on-failure
+            test-nemotron-fa-tokenizer test-nemotron-fa-unicode test-nemotron-fa-tokenizer-reference \
+            test-nemotron-fa-features test-nemotron-fa-features-reference \
+            test-nemotron-fa-heads test-nemotron-fa-heads-reference -j 4
+          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode|features|heads)-controls$' --output-on-failure
+      - name: Native local START/END feature parity on English and Japanese speech
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          features=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-features-reference -print -quit)
+          test -x "$features"
+          python tools/ci-heavy/issue813_local_features_probe.py --model model --audio samples/jfk.wav \
+            --reference reference/original --probe "$features" --output reference/local-features-probe.json
+          python tools/ci-heavy/issue813_local_features_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
+            --reference reference/japanese --probe "$features" --output reference/japanese-local-features-probe.json
+      - name: Native Original local-head logits and interval parity on English and Japanese speech
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          heads=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-heads-reference -print -quit)
+          test -x "$heads"
+          python tools/ci-heavy/issue813_local_heads_probe.py --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/original --probe "$heads" \
+            --output reference/local-heads-probe.json
+          python tools/ci-heavy/issue813_local_heads_probe.py --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/japanese --probe "$heads" \
+            --output reference/japanese-local-heads-probe.json
       - name: Native acoustic base parity on English and Japanese speech
-        if: github.event_name == 'push' || inputs.capture_original
+        if: always() && steps.build_native.outcome == 'success'
         run: |
           probe=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-acoustic-reference -print -quit)
           tokenizer=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-tokenizer-reference -print -quit)

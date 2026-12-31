@@ -1,0 +1,80 @@
+{
+  "scope": "exact JFK PCM and captured Original logp, hidden, paths; pinned acoustic.py and independent NumPy local_features equations, not upstream PyTorch execution",
+  "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+  "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+  "measurements": {
+    "timeline.f32": {
+      "shape": [
+        1181,
+        91
+      ],
+      "mae": 1.1525009025773472e-07,
+      "max_abs": 0.00390625,
+      "passes": true
+    },
+    "audio_features.f32": {
+      "shape": [
+        22,
+        49,
+        91
+      ],
+      "mae": 8.169589277586461e-08,
+      "max_abs": 2.86102294921875e-06,
+      "passes": true
+    },
+    "context.f32": {
+      "shape": [
+        22,
+        4,
+        1280
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "passes": true
+    },
+    "curves.f32": {
+      "shape": [
+        22,
+        49,
+        2
+      ],
+      "mae": 1.2635714943958773e-08,
+      "max_abs": 1.1920928955078125e-07,
+      "passes": true
+    },
+    "mask.u8": {
+      "shape": [
+        22,
+        4
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "passes": true
+    },
+    "activity_mask.u8": {
+      "shape": [
+        22,
+        49
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "passes": true
+    },
+    "centers.i32": {
+      "shape": [
+        22
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "passes": true
+    },
+    "peak_rel.i32": {
+      "shape": [
+        22
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "passes": true
+    }
+  }
+}

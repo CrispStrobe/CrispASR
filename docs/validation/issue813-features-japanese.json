@@ -1,0 +1,231 @@
+{
+  "schema": 1,
+  "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+  "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+  "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+  "scope": "raw START and END features, exact START preparation on native raw inputs, single-window repair from captured Original START predictions and CTC path",
+  "measurements": {
+    "timeline": {
+      "shape": [
+        1041,
+        91
+      ],
+      "mae": 1.6084502998175876e-07,
+      "max_abs": 0.0078125,
+      "atol": 0.0002,
+      "rtol": 2e-05,
+      "passes": true
+    },
+    "features": {
+      "shape": [
+        14,
+        49,
+        91
+      ],
+      "mae": 8.1139528676994e-08,
+      "max_abs": 1.3113021850585938e-06,
+      "atol": 0.0002,
+      "rtol": 2e-05,
+      "passes": true
+    },
+    "context": {
+      "shape": [
+        14,
+        4,
+        1280
+      ],
+      "mae": 9.501361221607243e-10,
+      "max_abs": 4.76837158203125e-07,
+      "atol": 5e-05,
+      "rtol": 0,
+      "passes": true
+    },
+    "ctc_curves": {
+      "shape": [
+        14,
+        49,
+        2
+      ],
+      "mae": 5.21493208188906e-10,
+      "max_abs": 5.960464477539063e-08,
+      "atol": 1e-06,
+      "rtol": 0,
+      "passes": true
+    },
+    "mask": {
+      "shape": [
+        14,
+        4
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "activity_mask": {
+      "shape": [
+        14,
+        49
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "centers_ms": {
+      "shape": [
+        14
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "peak_rel_ms": {
+      "shape": [
+        14
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "repaired": {
+      "shape": [
+        14,
+        2
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 1e-12,
+      "rtol": 0,
+      "passes": true
+    },
+    "end_audio": {
+      "shape": [
+        14,
+        77,
+        98
+      ],
+      "mae": 2.8908625089938518e-08,
+      "max_abs": 0.0009765625,
+      "atol": 2e-05,
+      "rtol": 0.001,
+      "passes": true
+    },
+    "end_context": {
+      "shape": [
+        14,
+        4,
+        1280
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 5e-05,
+      "rtol": 0.001,
+      "passes": true
+    },
+    "end_flux": {
+      "shape": [
+        14,
+        77
+      ],
+      "mae": 9.948736772024122e-08,
+      "max_abs": 1.3113021850585938e-06,
+      "atol": 0.0002,
+      "rtol": 2e-05,
+      "passes": true
+    },
+    "end_valid": {
+      "shape": [
+        14,
+        61
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "end_centers": {
+      "shape": [
+        14
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "end_lower": {
+      "shape": [
+        14
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 1e-09,
+      "rtol": 0,
+      "passes": true
+    },
+    "end_upper": {
+      "shape": [
+        14
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 1e-09,
+      "rtol": 0,
+      "passes": true
+    },
+    "end_base": {
+      "shape": [
+        14
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 1e-09,
+      "rtol": 0,
+      "passes": true
+    },
+    "prepared_features": {
+      "shape": [
+        14,
+        49,
+        91
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "prepared_context": {
+      "shape": [
+        14,
+        4,
+        1280
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    },
+    "prepared_ctc_curves": {
+      "shape": [
+        14,
+        49,
+        2
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "atol": 0,
+      "rtol": 0,
+      "passes": true
+    }
+  }
+}
