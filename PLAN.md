@@ -1,3 +1,53 @@
+### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
+
+- Source `oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0, 4.54M params,
+  24 kHz, voices `arcs_male`/`arcs_female`, 86-symbol Arabic+English IPA
+  inventory), built on Muhammed Nazeem's Tiny-Voca v2 architecture. Verified
+  from the Hugging Face reference code: **not VITS** — a feed-forward
+  transformer (4 encoder / 2 prosody / 5 acoustic rotary+conv+FFN blocks) with
+  a pitch-driven source-filter head (harmonic pulse train + gaussian noise
+  shaped by complex-cepstrum STFT filters). `config.json` from the
+  safetensors metadata: 192 ch, 4 heads, FF 640, hop 256, synth FFT 512/128,
+  noise FFT 256/64, cepstra 80+16/32, `voicing_gate=true`, `pulsed_noise=false`,
+  duration calibration phone +0.008 / pause 0.0. ONNX inputs `tokens, stress,
+  voice, speed, pitch_shift, pitch_range`; outputs `audio, durations`.
+- Landed on branch `feat/tiny-voca-tts-20261231`:
+  - `models/convert-tiny-voca-to-gguf.py` — safetensors/.pt → GGUF (arch
+    `tiny-voca`), bakes the 86 symbols, voices and dizione's 124,926-word
+    English lexicon (`phonemizer/lexicon.tsv`, every phone already in the
+    inventory) and an optional CATT-derived Arabic vowel glossary
+    (`tools/tiny_voca_ar_glossary.tsv`, 19,829 words, from top-20k
+    FrequencyWords AR + curated; `tools/gen_tiny_voca_ar_glossary.py`). Verifies
+    all 184 tensors bit-exact on read-back.
+  - `src/tiny_voca_tts.{h,cpp}` + `src/core/tiny_voca_text.{h,cpp}` — CPU
+    runtime and text front end; CLI adapter, factory/filename/arch-map/caps
+    wiring, session C ABI (open/synthesize/speaker id+name/n_speakers/seed/
+    sample rate/available-backends/free), python binding docstrings.
+  - `tools/reference_backends/tiny_voca_tts.py` — PyTorch reference dumper +
+    per-stage comparator.
+  - `tests/test-tiny-voca-tts.cpp` — params/null guards, front-end tokens
+    against reference `tiny_voca.text.phonemize` (vowelled Arabic MSA rules,
+    article+English assimilation, tanween, punctuation, 5G digits, glossary
+    prefix split), and a model test gated on `CRISPASR_TINY_VOCA_GGUF`.
+  - `tools/tts_asr_roundtrip.py` sanity run and docs (README table, docs/tts.md,
+    docs/architecture.md#tiny-voca, docs/environment-variables.md, feature
+    matrix regenerated).
+- Measured local parity (M1 CPU, tokens from the reference front end, noise
+  pinned to seed 0, 177 frames / 45,312 samples): hidden 1.43e-06, prosody
+  4.77e-06, acoustic 9.06e-06, voicing 4.77e-07, audio max abs 4.77e-05,
+  cos 0.99999999; durations exact.
+- Approximations (documented in docs/tts.md): no neural CATT diacritizer in
+  C++ (CATT-derived word glossary + prefix split + default vowel rule;
+  pre-vowelled input runs the exact reference MSA rules); dizione's
+  sentence-level function-word de-stressing, homograph/morphology and
+  date/money/unit normalizers are not ported (digits become English cardinals
+  inside English names, Arabic cardinals elsewhere).
+- Open: publish the GGUF on HF and add a registry row + AUTO_DOWNLOAD cap
+  (`-m auto` today unavailable); reuse CrispEmbed Ichkil/crisp-tashkeel instead
+  of the glossary; ggml graph path for GPU (runtime is CPU-only today);
+  multi-split sentence parity against the reference tokenizer for arbitrary
+  texts; larger ASR-roundtrip sweep on Kaggle/Colab if desired.
+
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 
 - Source `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`; [request and reported comparison](https://github.com/CrispStrobe/CrispASR/issues/813).
