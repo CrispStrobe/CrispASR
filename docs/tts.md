@@ -2334,6 +2334,12 @@ test text was `أرسلت لك الـ link على الـ email.` (`arcs_male`), 
 the model from the approximated vowelizer. The GGUF round-trips all 184
 tensors bit-for-bit (`convert-tiny-voca-to-gguf.py --verify`, default on).
 
+Round-trip: `tools/tts_asr_roundtrip.py` with Moonshine-tiny reads the six
+built-in English sentences back with 0/110 word errors (37.4 s audio in 3.4 s
+synthesis on the M1 CPU); a Jais-ASR Q4_K pass on Arabic reads `مرحبا، كيف حالك
+اليوم؟` back word for word and the mixed sentence above as `اجتماع الفريق سيكون
+غدا على زوم فلا تنس مراجعة السلايدز` (loanwords written in Arabic script).
+
 Front-end check: 9 test sentences (see `tests/test-tiny-voca-tts.cpp` for the
 diacritised reference cases). English runs match the reference tokens and
 stress exactly for lexicon words, digits and letter-spelled fallbacks; the
