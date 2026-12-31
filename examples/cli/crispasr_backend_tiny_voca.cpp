@@ -25,7 +25,7 @@ public:
 
     const char* name() const override { return "tiny-voca"; }
 
-    uint32_t capabilities() const override { return CAP_TTS; }
+    uint32_t capabilities() const override { return CAP_TTS | CAP_AUTO_DOWNLOAD; }
 
     std::vector<crispasr_segment> transcribe(const float* /*samples*/, int /*n_samples*/, int64_t /*t_offset_cs*/,
                                              const whisper_params& /*params*/) override {
