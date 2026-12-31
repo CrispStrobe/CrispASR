@@ -1,0 +1,54 @@
+{
+  "source": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "fixtures": {
+    "en-ru-uk": {
+      "language": "en",
+      "direct_api_match": true,
+      "words": 22,
+      "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "live": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "partials": [
+        20,
+        23
+      ]
+    },
+    "ar": {
+      "language": "ar",
+      "direct_api_match": true,
+      "words": 14,
+      "transcript": "العاصفة شبه الاستوائية جيري. تغادر الحافلات المحطة الداخلية بين المناطق عبر النهر في خلال.",
+      "live": "العاصفة شبه الاستوائية جيري. تغادر الحافلات المحطة الداخلية بين المناطق عبر النهر في خلال.",
+      "partials": [
+        13,
+        14
+      ]
+    },
+    "ko": {
+      "language": "ko",
+      "direct_api_match": true,
+      "words": 15,
+      "transcript": "내일 오전에 회의 자료를 보내주세요.",
+      "live": "내일 오전에 회의 자료를 보내주세요.",
+      "partials": [
+        8,
+        8
+      ]
+    }
+  },
+  "fixtures_reused": true,
+  "surfaces": {
+    "cli": true,
+    "session": true,
+    "http": true,
+    "stream": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+    "partials": 19
+  },
+  "surface_source": "33a6ee392616d33129b4cf80b3f242726046017267047e02817328d5c8633aa9",
+  "surface_overlays": {
+    "src/tinyasr_runtime.cpp": "f84b6ea5be797067fed625e66030d56b52fab1569dab206598a2acfe55902877",
+    "examples/cli/crispasr_backend_tinyasr.cpp": "8ea61c6d0232f699653cc3b51d067875edacc4ff51b936e282909956dbd145a2",
+    "examples/cli/crispasr_server.cpp": "d6a8aa87aab5e72705396722c39636b9751e21fa419624e08be783a9d2de76b5",
+    "tools/validation/tinyasr/surfaces.py": "79143e55a8d82f8c2ce9658b1e9e399d440159ba5173e7d104e9d0215dfc0495"
+  }
+}

@@ -1,6 +1,6 @@
 ### TinyASR CPU backend (2026-12-31)
 
-- In progress, integrate the upstream TinyASR C API for Zipformer and Zapformer packs. Verify recorded and live PCM, word timing, error handling and CrispASR dispatch.
+- Draft PR #824 integrates TinyASR Zipformer and Zapformer on CPU. Three packs matched the direct API and the Linux CLI, Session and HTTP smoke passed for English. Qualify HTTP streaming and other platforms before release. [Evidence](docs/validation/tinyasr-cpu.md)
 
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 

@@ -29,7 +29,7 @@ Use `-bs N` to set beam width. The upstream default is four. The CLI prompt supp
 
 A Session can open a TZF path through the existing automatic or explicit backend calls, transcribe PCM with a pack language and read results through the normal segment and word getters. The Session stream opens a TinyASR live decoder and publishes cumulative text with the standard stream feed and flush calls. The provider handles partial replacement and final text.
 
-Use the same model and runtime environment for `crispasr --server`. Send a pack language using the `language` form field in transcription requests, or pass a default language when the server starts. Recorded transcription goes through the same adapter as the CLI.
+Use the same model and runtime environment for `crispasr --server`. Send a pack language using the `language` form field in transcription requests, or pass a default language when the server starts. Recorded transcription goes through the same adapter as the CLI. Recorded streaming responses use the upstream live session.
 
 ## Qualification
 
@@ -52,3 +52,8 @@ Each pack produced the same live final text after reset and rejected an unavaila
 Version 16 reproduced the three adapter controls and stopped at configuration. The archive included both pinned submodules, but the normal tar reader stopped before the final C2PA archive. Version 17 unpacked all sections and reached the full C++ build. C++20 returned `std::u8string` from filesystem paths and rejected its use at the C API boundary. Convert paths to explicit UTF-8 bytes before passing them to TinyASR. The repaired translation unit passes C++17 and C++20 syntax checks with deprecated calls treated as errors.
 
 The full integration worker reuses the recorded adapter evidence, builds the stock CrispASR binary and library, and runs an English pack through CLI transcription, Session transcription and streaming, and HTTP transcription with language validation. That is a separate check from the three-pack adapter probe.
+
+
+Version 18 completed a Linux CPU build of the stock CLI and shared library. With `en-ru-uk.tzf` and language `en`, the CLI and Python Session returned the direct upstream transcript. Session returned word timings and 19 live partials before the final transcript. The OpenAI-compatible HTTP endpoint returned the same recorded text and responded with HTTP 400 for an unsupported language. This run used the three-pack adapter results from version 15. HTTP streaming, the paragraph companion and execution on macOS, Windows and mobile remain to be qualified.
+
+The submitted script SHA-256 was `84fbb5d88aeaa53063056f094a83483e0385f6c18e0a6b43ecf78092b39db98d`. The [full build receipt](tinyasr-surfaces-20261231.json) pins the source archive and each overlay. All four overlay hashes matched the files at draft PR #824 head `6ce0e20c95`. The Linux build used CPU-only Release configuration with optimization disabled for bounded functional validation. [Draft PR](https://github.com/CrispStrobe/CrispASR/pull/824)
