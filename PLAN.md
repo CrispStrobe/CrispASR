@@ -283,6 +283,16 @@
   routing, wrong bundle, cache/thread/offset and existing Qwen/CTC paths;
   actual C ABI and CLI parity on both pinned PCM/text fixtures. No Hybrid
   production dispatch, quantization, registry publication or CUDA claim.
+- **NFA04 Original CPU shared dispatch implementation (2026-12-31):**
+  architecture-first opt-in shared runtime, unchanged public ABI, explicit
+  text units and physical centisecond conversion. Standalone model-free
+  controls passed with g++ strict warnings; added hosted actual checkpoint
+  CLI/ABI, cache/thread/offset, segment grouping and wrong-bundle probes.
+  See [integration notes](docs/validation/issue813-nemotron-original-dispatch.md).
+  Hosted enabled build + both fixtures and broad CI pending; no deployment claim.
+  Original pipeline PR #827 merged as ab0edee9b1abc2c6cef51340b55249efb2f39600
+  after all 13 broad CI jobs passed. Hybrid #834 exact-head reference
+  confirmation 53027731365 passed; broad PR checks pending.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and

@@ -3053,6 +3053,8 @@ if (CRISPASR_NEMOTRON_FA_TOKENIZER)
                 nemotron_fa_hybrid_pipeline_gguf.h nemotron_fa_hybrid_pipeline_gguf.cpp)
     set_target_properties(nemotron-fa-original-gguf PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_link_libraries(nemotron-fa-original-gguf PUBLIC nemotron-fa-gguf nemotron-fa-tokenizer-gguf)
+    target_link_libraries(crispasr-lib PUBLIC nemotron-fa-original-gguf)
+    target_compile_definitions(crispasr-lib PRIVATE CRISPASR_HAVE_NEMOTRON_FA=1)
 endif()
 
 
