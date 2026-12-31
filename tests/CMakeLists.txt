@@ -5,6 +5,12 @@ add_executable(test-spec-decode test-spec-decode.cpp)
 add_test(NAME spec-decode COMMAND test-spec-decode)
 set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-sortformer-cache test-sortformer-cache.cpp)
+target_include_directories(test-sortformer-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-sortformer-cache PRIVATE Catch2::Catch2WithMain)
+add_test(NAME sortformer-cache COMMAND test-sortformer-cache)
+set_tests_properties(sortformer-cache PROPERTIES LABELS "unit;mtsidon")
+
 add_executable(test-spec-ctc test-spec-ctc.cpp)
 add_test(NAME spec-ctc COMMAND test-spec-ctc)
 set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")

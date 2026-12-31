@@ -1,3 +1,17 @@
+## 2026-12-31 — MT-Sidon follows Sidon's refreshed speaker cache (#27)
+
+Upstream Sidon PR #27 keeps a full streaming Sortformer speaker cache from being held by old,
+near-certain frames. After the first compression, clear recent frames get half a bit in log
+space and the strongest old examples of an active channel get a retention bonus. The ranking is
+now in the native cache (`src/core/sortformer_cache.h`) and is on by default for MT-Sidon,
+including its long-file diarization. `--mtsidon-no-refresh-cache` (alias
+`--no-refresh-cache`; `CRISPASR_MTSIDON_REFRESH_CACHE=0`) restores the previous rule. Inputs
+handled in one pass and the 30 s restoration windows are unchanged.
+
+`tests/test-sortformer-cache.cpp` checks the saturation and history rules model-free. The
+model-free MT-Sidon planner tests and a native build of the MT-Sidon, CLI and server targets
+were also run locally.
+
 ## 2026-12-28 — Zonos gets the phonemes of the original: every word alone, all marks between them
 
 The original's call of phonemizer lists the space among the punctuation marks, so espeak-ng sees one word at a time and reads its full form ("mˈɪt", "ˈaɪ hˈæv

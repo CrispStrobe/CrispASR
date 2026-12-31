@@ -160,6 +160,7 @@ int crispasr_run_separate(const whisper_params& params) {
             mp.diarizer_path = diarizer.c_str();
             mp.batch_speakers = params.mtsidon_batch_speakers;
             mp.match_input_level = params.mtsidon_match_input_level;
+            mp.refresh_cache = params.mtsidon_refresh_cache;
             auto* ctx = mt_sidon_init_from_file(model.c_str(), mp);
             if (!ctx) {
                 rc = 2;
