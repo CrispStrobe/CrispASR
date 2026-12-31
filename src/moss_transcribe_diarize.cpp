@@ -1656,10 +1656,11 @@ static bool moss_diarize_decode_window(struct moss_diarize_context* ctx, const f
 }
 
 static char* moss_diarize_impl(struct moss_diarize_context* ctx, const float* samples, int n_samples) {
+    if (ctx)
+        ctx->looped = false; // also when there is nothing to decode
     if (!ctx || !samples || n_samples <= 0)
         return nullptr;
     moss_diarize_bench_stage _b_total("total");
-    ctx->looped = false;
     const size_t sr = ctx->model.hparams.sample_rate;
     std::vector<std::pair<size_t, size_t>> windows = {{0, (size_t)n_samples}};
     if (ctx->window_seconds > 0)

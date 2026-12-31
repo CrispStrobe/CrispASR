@@ -9225,7 +9225,13 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
             }
             // #292: forward the session's max_new_tokens (crispasr_session_set_max_new_tokens).
             // <= 0: the limit follows the length of the recording, as in the CLI adapter.
-            moss_diarize_set_max_new_tokens(s->moss_diarize_ctx, s->max_new_tokens);
+            // A limit per second is taken from this call's own length: transcribe_piece decodes a looped piece again
+            // in halves, and s->max_new_tokens then still holds the whole piece's limit.
+            int max_new = s->max_new_tokens;
+            if (s->max_new_tokens_per_second > 0.0f)
+                max_new = core_session::compute_piece_max_tokens(s->max_new_tokens_per_second, s->max_new_tokens_min,
+                                                                 n_samples, 16000, max_new);
+            moss_diarize_set_max_new_tokens(s->moss_diarize_ctx, max_new);
             // #564: beam width and sampling, matching the CLI adapter.
             moss_diarize_set_beam_size(s->moss_diarize_ctx, s->beam_size);
             {
