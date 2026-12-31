@@ -168,9 +168,9 @@ bool make_start_features(const local_timeline& timeline, size_t audio_samples, c
         timeline.rows != int((audio_samples + hop - 1) / hop) + 2 * margin + 1 ||
         timeline.values.size() != elements(timeline.rows, local_channels) || frames <= 0 || frames > 3000 ||
         vocab <= 1 || vocab > 30000 || blank < 0 || blank >= vocab || log_probs.size() != elements(frames, vocab) ||
-        hidden.size() < elements(frames, local_context_width) || hidden.size() % local_context_width ||
-        ids.empty() || ids.size() != token_spans.size() || ids.size() > size_t(frames) || cuts.empty() ||
-        cuts.size() > ids.size() || !finite(timeline.values) || !finite(log_probs) || !finite(hidden)) {
+        hidden.size() < elements(frames, local_context_width) || hidden.size() % local_context_width || ids.empty() ||
+        ids.size() != token_spans.size() || ids.size() > size_t(frames) || cuts.empty() || cuts.size() > ids.size() ||
+        !finite(timeline.values) || !finite(log_probs) || !finite(hidden)) {
         error = "invalid local-head feature dimensions or input";
         return false;
     }
@@ -265,13 +265,12 @@ bool make_start_features(const local_timeline& timeline, size_t audio_samples, c
     return true;
 }
 
-bool prepare_start_features(const start_features& raw, const std::vector<float>& mean,
-                            const std::vector<float>& stddev, start_features& output, std::string& error) {
+bool prepare_start_features(const start_features& raw, const std::vector<float>& mean, const std::vector<float>& stddev,
+                            start_features& output, std::string& error) {
     output = {};
     error.clear();
-    if (!valid_start(raw) || mean.size() != local_channels || stddev.size() != local_channels ||
-        !finite(mean) || !finite(stddev) ||
-        std::any_of(stddev.begin(), stddev.end(), [](float v) { return v <= 0.0f; })) {
+    if (!valid_start(raw) || mean.size() != local_channels || stddev.size() != local_channels || !finite(mean) ||
+        !finite(stddev) || std::any_of(stddev.begin(), stddev.end(), [](float v) { return v <= 0.0f; })) {
         error = "invalid START normalizer or batch";
         return false;
     }
@@ -332,8 +331,8 @@ bool repair_local_intervals(const std::vector<local_interval>& raw, double durat
         const double latest_end = duration - minimum * (result.size() - i - 1);
         const double latest_start = std::max(cursor, latest_end - minimum);
         const double start = std::min(std::max(result[i].start, cursor), latest_start);
-        const double end = std::min(duration, std::min(std::max(result[i].end, start + minimum),
-                                                     std::max(start, latest_end)));
+        const double end =
+            std::min(duration, std::min(std::max(result[i].end, start + minimum), std::max(start, latest_end)));
         if (!(0.0 <= start && start < end && end <= duration)) {
             error = "word intervals cannot fit in audio duration";
             return false;
@@ -346,20 +345,20 @@ bool repair_local_intervals(const std::vector<local_interval>& raw, double durat
 }
 
 bool make_end_features(const local_timeline& timeline, size_t audio_samples, const std::vector<float>& log_probs,
-                       int frames, int vocab, int blank, const std::vector<float>& hidden,
-                       const std::vector<int>& ids, const std::vector<word_cut>& cuts,
-                       const std::vector<ctc_label_span>& token_spans, const start_features& shared_start,
-                       const std::vector<local_interval>& repaired, end_features& output, std::string& error) {
+                       int frames, int vocab, int blank, const std::vector<float>& hidden, const std::vector<int>& ids,
+                       const std::vector<word_cut>& cuts, const std::vector<ctc_label_span>& token_spans,
+                       const start_features& shared_start, const std::vector<local_interval>& repaired,
+                       end_features& output, std::string& error) {
     output = {};
     error.clear();
     if (audio_samples == 0 || audio_samples > 16000u * 120u || timeline.origin != -margin ||
         timeline.rows != int((audio_samples + hop - 1) / hop) + 2 * margin + 1 ||
         timeline.values.size() != elements(timeline.rows, local_channels) || frames <= 0 || frames > 3000 ||
         vocab <= 1 || vocab > 30000 || blank < 0 || blank >= vocab || log_probs.size() != elements(frames, vocab) ||
-        hidden.size() < elements(frames, local_context_width) || hidden.size() % local_context_width ||
-        ids.empty() || ids.size() != token_spans.size() || ids.size() > size_t(frames) || cuts.empty() ||
-        cuts.size() > ids.size() || repaired.size() != cuts.size() || !valid_start(shared_start) ||
-        size_t(shared_start.words) != cuts.size() || !finite(timeline.values) || !finite(log_probs) || !finite(hidden)) {
+        hidden.size() < elements(frames, local_context_width) || hidden.size() % local_context_width || ids.empty() ||
+        ids.size() != token_spans.size() || ids.size() > size_t(frames) || cuts.empty() || cuts.size() > ids.size() ||
+        repaired.size() != cuts.size() || !valid_start(shared_start) || size_t(shared_start.words) != cuts.size() ||
+        !finite(timeline.values) || !finite(log_probs) || !finite(hidden)) {
         error = "invalid END feature dimensions or input";
         return false;
     }

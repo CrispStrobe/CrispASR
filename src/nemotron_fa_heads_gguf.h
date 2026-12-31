@@ -14,8 +14,8 @@ public:
     ~gguf_local_heads() override;
     bool load(const char* path, int threads, std::string& error);
     const float* get(const std::string& name, std::initializer_list<int> shape) const override;
-    bool project(const std::string& weight, const std::string& bias, const std::vector<float>& input,
-                 int rows, int in, int out, int kernel, std::vector<float>& output) const override;
+    bool project(const std::string& weight, const std::string& bias, const std::vector<float>& input, int rows, int in,
+                 int out, int kernel, std::vector<float>& output) const override;
 
 private:
     struct impl;

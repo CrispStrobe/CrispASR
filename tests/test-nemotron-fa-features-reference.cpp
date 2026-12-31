@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
         return 9;
     nemotron_fa::start_features out;
     if (!nemotron_fa::make_start_features(timeline, audio.size(), logp, frames, vocab, blank, hidden, ids, cuts, spans,
-                                         out, error)) {
+                                          out, error)) {
         std::cerr << error << '\n';
         return 10;
     }
@@ -85,10 +85,11 @@ int main(int argc, char** argv) {
     nemotron_fa::start_features prepared;
     nemotron_fa::end_features end;
     const auto mid = normalizer.begin() + nemotron_fa::local_channels;
-    if (!nemotron_fa::prepare_start_features(out, {normalizer.begin(), mid}, {mid, normalizer.end()}, prepared, error) ||
+    if (!nemotron_fa::prepare_start_features(out, {normalizer.begin(), mid}, {mid, normalizer.end()}, prepared,
+                                             error) ||
         !nemotron_fa::repair_local_intervals(raw, double(audio.size()) / 16000, repaired, error) ||
         !nemotron_fa::make_end_features(timeline, audio.size(), logp, frames, vocab, blank, hidden, ids, cuts, spans,
-                                      out, repaired, end, error)) {
+                                        out, repaired, end, error)) {
         std::cerr << error << '\n';
         return 14;
     }
@@ -97,7 +98,8 @@ int main(int argc, char** argv) {
         fixed.push_back(interval.start);
         fixed.push_back(interval.end);
     }
-    if (!write(dir + "/prepared_audio.f32", prepared.audio) || !write(dir + "/prepared_context.f32", prepared.context) ||
+    if (!write(dir + "/prepared_audio.f32", prepared.audio) ||
+        !write(dir + "/prepared_context.f32", prepared.context) ||
         !write(dir + "/prepared_curves.f32", prepared.curves) || !write(dir + "/repaired.f64", fixed) ||
         !write(dir + "/end_audio.f32", end.audio) || !write(dir + "/end_context.f32", end.context) ||
         !write(dir + "/end_flux.f32", end.flux) || !write(dir + "/end_valid.u8", end.candidate_valid) ||

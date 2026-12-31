@@ -29,10 +29,9 @@ int main(int argc, char** argv) {
     std::vector<float> audio, logp, hidden;
     std::ifstream spec(argv[3]);
     int frames, vocab, blank, tokens, words;
-    if (!read_f32(argv[2], audio, 16000u * 30u) ||
-        !(spec >> frames >> vocab >> blank >> tokens >> words) || frames <= 0 || frames > 750 ||
-        vocab != 23863 || blank != 23862 || tokens <= 0 || tokens > frames || words <= 0 || words > 64 ||
-        words > tokens)
+    if (!read_f32(argv[2], audio, 16000u * 30u) || !(spec >> frames >> vocab >> blank >> tokens >> words) ||
+        frames <= 0 || frames > 750 || vocab != 23863 || blank != 23862 || tokens <= 0 || tokens > frames ||
+        words <= 0 || words > 64 || words > tokens)
         return 2;
     std::vector<int> ids(tokens);
     std::vector<nemotron_fa::word_cut> cuts(words);
@@ -67,7 +66,7 @@ int main(int argc, char** argv) {
     std::vector<double> refined;
     if (!mean || !stddev || !nemotron_fa::make_local_timeline(audio, timeline, error) ||
         !nemotron_fa::make_start_features(timeline, audio.size(), logp, frames, vocab, blank, hidden, ids, cuts, spans,
-                                        raw, error) ||
+                                          raw, error) ||
         !nemotron_fa::prepare_start_features(raw, {mean, mean + 91}, {stddev, stddev + 91}, prepared, error) ||
         !nemotron_fa::start_head_forward(weights, prepared, start, error) ||
         !nemotron_fa::decode_start_logits(prepared, start, refined, error)) {
@@ -84,9 +83,9 @@ int main(int argc, char** argv) {
     if (!nemotron_fa::repair_local_intervals(source_raw, duration, fixed_source, error) ||
         !nemotron_fa::repair_local_intervals(native_raw, duration, fixed_native, error) ||
         !nemotron_fa::make_end_features(timeline, audio.size(), logp, frames, vocab, blank, hidden, ids, cuts, spans,
-                                      raw, fixed_source, end_source, error) ||
+                                        raw, fixed_source, end_source, error) ||
         !nemotron_fa::make_end_features(timeline, audio.size(), logp, frames, vocab, blank, hidden, ids, cuts, spans,
-                                      raw, fixed_native, end_native, error) ||
+                                        raw, fixed_native, end_native, error) ||
         !nemotron_fa::end_head_forward(weights, end_source, source_logits, error) ||
         !nemotron_fa::end_head_forward(weights, end_native, native_logits, error) ||
         !nemotron_fa::decode_end_logits(end_source, source_logits, ends_source, error) ||

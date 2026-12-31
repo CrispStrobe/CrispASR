@@ -13,8 +13,8 @@ class local_head_weights {
 public:
     virtual ~local_head_weights() = default;
     virtual const float* get(const std::string& name, std::initializer_list<int> shape) const = 0;
-    virtual bool project(const std::string& weight, const std::string& bias, const std::vector<float>& input,
-                         int rows, int in, int out, int kernel, std::vector<float>& output) const = 0;
+    virtual bool project(const std::string& weight, const std::string& bias, const std::vector<float>& input, int rows,
+                         int in, int out, int kernel, std::vector<float>& output) const = 0;
 };
 
 struct start_logits {
@@ -38,11 +38,10 @@ bool decode_end_logits(const end_features& batch, const std::vector<float>& logi
 
 namespace head_detail {
 bool convolution(const local_head_weights& weights, const std::string& prefix, const std::vector<float>& input,
-                 int words, int frames, int in, int out, int kernel, int dilation,
-                 std::vector<float>& output);
+                 int words, int frames, int in, int out, int kernel, int dilation, std::vector<float>& output);
 bool attention(const local_head_weights& weights, const std::string& prefix, const std::vector<float>& query,
-               const std::vector<float>& values, const std::vector<uint8_t>& valid,
-               int words, int frames, std::vector<float>& output);
+               const std::vector<float>& values, const std::vector<uint8_t>& valid, int words, int frames,
+               std::vector<float>& output);
 } // namespace head_detail
 
 } // namespace nemotron_fa

@@ -25,8 +25,8 @@ bool finite(const std::vector<float>& x) {
 bool mask(const std::vector<uint8_t>& x) {
     return std::all_of(x.begin(), x.end(), [](uint8_t v) { return v <= 1; });
 }
-bool projected(const local_head_weights& w, const std::string& name, const std::vector<float>& x,
-               int rows, int in, int out, bool bias, std::vector<float>& y) {
+bool projected(const local_head_weights& w, const std::string& name, const std::vector<float>& x, int rows, int in,
+               int out, bool bias, std::vector<float>& y) {
     return w.project(name + ".weight", bias ? name + ".bias" : "", x, rows, in, out, 1, y) &&
            y.size() == elements(rows, out) && finite(y);
 }
@@ -46,19 +46,19 @@ bool valid_start(const start_features& x) {
            x.context.size() == elements(x.words * 4, local_context_width) &&
            x.curves.size() == elements(x.words * local_start_frames, 2) &&
            x.audio_valid.size() == elements(x.words, local_start_frames) &&
-           x.context_valid.size() == elements(x.words, 4) &&
-           x.peak_rel_ms.size() == size_t(x.words) && x.centers_ms.size() == size_t(x.words) &&
-           finite(x.audio) && finite(x.context) && finite(x.curves) && mask(x.audio_valid) && mask(x.context_valid);
+           x.context_valid.size() == elements(x.words, 4) && x.peak_rel_ms.size() == size_t(x.words) &&
+           x.centers_ms.size() == size_t(x.words) && finite(x.audio) && finite(x.context) && finite(x.curves) &&
+           mask(x.audio_valid) && mask(x.context_valid);
 }
 bool valid_end(const end_features& x) {
     return x.words > 0 && x.words <= max_batch &&
            x.audio.size() == elements(x.words * local_end_frames, local_end_channels) &&
            x.context.size() == elements(x.words * 4, local_context_width) &&
            x.flux.size() == elements(x.words, local_end_frames) &&
-           x.candidate_valid.size() == elements(x.words, local_end_offsets) &&
-           x.centers_ms.size() == size_t(x.words) && x.lower_ms.size() == size_t(x.words) &&
-           x.upper_ms.size() == size_t(x.words) && x.base_ms.size() == size_t(x.words) &&
-           finite(x.audio) && finite(x.context) && finite(x.flux) && mask(x.candidate_valid);
+           x.candidate_valid.size() == elements(x.words, local_end_offsets) && x.centers_ms.size() == size_t(x.words) &&
+           x.lower_ms.size() == size_t(x.words) && x.upper_ms.size() == size_t(x.words) &&
+           x.base_ms.size() == size_t(x.words) && finite(x.audio) && finite(x.context) && finite(x.flux) &&
+           mask(x.candidate_valid);
 }
 
 bool norm(const local_head_weights& weights, const std::string& prefix, std::vector<float>& x, int rows) {
@@ -106,13 +106,11 @@ bool expectation(const float* logits, const uint8_t* valid, int count, int first
 
 namespace head_detail {
 bool convolution(const local_head_weights& weights, const std::string& prefix, const std::vector<float>& input,
-                 int words, int frames, int in, int out, int kernel, int dilation,
-                 std::vector<float>& output) {
+                 int words, int frames, int in, int out, int kernel, int dilation, std::vector<float>& output) {
     output.clear();
-    if (words <= 0 || words > max_batch || frames <= 0 || frames > local_end_frames ||
-        in <= 0 || in > start_width || out <= 0 || out > start_width ||
-        kernel <= 0 || kernel > 5 || kernel % 2 == 0 || dilation <= 0 || dilation > 2 ||
-        input.size() != elements(words * frames, in) || !finite(input))
+    if (words <= 0 || words > max_batch || frames <= 0 || frames > local_end_frames || in <= 0 || in > start_width ||
+        out <= 0 || out > start_width || kernel <= 0 || kernel > 5 || kernel % 2 == 0 || dilation <= 0 ||
+        dilation > 2 || input.size() != elements(words * frames, in) || !finite(input))
         return false;
     const int width = in * kernel;
     std::vector<float> patches(elements(words * frames, width), 0.0f);
@@ -134,8 +132,8 @@ bool convolution(const local_head_weights& weights, const std::string& prefix, c
 }
 
 bool attention(const local_head_weights& weights, const std::string& prefix, const std::vector<float>& query,
-               const std::vector<float>& values, const std::vector<uint8_t>& valid,
-               int words, int frames, std::vector<float>& output) {
+               const std::vector<float>& values, const std::vector<uint8_t>& valid, int words, int frames,
+               std::vector<float>& output) {
     output.clear();
     if (words <= 0 || words > max_batch || frames <= 0 || frames > local_start_frames ||
         query.size() != elements(words, start_width) || values.size() != elements(words * frames, start_width) ||
@@ -144,8 +142,8 @@ bool attention(const local_head_weights& weights, const std::string& prefix, con
     std::vector<float> qp, kv;
     if (!weights.project(prefix + ".in_proj_weight", prefix + ".in_proj_bias", query, words, start_width,
                          3 * start_width, 1, qp) ||
-        !weights.project(prefix + ".in_proj_weight", prefix + ".in_proj_bias", values, words * frames,
-                         start_width, 3 * start_width, 1, kv) ||
+        !weights.project(prefix + ".in_proj_weight", prefix + ".in_proj_bias", values, words * frames, start_width,
+                         3 * start_width, 1, kv) ||
         qp.size() != elements(words, 3 * start_width) || kv.size() != elements(words * frames, 3 * start_width) ||
         !finite(qp) || !finite(kv))
         return false;
@@ -164,8 +162,8 @@ bool attention(const local_head_weights& weights, const std::string& prefix, con
             for (int t = 0; t < frames; ++t) {
                 if (!allowed[t])
                     continue;
-                const auto* k = kv.data() + elements(w * frames + t, 3 * start_width) +
-                                start_width + h * attention_width;
+                const auto* k =
+                    kv.data() + elements(w * frames + t, 3 * start_width) + start_width + h * attention_width;
                 float dot = 0.0f;
                 for (int c = 0; c < attention_width; ++c)
                     dot += q[c] * k[c];
@@ -183,8 +181,8 @@ bool attention(const local_head_weights& weights, const std::string& prefix, con
                 if (!allowed[t])
                     continue;
                 const float p = scores[t] / denominator;
-                const auto* v = kv.data() + elements(w * frames + t, 3 * start_width) +
-                                2 * start_width + h * attention_width;
+                const auto* v =
+                    kv.data() + elements(w * frames + t, 3 * start_width) + 2 * start_width + h * attention_width;
                 for (int c = 0; c < attention_width; ++c)
                     target[c] += p * v[c];
             }
@@ -213,8 +211,8 @@ bool start_head_forward(const local_head_weights& weights, const start_features&
             return false;
         }
     zero_mask(context, local_context_width, prepared.context_valid);
-    if (!projected(weights, "start.context_projection", context, words * 4, local_context_width,
-                   start_width, true, projected_context)) {
+    if (!projected(weights, "start.context_projection", context, words * 4, local_context_width, start_width, true,
+                   projected_context)) {
         error = "START context projection failed";
         return false;
     }
@@ -330,8 +328,8 @@ bool end_head_forward(const local_head_weights& weights, const end_features& fea
             p[c] *= p[97];
     }
     for (int layer = 0; layer < 3; ++layer) {
-        if (!head_detail::convolution(weights, "end.net." + std::to_string(layer * 2), x, words,
-                                      local_end_frames, width, end_width, 5, layer == 2 ? 2 : 1, temp)) {
+        if (!head_detail::convolution(weights, "end.net." + std::to_string(layer * 2), x, words, local_end_frames,
+                                      width, end_width, 5, layer == 2 ? 2 : 1, temp)) {
             error = "END audio convolution failed";
             return false;
         }
@@ -340,8 +338,8 @@ bool end_head_forward(const local_head_weights& weights, const end_features& fea
         width = end_width;
     }
     std::vector<float> context;
-    if (!projected(weights, "end.context.0", features.context, words * 4, local_context_width, end_context_width,
-                   true, context)) {
+    if (!projected(weights, "end.context.0", features.context, words * 4, local_context_width, end_context_width, true,
+                   context)) {
         error = "END context projection failed";
         return false;
     }
@@ -390,8 +388,7 @@ bool decode_start_logits(const start_features& batch, const start_logits& logits
         for (int t = 6; t <= 26; ++t)
             valid[t] = batch.audio_valid[elements(w, local_start_frames) + t + 8];
         float shift = 0.0f;
-        if (!expectation(logits.offsets.data() + elements(w, start_offsets), valid, start_offsets, -16, 0.01f,
-                         shift)) {
+        if (!expectation(logits.offsets.data() + elements(w, start_offsets), valid, start_offsets, -16, 0.01f, shift)) {
             error = "empty physical START offset mask";
             return false;
         }
@@ -420,8 +417,8 @@ bool decode_end_logits(const end_features& batch, const std::vector<float>& logi
         float shift = 0.0f;
         double value = batch.base_ms[w];
         if (std::any_of(valid, valid + local_end_offsets, [](uint8_t b) { return b != 0; })) {
-            if (!expectation(logits.data() + elements(w, local_end_offsets), valid, local_end_offsets, -12,
-                             10.0f, shift)) {
+            if (!expectation(logits.data() + elements(w, local_end_offsets), valid, local_end_offsets, -12, 10.0f,
+                             shift)) {
                 error = "invalid END offset expectation";
                 return false;
             }

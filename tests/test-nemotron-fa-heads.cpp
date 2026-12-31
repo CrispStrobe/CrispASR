@@ -24,8 +24,8 @@ public:
             return zeros.data();
         return nullptr;
     }
-    bool project(const std::string& weight, const std::string&, const std::vector<float>& input,
-                 int rows, int in, int out, int kernel, std::vector<float>& output) const override {
+    bool project(const std::string& weight, const std::string&, const std::vector<float>& input, int rows, int in,
+                 int out, int kernel, std::vector<float>& output) const override {
         if (reject || input.size() != size_t(rows) * in * kernel)
             return false;
         output.assign(size_t(rows) * out, 0.0f);
@@ -121,7 +121,7 @@ int main() {
         return 10;
     if (!decode_end_logits(e, result, times, error) || times != std::vector<double>({0.18}))
         return 11;
-    e.candidate_valid[2] = 1; // 100 ms absolute
+    e.candidate_valid[2] = 1;  // 100 ms absolute
     e.candidate_valid[22] = 1; // 300 ms absolute
     if (!decode_end_logits(e, result, times, error) || std::abs(times[0] - 0.20) > 1e-8)
         return 12;

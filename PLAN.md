@@ -123,8 +123,8 @@
   feature max abs 2.87e-6, curves 1.20e-7, context and integer/mask outputs
   exact; full timeline includes high-dynamic-range spectral flux (combined
   per-element tolerance). Direct upstream local_features PyTorch comparison
-  on JFK and pinned FLEURS Japanese is queued, not yet qualified. No network
-  heads, precision preparation, final intervals or production dispatch.
+  on matching JFK and pinned FLEURS Japanese passed (see joint gate below).
+  No production dispatch.
   [Local receipt](docs/validation/issue813-local-start-features-numpy.json).
 - **NFA03 END and preparation follow-up claim (2026-12-30, Codex):** while
   the raw START hosted gate runs, port single-window repair, numerically
@@ -139,8 +139,8 @@
   JFK capture plus independent NumPy END equations passed all 12 arrays;
   END audio max absolute 9.77e-4 (one half bin), flux 2.87e-6,
   repair, context, bounds, masks and separately isolated START rounding exact.
-  The local normalizer was synthetic; hosted direct pinned PyTorch feature
-  and real checkpoint normalizer gate is pending.
+  The local normalizer was synthetic; direct pinned PyTorch feature and
+  real checkpoint normalizer gate passed on both fixtures (see below).
   [Local receipt](docs/validation/issue813-local-end-features-numpy.json).
 - **NFA03 head inference follow-up claim (2026-12-30, Codex):** port the
   pinned Original START attention/conv scorer and END dilated-convolution
@@ -155,9 +155,21 @@
   convolution views. Strict compilation, synthetic convolution/attention
   padding and mask tests, complete zero-weight head and decode controls,
   ASan/UBSan, and GGML header compile pass locally. Actual pinned weights
-  and logits (both reference fixtures) await hosted gate. Native-head final
-  intervals use the captured upstream CTC path/states, not native acoustic
-  inputs; integration and V2 hybrid remain separate.
+  and logits now pass [run 52855099785](https://github.com/CrispStrobe/CrispASR/actions/runs/52855099785):
+  40/40 complete START/END feature/preparation comparisons and 12/12 head
+  logits/timestamp comparisons across both fixtures; all 36 intervals
+  nonoverlapping, positive and duration-bounded. Maximum final endpoint
+  error 8.86e-7 s JFK, 8.14e-7 s Japanese. START normalization is exact
+  using native raw arrays; END acoustic features differ by at most one half
+  bin (9.77e-4); candidates, repair and bounds exact. Head windows receive
+  captured upstream CTC path/states, not native acoustic inputs. Downloaded
+  and SHA256-verified artifact 18286746017; retained [English features](docs/validation/issue813-features-jfk.json),
+  [Japanese features](docs/validation/issue813-features-japanese.json),
+  [English heads](docs/validation/issue813-heads-jfk.json),
+  [Japanese heads](docs/validation/issue813-heads-japanese.json).
+  Hosted numerical and build/controls passed; only exact clang-format
+  patch required. Original native pipeline integration and V2 hybrid remain
+  separate. Tokenizer PR #822 merged 2026-12-31.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16

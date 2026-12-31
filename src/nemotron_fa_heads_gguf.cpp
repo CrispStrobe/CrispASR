@@ -86,7 +86,8 @@ bool gguf_local_heads::load(const char* path, int threads, std::string& error) {
     }
     core_cpu_backend::set_n_threads(model->cpu, threads);
     if (!core_gguf::load_weights_filtered(path, model->cpu, include_heads, nullptr, "nemotron-fa-heads",
-                                          model->weights) || model->weights.tensors.size() != 50) {
+                                          model->weights) ||
+        model->weights.tensors.size() != 50) {
         error = "cannot load the exact 50 local-head weights";
         return false;
     }
@@ -102,14 +103,13 @@ bool gguf_local_heads::load(const char* path, int threads, std::string& error) {
                linear(name + ".out_proj", 256, 256, true);
     };
     if (!tensor("start.normalizer.mean", {91}) || !tensor("start.normalizer.std", {91}) ||
-        !linear("start.context_projection", 256, 1280, true) ||
-        !attention("start.context_attention") || !linear("start.peak_projection", 256, 1, false) ||
-        !tensor("start.query_norm.weight", {256}) || !tensor("start.query_norm.bias", {256}) ||
-        !linear("start.activity_query", 256, 256, false) || !linear("start.offset_query", 256, 256, false) ||
-        !tensor("start.activity_bias", {1}) || !tensor("start.offset_bias", {33}) ||
-        !tensor("end.mean", {91}) || !tensor("end.std", {91}) || !tensor("end.bias", {61}) ||
-        !linear("end.context.0", 96, 1280, true) || !linear("end.score.0", 128, 512, true) ||
-        !linear("end.score.3", 1, 128, true)) {
+        !linear("start.context_projection", 256, 1280, true) || !attention("start.context_attention") ||
+        !linear("start.peak_projection", 256, 1, false) || !tensor("start.query_norm.weight", {256}) ||
+        !tensor("start.query_norm.bias", {256}) || !linear("start.activity_query", 256, 256, false) ||
+        !linear("start.offset_query", 256, 256, false) || !tensor("start.activity_bias", {1}) ||
+        !tensor("start.offset_bias", {33}) || !tensor("end.mean", {91}) || !tensor("end.std", {91}) ||
+        !tensor("end.bias", {61}) || !linear("end.context.0", 96, 1280, true) ||
+        !linear("end.score.0", 128, 512, true) || !linear("end.score.3", 1, 128, true)) {
         error = "invalid local-head weight dimensions";
         return false;
     }
@@ -165,7 +165,7 @@ bool gguf_local_heads::project(const std::string& weight, const std::string& bia
         (kernel != 1 && kernel != 5) || input.size() != size_t(rows) * in * kernel)
         return false;
     auto* w = kernel == 1 ? find_tensor(data_->weights.tensors, weight, {out, in})
-                         : find_tensor(data_->weights.tensors, weight, {out, in, kernel});
+                          : find_tensor(data_->weights.tensors, weight, {out, in, kernel});
     auto* b = bias.empty() ? nullptr : find_tensor(data_->weights.tensors, bias, {out});
     if (!w || (!bias.empty() && !b))
         return false;
