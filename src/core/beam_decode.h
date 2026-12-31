@@ -105,6 +105,7 @@
 
 #pragma once
 
+#include "repetition_guard.h"
 #include "thread_object.h"
 #include <algorithm>
 #include <cmath>
@@ -159,6 +160,8 @@ struct Config {
     // gets its words back by copying and each step decodes one word per beam. core_kv_slots::keep_words() sets them.
     std::function<void(int, std::vector<uint8_t>&)> save_word;
     std::function<void(int, const std::vector<uint8_t>&)> load_word;
+    // HF only: if set, stop when every possible winner loops and report the step instead of a transcript.
+    int* repetition_step = nullptr;
 };
 
 inline Semantics resolve_semantics(const Config& cfg) {
@@ -256,6 +259,7 @@ template <typename State> struct HfBeam {
     float score = 0.0f;
     State state{}; // e.g. the KV snapshot right BEFORE feeding tokens.back()
     State child{}; // the state after feeding it: inherited by this beam's children
+    core_repetition::State repetition;
 };
 
 // Batched form: `expand_batch(running, logits)` fills logits[b] (V floats) for every running beam whose
@@ -275,6 +279,8 @@ inline Result hf_search_batch(const float* prefill_logits, const Config& cfg, St
     const float NEG = -1.0e9f;
     auto lp_div = [&](int len) { return (float)std::pow((double)len, (double)cfg.length_penalty); };
     const int max_len = cfg.max_new_tokens;
+    if (cfg.repetition_step)
+        *cfg.repetition_step = 0;
 
     std::vector<HfBeam<State>> running(1);
     running[0].child = seed_child;
@@ -339,6 +345,11 @@ inline Result hf_search_batch(const float* prefill_logits, const Config& cfg, St
             h.probs = par.probs;
             h.probs.push_back(c.prob);
             h.state = par.child;
+            if (cfg.repetition_step) {
+                h.repetition = par.repetition;
+                if (!is_eos(c.tok))
+                    h.repetition.advance(h.tokens.data(), h.tokens.size());
+            }
             return h;
         };
         // 2. finished: only the top-B candidates may finish
@@ -411,6 +422,16 @@ inline Result hf_search_batch(const float* prefill_logits, const Config& cfg, St
                             std::all_of(fin_done.begin(), fin_done.end(), [](bool d) { return d; }));
         if (!heur_unsat || !open || all_hit)
             break;
+        // A finished winner can still beat every looping continuation. Only fin[0] can win
+        // among the old finishes; the remaining slots are sorted behind it.
+        if (cfg.repetition_step && cur + 1 >= (int)core_repetition::min_repeats &&
+            (!fin_done[0] || fin[0].repetition.looping) && running[0].score > 0.5f * NEG &&
+            std::all_of(running.begin(), running.end(), [&](const HfBeam<State>& h) {
+                return h.score <= 0.5f * NEG || h.repetition.looping;
+            })) {
+            *cfg.repetition_step = cur + 1;
+            return result;
+        }
         // 5. next-token logits for every running beam
         logits.assign(running.size(), {});
         expand_batch(running, logits);
