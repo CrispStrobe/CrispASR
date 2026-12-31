@@ -15,17 +15,18 @@ RUST_SHA = None
 PROBE = None
 SURFACE_SHA = None
 SURFACE_FILES = {}
+PRIOR_ADAPTER = None
 
 
 def command(*args, cwd=None, env=None):
     return subprocess.check_output(args, cwd=cwd, env=env, text=True, timeout=360)
 
 
-def unpack(file, sha, dest):
+def unpack(file, sha, dest, concatenated=False):
     with file.open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != sha:
             raise ValueError(f'Checksum mismatch for {file.name}')
-    with tarfile.open(file) as archive:
+    with tarfile.open(file, ignore_zeros=concatenated) as archive:
         archive.extractall(dest, filter='data')
 
 
@@ -115,7 +116,8 @@ def main():
             '--cfg=feature="std"', '--cfg=feature="c-api"', '-Copt-level=2', '-Cpanic=abort',
             '-Ccodegen-units=2', '-Clinker=cc', '-Clink-self-contained=no', '-Clink-arg=-fuse-ld=bfd', work/'upstream/src/lib.rs', '-o', library)
     executable = work/'probe'
-    command('g++', '-std=c++17', '-O1', '-Iinclude', '-Isrc', '-Iexamples', '-Iggml/include',
+    if PRIOR_ADAPTER is None:
+        command('g++', '-std=c++17', '-O1', '-Iinclude', '-Isrc', '-Iexamples', '-Iggml/include',
             'src/tinyasr_runtime.cpp', 'tools/validation/tinyasr/probe.cpp', '-ldl', '-o', executable,
             cwd=work/'crispasr')
 
@@ -125,21 +127,27 @@ def main():
     vad = work/'inputs/silero_vad.onnx'
     env = dict(os.environ, CRISPASR_TINYASR_LIBRARY=str(library))
     report = dict(source=SOURCE_SHA, rust=rust_version, fixtures={})
-    for pack, wav, code in [('en-ru-uk', 'jfk.wav', 'en'), ('ar', 'ar.wav', 'ar'), ('ko', 'ko.wav', 'ko')]:
-        model = work/'inputs'/f'{pack}.tzf'
-        audio = work/'inputs'/wav
-        result = json.loads(command(executable, model, audio, code, env=env))
-        expected = reference(library, model, vad, audio, code)
-        if result['segments'] != expected:
-            raise ValueError(f'{pack}: adapter and direct API outputs differ')
-        report['fixtures'][pack] = dict(language=code, direct_api_match=True,
-                                        words=sum(len(s['words']) for s in expected),
-                                        transcript=' '.join(s['text'] for s in expected),
-                                        live=result['live'], partials=result['partials'])
-        print(pack, report['fixtures'][pack]['words'], result['partials'], flush=True)
+    if PRIOR_ADAPTER is not None:
+        if PRIOR_ADAPTER['source'] != SOURCE_SHA:
+            raise ValueError('Adapter receipt uses different inputs')
+        report['fixtures'] = PRIOR_ADAPTER['fixtures']
+        report['fixtures_reused'] = True
+    else:
+        for pack, wav, code in [('en-ru-uk', 'jfk.wav', 'en'), ('ar', 'ar.wav', 'ar'), ('ko', 'ko.wav', 'ko')]:
+            model = work/'inputs'/f'{pack}.tzf'
+            audio = work/'inputs'/wav
+            result = json.loads(command(executable, model, audio, code, env=env))
+            expected = reference(library, model, vad, audio, code)
+            if result['segments'] != expected:
+                raise ValueError(f'{pack}: adapter and direct API outputs differ')
+            report['fixtures'][pack] = dict(language=code, direct_api_match=True,
+                                            words=sum(len(s['words']) for s in expected),
+                                            transcript=' '.join(s['text'] for s in expected),
+                                            live=result['live'], partials=result['partials'])
+            print(pack, report['fixtures'][pack]['words'], result['partials'], flush=True)
     if SURFACE_SHA:
         full = work/'full'
-        unpack(src.with_name('tinyasr-surfaces.bin'), SURFACE_SHA, full)
+        unpack(src.with_name('tinyasr-surfaces.bin'), SURFACE_SHA, full, concatenated=True)
         for name, source in SURFACE_FILES.items():
             (full/name).write_text(source, encoding='utf-8')
         build = work/'build'

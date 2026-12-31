@@ -418,7 +418,7 @@ static bool form_bool(const httplib::Request& req, const std::string& key, bool 
 // through unchanged.
 static std::string validate_request_language(const std::string& backend, const std::string& loaded,
                                              const std::string& model, const std::string& lang) {
-    if (lang.empty() || lang == "auto")
+    if (loaded == "tinyasr" || lang.empty() || lang == "auto")
         return "";
     if (loaded == "gigaam") {
         const int ok = gigaam_check_language_file(model.c_str(), lang.c_str());
@@ -661,7 +661,10 @@ static transcription_result do_transcribe(const form_part& audio_file, CrispasrB
     // VibeVoice). Warn once instead of silently dropping it elsewhere.
     warn_ignored_asr_context(backend, rp);
 
-    const bool want_auto_lang = rp.detect_language || rp.language == "auto";
+    // TinyASR resolves auto for single-language packs. The request validator
+    // requires an explicit pack code for multilingual packs.
+    const bool want_auto_lang =
+        std::string(backend->name()) != "tinyasr" && (rp.detect_language || rp.language == "auto");
     const bool has_native_lid = (backend->capabilities() & CAP_LANGUAGE_DETECT) != 0;
     const bool lid_disabled = rp.lid_backend == "off" || rp.lid_backend == "none";
 
