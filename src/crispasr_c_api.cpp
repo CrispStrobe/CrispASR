@@ -71,6 +71,7 @@
 #include <functional>
 #include <memory>
 #include <regex>
+#include "tinyasr_runtime.h"
 #include "core/backend_caps_table.h" // #433: backend -> verb lookup
 #include "crispasr_vad.h"            // VAD slicing + stitching (shared with CLI)
 #include "crispasr_diarize.h"        // Speaker diarization (shared with CLI)
@@ -2026,6 +2027,7 @@ struct crispasr_session {
     // Sticky session-level state (PLAN #59 partial unblock — the
     // capabilities matrix items that were previously CLI-only). Per-call
     // args still win when supplied; these are the fallback.
+    std::shared_ptr<crispasr_tinyasr::Model> tinyasr_model;
     std::string source_language; // canary/cohere/voxtral source-lang hint
     std::string transcript_mode; // "" = backend default; Cohere Transcribe 2: "verbatim" | "clean"
     bool word_timestamps = true; // backends whose word times cost extra work (Cohere Transcribe 2) skip them when false
@@ -3019,6 +3021,17 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     // is populated out of the box for per-token streaming.
     s->token_cb = _default_token_cb;
     s->token_ud = s;
+
+    if (s->backend == "tinyasr") {
+        std::string error;
+        s->tinyasr_model = crispasr_tinyasr::Model::load(model_path, s->n_threads, error);
+        if (!s->tinyasr_model) {
+            fprintf(stderr, "crispasr[tinyasr]: %s\n", error.c_str());
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
 
     if (s->backend == "whisper") {
         whisper_context_params cparams = whisper_context_default_params();
@@ -4913,6 +4926,8 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
 CA_EXPORT crispasr_session* crispasr_session_open(const char* model_path, int n_threads) {
     if (!model_path)
         return nullptr;
+    if (crispasr_tinyasr::Model::matches(model_path))
+        return crispasr_session_open_explicit(model_path, "tinyasr", n_threads);
 #ifdef CRISPASR_HAS_ONNX
     if (moonshine_onnx_is_model(model_path))
         return crispasr_session_open_explicit(model_path, "moonshine-onnx", n_threads);
@@ -5018,26 +5033,7 @@ CA_EXPORT crispasr_session* crispasr_session_open_with_params(const char* model_
     if (backend_name && backend_name[0] != '\0') {
         s = crispasr_session_open_explicit(model_path, backend_name, n_threads);
     } else {
-        // Explicit-detection path matches `crispasr_session_open`.
-        char detected[64] = {0};
-#ifdef CRISPASR_HAS_ONNX
-        if (moonshine_onnx_is_model(model_path)) {
-            s = crispasr_session_open_explicit(model_path, "moonshine-onnx", n_threads);
-        } else
-#endif
-            if (crispasr_detect_backend_from_gguf(model_path, detected, (int)sizeof(detected)) > 0) {
-            s = crispasr_session_open_explicit(model_path, detected, n_threads);
-        } else {
-            // Whisper GGML magic check (legacy non-GGUF format).
-            FILE* f = fopen(model_path, "rb");
-            if (f) {
-                char magic[4] = {0};
-                if (fread(magic, 1, 4, f) == 4 && (memcmp(magic, "lmgg", 4) == 0 || memcmp(magic, "ggjt", 4) == 0)) {
-                    s = crispasr_session_open_explicit(model_path, "whisper", n_threads);
-                }
-                fclose(f);
-            }
-        }
+        s = crispasr_session_open(model_path, n_threads);
     }
 
     g_open_use_gpu_tls = prev_use_gpu;
@@ -5478,6 +5474,8 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
     if (!out_csv || out_cap <= 0)
         return -1;
     std::string list = "whisper";
+    if (const char* path = crispasr_env::get("CRISPASR_TINYASR_LIBRARY"); path && *path)
+        list += ",tinyasr";
 #ifdef CA_HAVE_PARAKEET
     list += ",parakeet,reazonspeech,phonon2";
 #endif
@@ -6825,6 +6823,35 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
     // crispasr_session_set_hotwords() — no ask-prompt injection needed.
     // Qwen3 follows the CLI system-turn hint so hotwords never suppress its
     // forced-language assistant prefill (#488).
+    if (s->tinyasr_model) {
+        std::vector<crispasr_tinyasr::Segment> decoded;
+        std::string error;
+        const std::string context = s->ask.empty() ? s->hotwords : s->ask + " " + s->hotwords;
+        if (!s->tinyasr_model->transcribe(pcm, n_samples, source_lang, s->beam_size, context, decoded, error)) {
+            fprintf(stderr, "crispasr[tinyasr]: %s\n", error.c_str());
+            return nullptr;
+        }
+        auto result = std::make_unique<crispasr_session_result>();
+        result->backend = s->backend;
+        for (auto& piece : decoded) {
+            if (piece.words.empty()) {
+                if (!result->segments.empty())
+                    result->segments.back().text += piece.text;
+                continue;
+            }
+            crispasr_session_seg segment;
+            segment.text = std::move(piece.text);
+            segment.t0 = piece.words.front().start_cs;
+            segment.t1 = piece.words.back().end_cs;
+            for (auto& word : piece.words) {
+                segment.words.push_back({std::move(word.text), word.start_cs, word.end_cs, -1.0f, {}});
+            }
+            result->segments.push_back(std::move(segment));
+        }
+        session_report_progress(s, n_samples, n_samples);
+        return result.release();
+    }
+
     const bool qwen3_system_hotwords = s->backend == "qwen3";
     // lfm3-audio (#743): s->ask REPLACES its trained "Perform ASR in <lang>."
     // system prompt, so a hotword-only ask would strip the ASR instruction.
@@ -12588,6 +12615,8 @@ static bool session_transcribe_for_stream(crispasr_session* s, const std::string
 CA_EXPORT int crispasr_session_stream_kind(crispasr_session* s) {
     if (!s)
         return 0;
+    if (s->tinyasr_model)
+        return 2;
 #ifdef CA_HAVE_NEMOTRON
     if (s->nemotron_ctx)
         return 2;
@@ -12648,6 +12677,27 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
     if (translate && crispasr_session_stream_kind(s) >= 2)
         return nullptr;
     const std::string lang = language && *language ? language : s->source_language;
+    if (s->tinyasr_model) {
+        const std::string context = s->ask.empty() ? s->hotwords : s->ask + " " + s->hotwords;
+        auto native = std::make_shared<crispasr_tinyasr::Live>(s->tinyasr_model, lang, s->beam_size, context);
+        std::string error;
+        if (!native->reset(error)) {
+            fprintf(stderr, "crispasr[tinyasr]: %s\n", error.c_str());
+            return nullptr;
+        }
+        auto stream = std::make_unique<crispasr_stream>();
+        stream->append = [w = stream.get(), native](const float* pcm, int n, bool flush) {
+            std::string error;
+            int changed = 0;
+            const auto update = [&](const std::string& text, bool) { changed |= crispasr_stream_publish(w, text); };
+            if (!native->append(pcm, n, flush, update, error)) {
+                fprintf(stderr, "crispasr[tinyasr]: %s\n", error.c_str());
+                return -2;
+            }
+            return changed;
+        };
+        return stream.release();
+    }
 #ifdef CA_HAVE_NEMOTRON
     if (s->nemotron_ctx) {
         nemotron_set_language(s->nemotron_ctx, lang.empty() ? "auto" : lang.c_str());

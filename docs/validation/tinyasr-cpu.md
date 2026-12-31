@@ -1,0 +1,38 @@
+# TinyASR CPU backend
+
+CrispASR loads Telegram TinyASR's upstream C API version 10 at runtime. It reads the published uncompressed TZF packs through the same provider for both Zipformer and Zapformer. It uses TinyASR's recorded-audio decoder, live session decoder, Silero VAD and optional paragraph model. The adapter exposes the original word timings in CrispASR's centisecond units. Use a single pack language code for each recognition. A single-language pack can resolve `auto` to its language. A multilingual pack needs an explicit code.
+
+This integration uses the upstream INT4 CPU runtime. Independent GGUF conversion and device kernels, TinyLID selection, translation and a separate end-of-turn API are outside the current adapter. Host builds and users supply the runtime library and model assets. [Upstream source and API](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) · [Telegram model packs and credits](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
+
+## Build the provider and run a pack
+
+Use Rust with edition 2024 support. In a checkout of the upstream revision above:
+
+```sh
+cargo rustc --release --offline --lib --features c-api --crate-type cdylib
+```
+
+Set `CRISPASR_TINYASR_LIBRARY` to the absolute path of the resulting shared library. Depending on the target, the library is named `libtinyasr.so`, `libtinyasr.dylib` or `tinyasr.dll`. The output directory is `target/release` on native builds.
+
+```sh
+hf download TelegramMessenger/TinyASR --revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239 \
+  models/en-ru-uk.tzf.gz models/silero_vad.onnx.gz --local-dir tinyasr-assets
+gzip -dk tinyasr-assets/models/en-ru-uk.tzf.gz tinyasr-assets/models/silero_vad.onnx.gz
+crispasr --backend tinyasr -m tinyasr-assets/models/en-ru-uk.tzf -l en -f speech.wav -ojf
+```
+
+CrispASR also recognizes an uncompressed TZF pack by its header. Place the uncompressed `silero_vad.onnx` next to the pack, or set `CRISPASR_TINYASR_VAD` to its path. To enable TinyASR paragraph formatting, decompress the pinned `models/tinypar.tpar.gz` and set `CRISPASR_TINYASR_PARAGRAPHS` to the resulting file. TinyASR owns VAD and the decoder's internal chunking. Avoid adding external VAD unless the application needs a separate preprocessing step.
+
+Use `-bs N` to set beam width. The upstream default is four. The CLI prompt supplies text context to TinyASR. The model accepts mono float PCM at 16 kHz. CrispASR's CLI and HTTP audio decoder handle file input and resampling.
+
+## Session and HTTP
+
+A Session can open a TZF path through the existing automatic or explicit backend calls, transcribe PCM with a pack language and read results through the normal segment and word getters. The Session stream opens a TinyASR live decoder and publishes cumulative text with the standard stream feed and flush calls. The provider handles partial replacement and final text.
+
+Use the same model and runtime environment for `crispasr --server`. Send a pack language using the `language` form field in transcription requests, or pass a default language when the server starts. Recorded transcription goes through the same adapter as the CLI.
+
+## Qualification
+
+The focused CPU probe builds the upstream library from the pinned source and compares the CrispASR wrapper against direct calls to the TinyASR file API. It checks word timing bounds, live partials and final text, reset behavior and rejection of an unsupported language. The test uses three packs and the existing CrispASR English, Arabic and Korean WAV fixtures. It covers the shared runtime code separately from full CLI, Session or HTTP integration.
+
+The first offline attempt stopped before inference because the staged Rust sysroot lacked its bundled linker. The runner now calls the system C linker.

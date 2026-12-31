@@ -2095,9 +2095,20 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             json_error(res, 400, lerr, "invalid_request_error", "language");
             return;
         }
+        if (backend) {
+            const auto error = backend->language_error(rp.language);
+            if (!error.empty()) {
+                json_error(res, 400, error, "invalid_request_error", "language");
+                return;
+            }
+        }
         rp.source_lang = form_string(req, "source_lang", rp.source_lang);
         rp.target_lang = form_string(req, "target_lang", rp.target_lang);
         rp.translate = form_bool(req, "translate", rp.translate);
+        if (backend_name == "tinyasr" && rp.translate) {
+            json_error(res, 400, "TinyASR supports transcription", "invalid_request_error", "translate");
+            return;
+        }
         rp.punctuation = form_bool(req, "punctuation", rp.punctuation);
         rp.diarize = form_bool(req, "diarize", rp.diarize);
         if (rp.diarize && rp.diarize_method.empty())
@@ -2298,6 +2309,13 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             !lerr.empty()) {
             json_error(res, 400, lerr, "invalid_request_error", "language");
             return;
+        }
+        if (backend) {
+            const auto error = backend->language_error(language);
+            if (!error.empty()) {
+                json_error(res, 400, error, "invalid_request_error", "language");
+                return;
+            }
         }
         std::string prompt = form_string(req, "prompt", "");
         float temperature = form_float(req, "temperature", params.temperature);

@@ -1,3 +1,7 @@
+### TinyASR CPU backend (2026-12-31)
+
+- In progress, integrate the upstream TinyASR C API for Zipformer and Zapformer packs. Verify recorded and live PCM, word timing, error handling and CrispASR dispatch.
+
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 
 - Source `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`; [request and reported comparison](https://github.com/CrispStrobe/CrispASR/issues/813).
