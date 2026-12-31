@@ -88,9 +88,11 @@ int main(int argc, char** argv) {
         return 8;
     out << std::setprecision(17);
     out << result.ctc_frames << ' ' << result.tokens.blank << ' ' << result.tokens.ids.size() << ' '
-        << result.words.size() << ' ' << int(diagnostic.path_changed) << ' ' << nemotron_fa::tokenizer_unicode_version() << '\n';
+        << result.words.size() << ' ' << int(diagnostic.path_changed) << ' ' << nemotron_fa::tokenizer_unicode_version()
+        << '\n';
     for (size_t i = 0; i < result.tokens.ids.size(); ++i)
-        out << result.tokens.ids[i] << ' ' << result.token_spans[i].start << ' ' << result.token_spans[i].end << ' ' << diagnostic.initial_path[i].start << ' ' << diagnostic.initial_path[i].end << '\n';
+        out << result.tokens.ids[i] << ' ' << result.token_spans[i].start << ' ' << result.token_spans[i].end << ' '
+            << diagnostic.initial_path[i].start << ' ' << diagnostic.initial_path[i].end << '\n';
     for (size_t i = 0; i < result.words.size(); ++i) {
         const auto& word = result.words[i];
         const auto& cut = result.tokens.cuts[i];

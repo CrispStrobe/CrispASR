@@ -16,15 +16,13 @@ int main() {
     if (!hybrid_dense_at(dense, 0, 5, {-5, 0, 5, 15, 25}, output, error) ||
         output != std::vector<double>({0, 0, 1.5, 4.5, 6}))
         return 1;
-    if (!hybrid_dense_at(dense, 1, 3, {0, 15, 30}, output, error) ||
-        output != std::vector<double>({9, 22.5, 27}))
+    if (!hybrid_dense_at(dense, 1, 3, {0, 15, 30}, output, error) || output != std::vector<double>({9, 22.5, 27}))
         return 2;
     std::vector<float> logits(33, 0.0f);
     std::vector<uint8_t> valid(33, 0);
     valid[16] = 1;
-    if (!hybrid_boundary_scores(dense, 2, {0}, logits, valid, output, error) ||
-        output.size() != 3 || std::abs(output[0] - .5 * (3 + std::log(5.0))) > 1e-6 ||
-        output[1] != 3 || output[2] != 3)
+    if (!hybrid_boundary_scores(dense, 2, {0}, logits, valid, output, error) || output.size() != 3 ||
+        std::abs(output[0] - .5 * (3 + std::log(5.0))) > 1e-6 || output[1] != 3 || output[2] != 3)
         return 3;
     valid[16] = 0;
     if (hybrid_boundary_scores(dense, 2, {0}, logits, valid, output, error) || !output.empty())
@@ -34,13 +32,12 @@ int main() {
     std::vector<ctc_label_span> spans;
     std::vector<float> flat(6 * 4, 0.0f);
     std::vector<double> scores(2 * 7, 0.0);
-    if (!hybrid_ctc_path(flat, 6, 4, 3, {0, 1, 1}, {{0, 2, 1}, {2, 3, 2}}, scores, spans, error) ||
-        spans.size() != 3)
+    if (!hybrid_ctc_path(flat, 6, 4, 3, {0, 1, 1}, {{0, 2, 1}, {2, 3, 2}}, scores, spans, error) || spans.size() != 3)
         return 5;
     // On a terminal tie prefer trailing blank. Stay > step > skip on all
     // other ties makes the earliest feasible path and trailing blank run.
-    if (spans[0].start != 0 || spans[0].end != 1 || spans[1].start != 1 || spans[1].end != 2 ||
-        spans[2].start != 3 || spans[2].end != 4)
+    if (spans[0].start != 0 || spans[0].end != 1 || spans[1].start != 1 || spans[1].end != 2 || spans[2].start != 3 ||
+        spans[2].end != 4)
         return 6;
     scores[4] = 10.0;
     if (!hybrid_ctc_path(flat, 6, 4, 3, {0, 1, 1}, {{0, 2, 1}, {2, 3, 2}}, scores, spans, error))
@@ -49,8 +46,7 @@ int main() {
     // blank, so the infeasible bonus cannot corrupt the traceback.
     if (spans[1].start == 4 || spans[2].start <= spans[1].end)
         return 8;
-    if (hybrid_ctc_path(flat, 6, 4, 3, {0, 1, 1}, {{0, 2, 2}, {2, 3, 2}}, scores, spans, error) ||
-        !spans.empty())
+    if (hybrid_ctc_path(flat, 6, 4, 3, {0, 1, 1}, {{0, 2, 2}, {2, 3, 2}}, scores, spans, error) || !spans.empty())
         return 9;
 
     // Two START rows: symmetric supported candidates and all-invalid
@@ -65,10 +61,10 @@ int main() {
     valid[15] = valid[17] = 1;
     hybrid_fusion_batch batch;
     if (!hybrid_fusion_features(0, 2, logits, extra, valid, times, {100, 200}, {140, 240}, {0, 0}, {300, 300},
-                                {100, 200}, batch, error) || batch.bad != std::vector<uint8_t>({0, 1}) ||
-        !batch.valid[count] || batch.local[0] != -24 || batch.local[15] != 0 ||
-        batch.features[0] != 0 || std::abs(batch.features[1] - .1f) > 1e-7f || batch.features[3] != .5f ||
-        std::abs(batch.features[14] - 2.0f / 33.0f) > 1e-7f)
+                                {100, 200}, batch, error) ||
+        batch.bad != std::vector<uint8_t>({0, 1}) || !batch.valid[count] || batch.local[0] != -24 ||
+        batch.local[15] != 0 || batch.features[0] != 0 || std::abs(batch.features[1] - .1f) > 1e-7f ||
+        batch.features[3] != .5f || std::abs(batch.features[14] - 2.0f / 33.0f) > 1e-7f)
         return 10;
     for (int w = 0; w < 2; ++w)
         for (int i = 8; i < 12; ++i)
@@ -85,12 +81,13 @@ int main() {
     if (!hybrid_fusion_apply(batch, params, hybrid_fusion_method::mean, predicted, probs, error) ||
         predicted[1] != 220.0f)
         return 14;
-    if (!hybrid_exact_end_bounds({100.0, 200.0}, {200.005f, 300.005f}, {110.0, 210.0}, {200.0, 300.0},
-                                 0.0, 300.0, output, error) ||
+    if (!hybrid_exact_end_bounds({100.0, 200.0}, {200.005f, 300.005f}, {110.0, 210.0}, {200.0, 300.0}, 0.0, 300.0,
+                                 output, error) ||
         output != std::vector<double>({200.0, 300.0}))
         return 15;
-    if (hybrid_exact_end_bounds({100.0, 200.0}, {200.1f, 300.0f}, {110.0, 210.0}, {200.0, 300.0},
-                                0.0, 300.0, output, error) || !output.empty())
+    if (hybrid_exact_end_bounds({100.0, 200.0}, {200.1f, 300.0f}, {110.0, 210.0}, {200.0, 300.0}, 0.0, 300.0, output,
+                                error) ||
+        !output.empty())
         return 16;
     return 0;
 }

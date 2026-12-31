@@ -12,7 +12,7 @@ struct hybrid_dense_input {
     std::vector<float> mel;     // [padded_ticks,80]
     std::vector<float> hidden;  // [padded_ticks/4,1280]
     std::vector<float> context; // [words,1280]
-    std::vector<uint8_t> valid;  // [padded_ticks]
+    std::vector<uint8_t> valid; // [padded_ticks]
 };
 
 bool make_hybrid_dense_input(const local_timeline& timeline, size_t audio_samples, const std::vector<float>& hidden,

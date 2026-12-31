@@ -27,8 +27,8 @@ size_t elements(int a, int b) {
 bool dense_valid(const hybrid_dense_scores& dense) {
     return dense.words > 0 && dense.words <= max_words && dense.ticks > 0 && dense.ticks <= max_ticks &&
            dense.global.size() == elements(dense.ticks, 2) &&
-           dense.conditioned.size() == elements(dense.words * 2, dense.ticks) &&
-           finite(dense.global) && finite(dense.conditioned);
+           dense.conditioned.size() == elements(dense.words * 2, dense.ticks) && finite(dense.global) &&
+           finite(dense.conditioned);
 }
 float dense_value(const hybrid_dense_scores& dense, int word, int endpoint, int tick) {
     return dense.global[elements(tick, 2) + endpoint] +
@@ -76,8 +76,8 @@ bool valid_cuts(const std::vector<int>& ids, const std::vector<word_cut>& cuts, 
         return false;
     int next = 0;
     for (const auto& cut : cuts) {
-        if (cut.begin != next || cut.end <= cut.begin || cut.end > int(ids.size()) ||
-            cut.first_content < cut.begin || cut.first_content >= cut.end)
+        if (cut.begin != next || cut.end <= cut.begin || cut.end > int(ids.size()) || cut.first_content < cut.begin ||
+            cut.first_content >= cut.end)
             return false;
         next = cut.end;
     }
@@ -118,11 +118,10 @@ bool fusion_valid(const hybrid_fusion_batch& b) {
            b.candidates == (b.endpoint == 0 ? start_candidates : end_candidates) &&
            b.local.size() == elements(b.words, b.candidates) && b.dense.size() == b.local.size() &&
            b.features.size() == elements(b.words, 15) && b.valid.size() == b.local.size() &&
-           b.bad.size() == size_t(b.words) && b.times.size() == b.local.size() &&
-           b.lower.size() == size_t(b.words) && b.upper.size() == size_t(b.words) &&
-           b.fallback.size() == size_t(b.words) && finite(b.local) && finite(b.dense) && finite(b.features) &&
-           finite(b.times) && finite(b.lower) && finite(b.upper) && finite(b.fallback) &&
-           mask_values(b.valid) && mask_values(b.bad);
+           b.bad.size() == size_t(b.words) && b.times.size() == b.local.size() && b.lower.size() == size_t(b.words) &&
+           b.upper.size() == size_t(b.words) && b.fallback.size() == size_t(b.words) && finite(b.local) &&
+           finite(b.dense) && finite(b.features) && finite(b.times) && finite(b.lower) && finite(b.upper) &&
+           finite(b.fallback) && mask_values(b.valid) && mask_values(b.bad);
 }
 } // namespace
 
@@ -181,10 +180,11 @@ bool hybrid_boundary_scores(const hybrid_dense_scores& dense, int frames, const 
         for (int t = 0; t <= frames; ++t) {
             float potential = -std::numeric_limits<float>::infinity();
             for (int delta = -1; delta <= 1; ++delta)
-                potential = std::max(potential, dense_value(dense, w, 0, std::clamp(t * 4 + delta, 0, dense.ticks - 1)));
+                potential =
+                    std::max(potential, dense_value(dense, w, 0, std::clamp(t * 4 + delta, 0, dense.ticks - 1)));
             const double index = (t * 40.0 - (centers_ms[w] - 160)) / 10.0;
-            const double local = index < 0 || index > start_candidates - 1 ? 0.0
-                                 : interpolate(bonus, start_candidates, index);
+            const double local =
+                index < 0 || index > start_candidates - 1 ? 0.0 : interpolate(bonus, start_candidates, index);
             result[elements(w, frames + 1) + t] = .5 * (double(potential) + local);
         }
     }
@@ -196,17 +196,16 @@ bool hybrid_boundary_scores(const hybrid_dense_scores& dense, int frames, const 
     return true;
 }
 
-bool hybrid_ctc_path(const std::vector<float>& log_probs, int frames, int vocab, int blank,
-                     const std::vector<int>& ids, const std::vector<word_cut>& cuts,
-                     const std::vector<double>& boundary_scores, std::vector<ctc_label_span>& spans,
-                     std::string& error) {
+bool hybrid_ctc_path(const std::vector<float>& log_probs, int frames, int vocab, int blank, const std::vector<int>& ids,
+                     const std::vector<word_cut>& cuts, const std::vector<double>& boundary_scores,
+                     std::vector<ctc_label_span>& spans, std::string& error) {
     spans.clear();
     error.clear();
     if (frames <= 0 || frames > max_frames || vocab <= 1 || vocab > 30000 || blank < 0 || blank >= vocab ||
         log_probs.size() != elements(frames, vocab) || !valid_cuts(ids, cuts, vocab, blank, frames) ||
         size_t(frames) > max_cells / (2 * ids.size() + 1) ||
-        boundary_scores.size() != elements(int(cuts.size()), frames + 1) ||
-        !finite(log_probs) || !finite(boundary_scores)) {
+        boundary_scores.size() != elements(int(cuts.size()), frames + 1) || !finite(log_probs) ||
+        !finite(boundary_scores)) {
         error = "invalid or infeasible hybrid CTC input";
         return false;
     }
@@ -411,8 +410,8 @@ bool hybrid_fusion_apply(const hybrid_fusion_batch& batch, const std::vector<flo
 }
 
 bool hybrid_exact_end_bounds(const std::vector<double>& repaired_starts_ms, const std::vector<float>& predicted_ends_ms,
-                             const std::vector<double>& lower_ms, const std::vector<double>& upper_ms,
-                             double begin_ms, double end_ms, std::vector<double>& ends_ms, std::string& error) {
+                             const std::vector<double>& lower_ms, const std::vector<double>& upper_ms, double begin_ms,
+                             double end_ms, std::vector<double>& ends_ms, std::string& error) {
     ends_ms.clear();
     error.clear();
     const auto n = repaired_starts_ms.size();
@@ -426,15 +425,14 @@ bool hybrid_exact_end_bounds(const std::vector<double>& repaired_starts_ms, cons
     double previous = begin_ms;
     for (size_t w = 0; w < n; ++w) {
         const double start = repaired_starts_ms[w], predicted = predicted_ends_ms[w];
-        if (start < begin_ms - .01 || predicted > end_ms + .01 || predicted <= start ||
-            start < previous - .01 || lower_ms[w] > upper_ms[w]) {
+        if (start < begin_ms - .01 || predicted > end_ms + .01 || predicted <= start || start < previous - .01 ||
+            lower_ms[w] > upper_ms[w]) {
             error = "nonphysical hybrid predictions before exact clamp";
             return false;
         }
         previous = predicted;
         result[w] = std::clamp(predicted, lower_ms[w], upper_ms[w]);
-        if (start < begin_ms || result[w] > end_ms || result[w] <= start ||
-            (w && result[w - 1] > start)) {
+        if (start < begin_ms || result[w] > end_ms || result[w] <= start || (w && result[w - 1] > start)) {
             error = "exact hybrid interval bounds violated";
             return false;
         }

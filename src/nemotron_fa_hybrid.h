@@ -28,10 +28,9 @@ bool hybrid_boundary_scores(const hybrid_dense_scores& dense, int frames, const 
 // Pinned plain-text boundary-aware search, oracle=false, selected or full
 // float32 CTC log probabilities [frames,vocab]. Entry bonus only on first
 // content token, duration penalty on the internal blank states of a word.
-bool hybrid_ctc_path(const std::vector<float>& log_probs, int frames, int vocab, int blank,
-                     const std::vector<int>& ids, const std::vector<word_cut>& cuts,
-                     const std::vector<double>& boundary_scores, std::vector<ctc_label_span>& spans,
-                     std::string& error);
+bool hybrid_ctc_path(const std::vector<float>& log_probs, int frames, int vocab, int blank, const std::vector<int>& ids,
+                     const std::vector<word_cut>& cuts, const std::vector<double>& boundary_scores,
+                     std::vector<ctc_label_span>& spans, std::string& error);
 
 struct hybrid_fusion_batch {
     int endpoint = 0, words = 0, candidates = 0;
@@ -60,7 +59,7 @@ bool hybrid_fusion_apply(const hybrid_fusion_batch& batch, const std::vector<flo
 // Pinned exact_end_bounds: validate float32 Fusion output to 0.01 ms,
 // then remove END rounding via exact float64 bounds; never change START.
 bool hybrid_exact_end_bounds(const std::vector<double>& repaired_starts_ms, const std::vector<float>& predicted_ends_ms,
-                             const std::vector<double>& lower_ms, const std::vector<double>& upper_ms,
-                             double begin_ms, double end_ms, std::vector<double>& ends_ms, std::string& error);
+                             const std::vector<double>& lower_ms, const std::vector<double>& upper_ms, double begin_ms,
+                             double end_ms, std::vector<double>& ends_ms, std::string& error);
 
 } // namespace nemotron_fa

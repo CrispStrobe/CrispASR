@@ -27,8 +27,8 @@ int main(int argc, char** argv) {
     const std::string dir = argv[2];
     std::ifstream spec(dir + "/spec.txt");
     int frames, tokens, words, samples;
-    if (!(spec >> frames >> tokens >> words >> samples) || frames <= 0 || frames > 3000 ||
-        tokens <= 0 || tokens > frames || words <= 0 || words > tokens || samples <= 0 || samples > 1920000)
+    if (!(spec >> frames >> tokens >> words >> samples) || frames <= 0 || frames > 3000 || tokens <= 0 ||
+        tokens > frames || words <= 0 || words > tokens || samples <= 0 || samples > 1920000)
         return 2;
     std::vector<word_cut> cuts(words);
     std::vector<ctc_label_span> spans(tokens);
@@ -55,8 +55,8 @@ int main(int argc, char** argv) {
     hybrid_dense_scores dense;
     if (!mean || !stddev || !make_local_timeline(audio, timeline, error) ||
         !make_hybrid_dense_input(timeline, audio.size(), hidden, frames, cuts, spans,
-                                 std::vector<float>(mean, mean + 80), std::vector<float>(stddev, stddev + 80),
-                                 input, error) ||
+                                 std::vector<float>(mean, mean + 80), std::vector<float>(stddev, stddev + 80), input,
+                                 error) ||
         !hybrid_dense_forward_f32(weights, input, dense, error)) {
         std::cerr << error << '\n';
         return 7;
@@ -82,8 +82,8 @@ int main(int argc, char** argv) {
         hybrid_fusion_method method;
         if (!weights.fusion_method(endpoint, method) ||
             !hybrid_dense_at(dense, endpoint, candidates, times, interpolated, error) ||
-            !hybrid_fusion_features(endpoint, words, logits, interpolated, valid, times, raw_start, raw_end,
-                                    lower, upper, fallback, batch, error) ||
+            !hybrid_fusion_features(endpoint, words, logits, interpolated, valid, times, raw_start, raw_end, lower,
+                                    upper, fallback, batch, error) ||
             !hybrid_fusion_forward(weights, batch, method, adaptive, predicted, probabilities, error)) {
             std::cerr << error << '\n';
             return 10;

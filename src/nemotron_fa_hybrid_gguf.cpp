@@ -96,7 +96,8 @@ bool gguf_hybrid::load(const char* path, int threads, std::string& error) {
     }
     core_cpu_backend::set_n_threads(model->cpu, threads);
     if (!core_gguf::load_weights_filtered(path, model->cpu, include_hybrid, nullptr, "nemotron-fa-hybrid",
-                                          model->weights) || model->weights.tensors.size() != 32) {
+                                          model->weights) ||
+        model->weights.tensors.size() != 32) {
         error = "cannot load exact hybrid reference tensors";
         return false;
     }
@@ -113,8 +114,7 @@ bool gguf_hybrid::load(const char* path, int threads, std::string& error) {
         return false;
     }
     for (const std::string prefix : {"fusion.start.", "fusion.end."})
-        if (!tensor(prefix + "static", {4}) || !linear(prefix + "net.0", 32, 15) ||
-            !linear(prefix + "net.2", 4, 32)) {
+        if (!tensor(prefix + "static", {4}) || !linear(prefix + "net.0", 32, 15) || !linear(prefix + "net.2", 4, 32)) {
             error = "invalid Fusion reference shapes";
             return false;
         }
@@ -164,15 +164,15 @@ const float* gguf_hybrid::get(const std::string& name, std::initializer_list<int
     return t ? static_cast<const float*>(t->data) : nullptr;
 }
 
-bool gguf_hybrid::project(const std::string& weight, const std::string& bias, const std::vector<float>& input,
-                          int rows, int in, int out, int kernel, std::vector<float>& output) const {
+bool gguf_hybrid::project(const std::string& weight, const std::string& bias, const std::vector<float>& input, int rows,
+                          int in, int out, int kernel, std::vector<float>& output) const {
     output.clear();
     if (!data_ || rows <= 0 || rows > 12000 || in <= 0 || in > 1280 || out <= 0 || out > 256 ||
         (kernel != 1 && kernel != 5) || input.size() != size_t(rows) * in * kernel)
         return false;
     const bool pointwise = weight == "dense.out.weight" || weight == "dense.k.weight";
     auto* w = kernel != 1 || pointwise ? find_tensor(data_->weights.tensors, weight, {out, in, kernel})
-                                        : find_tensor(data_->weights.tensors, weight, {out, in});
+                                       : find_tensor(data_->weights.tensors, weight, {out, in});
     auto* b = bias.empty() ? nullptr : find_tensor(data_->weights.tensors, bias, {out});
     if (!w || (!bias.empty() && !b))
         return false;

@@ -27,9 +27,8 @@ int main(int argc, char** argv) {
     std::ifstream spec(dir + "/spec.txt");
     int endpoint, frames, vocab, blank, tokens, words, ticks;
     if (!(spec >> endpoint >> frames >> vocab >> blank >> tokens >> words >> ticks) ||
-        (endpoint != 0 && endpoint != 1) || frames <= 0 || frames > 3000 || vocab <= 1 || vocab > 30000 ||
-        blank < 0 || blank >= vocab || tokens <= 0 || tokens > frames || words <= 0 || words > tokens ||
-        ticks <= 0 || ticks > 12000)
+        (endpoint != 0 && endpoint != 1) || frames <= 0 || frames > 3000 || vocab <= 1 || vocab > 30000 || blank < 0 ||
+        blank >= vocab || tokens <= 0 || tokens > frames || words <= 0 || words > tokens || ticks <= 0 || ticks > 12000)
         return 2;
     std::vector<int> ids(tokens);
     std::vector<nemotron_fa::word_cut> cuts(words);
@@ -82,7 +81,8 @@ int main(int argc, char** argv) {
         !nemotron_fa::hybrid_fusion_features(endpoint, words, logits, interpolated, valid, times, raw_start, raw_end,
                                              lower, upper, fallback, batch, error) ||
         !nemotron_fa::hybrid_fusion_apply(batch, adaptive, nemotron_fa::hybrid_fusion_method::mean, mean, p, error) ||
-        !nemotron_fa::hybrid_fusion_apply(batch, adaptive, nemotron_fa::hybrid_fusion_method::median, median, q, error)) {
+        !nemotron_fa::hybrid_fusion_apply(batch, adaptive, nemotron_fa::hybrid_fusion_method::median, median, q,
+                                          error)) {
         std::cerr << error << '\n';
         return 8;
     }

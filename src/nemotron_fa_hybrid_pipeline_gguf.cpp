@@ -31,10 +31,9 @@ bool gguf_hybrid_diagnostic::load(const char* original, const char* hybrid, int 
     }
     try {
         auto model = std::make_unique<impl>();
-        if (!model->hybrid.load(hybrid, threads, error) ||
-            !model->hybrid.fusion_method(0, model->start) || !model->hybrid.fusion_method(1, model->end) ||
-            !model->tokenizer.load(original, error) || !model->heads.load(original, threads, error) ||
-            !model->acoustic.load(original, threads, error))
+        if (!model->hybrid.load(hybrid, threads, error) || !model->hybrid.fusion_method(0, model->start) ||
+            !model->hybrid.fusion_method(1, model->end) || !model->tokenizer.load(original, error) ||
+            !model->heads.load(original, threads, error) || !model->acoustic.load(original, threads, error))
             return false;
         model->threads = threads;
         data_ = std::move(model);

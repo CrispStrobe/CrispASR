@@ -25,8 +25,8 @@ void gelu(std::vector<float>& data) {
     for (float& x : data)
         x = (0.5f * x) * (1.0f + std::erf(x * inv_sqrt2));
 }
-bool project(const local_head_weights& weights, const std::string& name, const std::vector<float>& values,
-             int rows, int in, int out, int kernel, std::vector<float>& result) {
+bool project(const local_head_weights& weights, const std::string& name, const std::vector<float>& values, int rows,
+             int in, int out, int kernel, std::vector<float>& result) {
     return weights.project(name + ".weight", name + ".bias", values, rows, in, out, kernel, result) &&
            result.size() == elements(rows, out) && finite(result);
 }
@@ -55,12 +55,11 @@ bool make_hybrid_dense_input(const local_timeline& timeline, size_t audio_sample
     error.clear();
     if (audio_samples == 0 || audio_samples > 16000u * 120u || timeline.origin != -40 ||
         timeline.rows != int((audio_samples + 159) / 160) + 81 ||
-        timeline.values.size() != elements(timeline.rows, local_channels) ||
-        frames <= 0 || frames > 3000 || hidden.size() < elements(frames, local_context_width) ||
-        hidden.size() % local_context_width || cuts.empty() || cuts.size() > max_words ||
-        spans.empty() || spans.size() > size_t(frames) || cuts.size() > spans.size() ||
-        mean.size() != mel_width || stddev.size() != mel_width ||
-        !finite(timeline.values) || !finite(hidden) || !finite(mean) || !finite(stddev) ||
+        timeline.values.size() != elements(timeline.rows, local_channels) || frames <= 0 || frames > 3000 ||
+        hidden.size() < elements(frames, local_context_width) || hidden.size() % local_context_width || cuts.empty() ||
+        cuts.size() > max_words || spans.empty() || spans.size() > size_t(frames) || cuts.size() > spans.size() ||
+        mean.size() != mel_width || stddev.size() != mel_width || !finite(timeline.values) || !finite(hidden) ||
+        !finite(mean) || !finite(stddev) ||
         std::any_of(stddev.begin(), stddev.end(), [](float v) { return v <= 0.0f; })) {
         error = "invalid hybrid Dense input";
         return false;
@@ -75,8 +74,8 @@ bool make_hybrid_dense_input(const local_timeline& timeline, size_t audio_sample
     }
     int next = 0;
     for (const auto& cut : cuts) {
-        if (cut.begin != next || cut.end <= cut.begin || cut.end > int(spans.size()) ||
-            cut.first_content < cut.begin || cut.first_content >= cut.end) {
+        if (cut.begin != next || cut.end <= cut.begin || cut.end > int(spans.size()) || cut.first_content < cut.begin ||
+            cut.first_content >= cut.end) {
             error = "invalid Dense word cuts";
             return false;
         }

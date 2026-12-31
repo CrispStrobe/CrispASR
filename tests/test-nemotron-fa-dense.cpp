@@ -8,8 +8,8 @@ class weights final : public nemotron_fa::local_head_weights {
 public:
     bool reject = false;
     const float* get(const std::string&, std::initializer_list<int>) const override { return nullptr; }
-    bool project(const std::string& w, const std::string&, const std::vector<float>& input, int rows, int in,
-                 int out, int kernel, std::vector<float>& result) const override {
+    bool project(const std::string& w, const std::string&, const std::vector<float>& input, int rows, int in, int out,
+                 int kernel, std::vector<float>& result) const override {
         if (reject || input.size() != size_t(rows) * in * kernel)
             return false;
         result.assign(size_t(rows) * out, 0.0f);
@@ -30,7 +30,7 @@ public:
         return true;
     }
 };
-}
+} // namespace
 
 int main() {
     using namespace nemotron_fa;
@@ -48,14 +48,14 @@ int main() {
     hybrid_dense_input prepared;
     if (!make_hybrid_dense_input(timeline, audio.size(), hidden, 2, cuts, spans, mean, stddev, prepared, error) ||
         prepared.ticks != 9 || prepared.padded_ticks != 12 || prepared.words != 1 ||
-        prepared.valid != std::vector<uint8_t>({1,1,1,1,1,1,1,1,1,0,0,0}) ||
-        prepared.mel[0] != 1.0f || prepared.mel[1] != 12.0f || prepared.mel.back() != 0.0f ||
-        prepared.context != std::vector<float>(local_context_width, 2.0f) ||
-        prepared.hidden.back() != 3.0f || prepared.hidden[0] != 1.0f)
+        prepared.valid != std::vector<uint8_t>({1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0}) || prepared.mel[0] != 1.0f ||
+        prepared.mel[1] != 12.0f || prepared.mel.back() != 0.0f ||
+        prepared.context != std::vector<float>(local_context_width, 2.0f) || prepared.hidden.back() != 3.0f ||
+        prepared.hidden[0] != 1.0f)
         return 2;
     std::vector<float> norm{1, 3, 10, 14, 3, 5, 14, 18, 123, 123, 123, 123};
-    if (!dense_detail::masked_group_norm(norm, {1, 1, 0}, 4, 2) ||
-        std::abs(norm[0] + std::sqrt(2.0f)) > 1e-4f || std::abs(norm[3]) > 1e-6f || norm[8] != 0.0f)
+    if (!dense_detail::masked_group_norm(norm, {1, 1, 0}, 4, 2) || std::abs(norm[0] + std::sqrt(2.0f)) > 1e-4f ||
+        std::abs(norm[3]) > 1e-6f || norm[8] != 0.0f)
         return 3;
     weights w;
     hybrid_dense_scores dense;
@@ -63,9 +63,9 @@ int main() {
         dense.global.size() != 18 || dense.conditioned.size() != 18)
         return 4;
     for (int i = 0; i < dense.ticks; ++i)
-        if (dense.global[2*i] != 2 || dense.global[2*i+1] != 3 ||
-            std::abs(dense.conditioned[i] - 64.0f/std::sqrt(32.0f)) > 1e-5f ||
-            dense.conditioned[i] != dense.conditioned[i+dense.ticks])
+        if (dense.global[2 * i] != 2 || dense.global[2 * i + 1] != 3 ||
+            std::abs(dense.conditioned[i] - 64.0f / std::sqrt(32.0f)) > 1e-5f ||
+            dense.conditioned[i] != dense.conditioned[i + dense.ticks])
             return 5;
     std::vector<double> times(33), extra(33);
     for (int i = 0; i < 33; ++i)
@@ -73,7 +73,8 @@ int main() {
     std::vector<uint8_t> mask(33, 0);
     mask[16] = 1;
     hybrid_fusion_batch batch;
-    if (!hybrid_fusion_features(0, 1, std::vector<float>(33), extra, mask, times, {0}, {40}, {0}, {90}, {0}, batch, error))
+    if (!hybrid_fusion_features(0, 1, std::vector<float>(33), extra, mask, times, {0}, {40}, {0}, {90}, {0}, batch,
+                                error))
         return 6;
     batch.features[8] = 5;
     batch.features[11] = 7;
@@ -83,8 +84,8 @@ int main() {
         return 7;
     w.reject = true;
     if (hybrid_dense_forward_f32(w, prepared, dense, error) || !dense.global.empty() || error.empty() ||
-        hybrid_fusion_forward(w, batch, hybrid_fusion_method::mean, adapt, end, prob, error) ||
-        !adapt.empty() || !end.empty() || !prob.empty())
+        hybrid_fusion_forward(w, batch, hybrid_fusion_method::mean, adapt, end, prob, error) || !adapt.empty() ||
+        !end.empty() || !prob.empty())
         return 8;
     stddev[0] = 0;
     if (make_hybrid_dense_input(timeline, audio.size(), hidden, 2, cuts, spans, mean, stddev, prepared, error) ||

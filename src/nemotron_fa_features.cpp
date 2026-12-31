@@ -113,8 +113,12 @@ bool valid_start(const start_features& batch) {
 
 } // namespace
 
-float round_bfloat16(float value) { return bfloat16(value); }
-float round_float16(float value) { return float16(value); }
+float round_bfloat16(float value) {
+    return bfloat16(value);
+}
+float round_float16(float value) {
+    return float16(value);
+}
 
 bool make_local_timeline(const std::vector<float>& audio, local_timeline& output, std::string& error) {
     output = {};

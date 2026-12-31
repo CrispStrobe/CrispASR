@@ -10,9 +10,8 @@ namespace {
 
 bool valid_request(const std::vector<float>& audio, const std::vector<std::string>& units, int batch,
                    std::string& error) {
-    if (audio.size() < 160 || audio.size() > 16000u * 120u || units.empty() || units.size() > 3000 ||
-        batch <= 0 || batch > 64 ||
-        !std::all_of(audio.begin(), audio.end(), [](float v) { return std::isfinite(v); }) ||
+    if (audio.size() < 160 || audio.size() > 16000u * 120u || units.empty() || units.size() > 3000 || batch <= 0 ||
+        batch > 64 || !std::all_of(audio.begin(), audio.end(), [](float v) { return std::isfinite(v); }) ||
         std::any_of(units.begin(), units.end(), [](const std::string& v) { return v.empty(); })) {
         error = "invalid hybrid diagnostic request";
         return false;
@@ -52,8 +51,8 @@ end_features end_part(const end_features& raw, int first, int count) {
     return part;
 }
 
-bool start_record(const local_head_weights& heads, const start_features& raw, int batch,
-                  std::vector<float>& values, std::vector<uint8_t>& valid, std::string& error) {
+bool start_record(const local_head_weights& heads, const start_features& raw, int batch, std::vector<float>& values,
+                  std::vector<uint8_t>& valid, std::string& error) {
     values.clear();
     valid.clear();
     const auto* mean = heads.get("start.normalizer.mean", {local_channels});
@@ -74,7 +73,8 @@ bool start_record(const local_head_weights& heads, const start_features& raw, in
         for (int w = 0; w < count; ++w) {
             bool any = false;
             for (int i = 0; i < 33; ++i) {
-                const bool keep = std::abs(i - 16) <= 10 && prepared.audio_valid[size_t(w) * local_start_frames + i + 8];
+                const bool keep =
+                    std::abs(i - 16) <= 10 && prepared.audio_valid[size_t(w) * local_start_frames + i + 8];
                 valid.push_back(uint8_t(keep));
                 any = any || keep;
             }
@@ -89,8 +89,8 @@ bool start_record(const local_head_weights& heads, const start_features& raw, in
 
 bool equal_path(const std::vector<ctc_label_span>& a, const std::vector<ctc_label_span>& b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {
-        return x.start == y.start && x.end == y.end;
-    });
+               return x.start == y.start && x.end == y.end;
+           });
 }
 
 std::vector<double> candidate_times(const std::vector<double>& centers, int n, int offset) {
@@ -112,8 +112,8 @@ bool fuse(const local_head_weights& hybrid, const hybrid_dense_scores& dense, co
     hybrid_fusion_batch features;
     std::vector<float> adaptive, probabilities;
     return hybrid_dense_at(dense, endpoint, n, times, extra, error) &&
-           hybrid_fusion_features(endpoint, dense.words, logits, extra, valid, times, raw_start, raw_end,
-                                   lower, upper, fallback, features, error) &&
+           hybrid_fusion_features(endpoint, dense.words, logits, extra, valid, times, raw_start, raw_end, lower, upper,
+                                  fallback, features, error) &&
            hybrid_fusion_forward(hybrid, features, method, adaptive, result, probabilities, error);
 }
 } // namespace
@@ -164,7 +164,8 @@ bool hybrid_align_encoded_f32(const local_head_weights& heads, const local_head_
         if (!make_local_timeline(audio, timeline, error) ||
             !make_hybrid_dense_input(timeline, audio.size(), hidden, frames, tokens.cuts, result.initial_path,
                                      std::vector<float>(mean, mean + 80), std::vector<float>(stddev, stddev + 80),
-                                     prepared, error) || !hybrid_dense_forward_f32(hybrid, prepared, dense, error))
+                                     prepared, error) ||
+            !hybrid_dense_forward_f32(hybrid, prepared, dense, error))
             return false;
         start_features shared;
         auto pool = [&](const std::vector<ctc_label_span>& path) {
@@ -190,7 +191,8 @@ bool hybrid_align_encoded_f32(const local_head_weights& heads, const local_head_
         for (int t = 0; t < frames; ++t)
             for (size_t j = 0; j < selected.size(); ++j)
                 lp[size_t(t) * selected.size() + j] = acoustic.log_probs[size_t(t) * acoustic_vocab + selected[j]];
-        if (!hybrid_ctc_path(lp, frames, int(selected.size()), blank, ids, tokens.cuts, scores, aligned.token_spans, error))
+        if (!hybrid_ctc_path(lp, frames, int(selected.size()), blank, ids, tokens.cuts, scores, aligned.token_spans,
+                             error))
             return false;
         result.path_changed = !equal_path(result.initial_path, aligned.token_spans);
         if (result.path_changed &&
@@ -199,7 +201,8 @@ bool hybrid_align_encoded_f32(const local_head_weights& heads, const local_head_
 
         std::vector<double> raw_start, raw_end;
         for (const auto& cut : tokens.cuts) {
-            const ctc_label_span span{aligned.token_spans[cut.first_content].start, aligned.token_spans[cut.end - 1].end};
+            const ctc_label_span span{aligned.token_spans[cut.first_content].start,
+                                      aligned.token_spans[cut.end - 1].end};
             aligned.word_spans.push_back(span);
             raw_start.push_back(span.start * 40.0);
             raw_end.push_back(span.end * 40.0);
@@ -215,8 +218,8 @@ bool hybrid_align_encoded_f32(const local_head_weights& heads, const local_head_
         if (!repair_local_intervals(tentative, duration, repaired, error))
             return false;
         end_features end;
-        if (!make_end_features(timeline, audio.size(), acoustic.log_probs, frames, acoustic_vocab, tokens.blank,
-                               hidden, tokens.ids, tokens.cuts, aligned.token_spans, shared, repaired, end, error))
+        if (!make_end_features(timeline, audio.size(), acoustic.log_probs, frames, acoustic_vocab, tokens.blank, hidden,
+                               tokens.ids, tokens.cuts, aligned.token_spans, shared, repaired, end, error))
             return false;
         std::vector<float> end_logits;
         for (int first = 0; first < words; first += batch) {

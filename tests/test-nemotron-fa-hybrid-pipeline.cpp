@@ -18,8 +18,8 @@ public:
             return zeros.data();
         return nullptr;
     }
-    bool project(const std::string& name, const std::string&, const std::vector<float>& input,
-                 int rows, int in, int out, int kernel, std::vector<float>& output) const override {
+    bool project(const std::string& name, const std::string&, const std::vector<float>& input, int rows, int in,
+                 int out, int kernel, std::vector<float>& output) const override {
         if (reject || input.size() != size_t(rows) * in * kernel)
             return false;
         output.assign(size_t(rows) * out, 0.0f);
@@ -35,7 +35,8 @@ public:
         return true;
     }
 };
-bool physical(const nemotron_fa::hybrid_diagnostic_alignment& a, const std::vector<std::string>& units, double duration) {
+bool physical(const nemotron_fa::hybrid_diagnostic_alignment& a, const std::vector<std::string>& units,
+              double duration) {
     if (a.alignment.words.size() != units.size())
         return false;
     double prev = 0;
@@ -48,7 +49,7 @@ bool physical(const nemotron_fa::hybrid_diagnostic_alignment& a, const std::vect
     }
     return true;
 }
-}
+} // namespace
 
 int main() {
     using namespace nemotron_fa;
@@ -70,11 +71,13 @@ int main() {
     hybrid_diagnostic_alignment joined, single;
     std::string error;
     if (!hybrid_align_encoded_f32(heads, hybrid, mean, mean, audio, units, tokens, acoustic, 2, joined, error) ||
-        !physical(joined, units, .24) || joined.path_changed || heads.starts != 3 || heads.ends != 3 || hybrid.dense_calls != 1)
+        !physical(joined, units, .24) || joined.path_changed || heads.starts != 3 || heads.ends != 3 ||
+        hybrid.dense_calls != 1)
         return 1;
     heads.starts = heads.ends = hybrid.dense_calls = 0;
     if (!hybrid_align_encoded_f32(heads, hybrid, mean, mean, audio, units, tokens, acoustic, 64, single, error) ||
-        !physical(single, units, .24) || single.path_changed || heads.starts != 1 || heads.ends != 1 || hybrid.dense_calls != 1)
+        !physical(single, units, .24) || single.path_changed || heads.starts != 1 || heads.ends != 1 ||
+        hybrid.dense_calls != 1)
         return 2;
     for (size_t w = 0; w < units.size(); ++w) {
         const auto& a = joined.alignment.words[w];
