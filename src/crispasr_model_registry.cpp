@@ -1817,21 +1817,18 @@ constexpr Entry k_registry[] = {
      "~401 KB",
      "Apache-2.0 (KittenML/kitten-tts-nano-0.8-fp32)"},
 
-    // Piper — rhasspy/piper VITS TTS. 250+ community voices, 30+ languages.
-    // Default voice: en_US-lessac-medium (~30 MB F16).
-    {"piper", "piper-en_US-lessac-medium-f16.gguf",
-     "https://huggingface.co/cstr/piper-en_US-lessac-medium-GGUF/resolve/main/piper-en_US-lessac-medium-f16.gguf",
-     "~30 MB", nullptr, nullptr},
-    // German voices from the consolidated piper-voices-GGUF repo
-    {"piper", "piper-de_DE-thorsten-medium-f16.gguf",
-     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/main/piper-de_DE-thorsten-medium-f16.gguf",
-     "~30 MB", nullptr, nullptr},
-    {"piper", "piper-de_DE-thorsten-high-f16.gguf",
-     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/main/piper-de_DE-thorsten-high-f16.gguf",
-     "~54 MB", nullptr, nullptr},
-    {"piper", "piper-de_DE-kerstin-low-f16.gguf",
-     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/main/piper-de_DE-kerstin-low-f16.gguf",
-     "~30 MB", nullptr, nullptr},
+    // Reviewed December 28 conversions only. Distinct local filenames prevent
+    // an older cached GGUF from being mistaken for the reviewed bytes.
+    // Dataset terms and upstream collection tag are separate; see hf_readmes.
+    {"piper", "piper-en_GB-cori-hifitts-20261228-medium-f16.gguf",
+     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-en_GB-cori-medium-f16.gguf",
+     "~30 MB", nullptr, nullptr, nullptr, "MIT (upstream collection tag); CC-BY-4.0 dataset: Hi-Fi TTS, SLR109", ",f16,"},
+    {"piper", "piper-de_DE-thorsten_emotional-rdh-20261228-medium-f16.gguf",
+     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-de_DE-thorsten_emotional-medium-f16.gguf",
+     "~36 MB", nullptr, nullptr, nullptr, "MIT (upstream collection tag); CC0 dataset: Thorsten-Voice / rdh", ",f16,"},
+    {"piper", "piper-de_DE-mls-20261228-medium-f16.gguf",
+     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-de_DE-mls-medium-f16.gguf",
+     "~37 MB", nullptr, nullptr, nullptr, "MIT (upstream collection tag); CC-BY-4.0 dataset: MLS, SLR94", ",f16,"},
 
     // Bark — suno/bark 3-stage hierarchical TTS (MIT). bark-small ~300M params,
     // 24 kHz, 10 German speakers (v2/de_speaker_0..9). Single GGUF packs all
@@ -1986,6 +1983,45 @@ constexpr Entry k_registry[] = {
     {"fastpitch", "fastpitch-en-q8_0.gguf",
      "https://huggingface.co/cstr/fastpitch-en-GGUF/resolve/main/fastpitch-en-q8_0.gguf",
      "~120 MB", nullptr, nullptr},
+    // Tiny-Voca v2 (oddadmix/tiny-voca-arabic-code-switching, Apache-2.0):
+    // 4.54M-param Arabic + English code-switching TTS, 24 kHz, two synthetic
+    // voices (arcs_male, arcs_female). Published at cstr/tiny-voca-GGUF,
+    // revision 07a864d19b3adbe2b486c9d8602e40e2803f6510 (card + SHA-256s in
+    // hf_readmes/tiny-voca-GGUF.md and docs/validation/tiny-voca-20261231.md).
+    // F16 (13,222,624 B, sha256 1925f109f5be806c73bbdcc62768c97c9c9a2a2e2bcb22d068531fa2725b416e)
+    // is the default: exact durations, waveform cos 0.9916, EN ASR 0/110.
+    // q4_0 is the guard recipe (13,589,088 B, sha256 74e38dc7eae86ba4cd79e4bb10ce88796ff6581c3287360df33289639dbbcd7b):
+    // 44 block matmuls F16 + 8 small matrices F32, NO Q4_0 tensors despite the
+    // name; waveform cos 0.9993 male / 0.9998 female. f32 is the converter
+    // reference (22,239,776 B, sha256 8cec8315fa61dc481e4b3eeb3ec987899308026d39af1043f54bb9c2022bf089).
+    // Q8_0/Q6_K (phase drift) and unguarded Q4_0/Q4_K (acoustic cos 0.70) are
+    // lossy and NOT published. Quantized tensors are dequantised to host F32
+    // at load: a disk-size win only, no RAM/speed gain.
+    {"tiny-voca", "tiny-voca-f16.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f16.gguf",
+     "~13.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)", ",f16,q4_0,f32,"},
+    {"tiny-voca", "tiny-voca-q4_0.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-q4_0.gguf",
+     "~13.6 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)", ",f16,q4_0,f32,"},
+    {"tiny-voca", "tiny-voca-f32.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f32.gguf",
+     "~22.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)", ",f16,q4_0,f32,"},
+    // Bare-name aliases (`-m tiny-voca-f16|q4_0|f32`) resolve to the same files.
+    {"tiny-voca-f16", "tiny-voca-f16.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f16.gguf",
+     "~13.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)"},
+    {"tiny-voca-q4_0", "tiny-voca-q4_0.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-q4_0.gguf",
+     "~13.6 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)"},
+    {"tiny-voca-f32", "tiny-voca-f32.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f32.gguf",
+     "~22.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)"},
 
     // Truecaser — mayhewsw/pytorch-truecaser ports. BiLSTM is the
     // recommended variant (97.9% F1 on German). Standalone .bin format
@@ -2642,7 +2678,8 @@ std::string crispasr_managed_download(const std::string& filename, const std::st
 bool crispasr_registry_blocks_default_fallback(const std::string& model_arg) {
     const std::string base = basename_of(model_arg);
     return base.rfind("granite-speech-5.0-2b-", 0) == 0 || base.rfind("nemotron-3.5-asr-streaming-0.6b-", 0) == 0 ||
-           base.rfind("moss-transcribe-diarize-ja-nsfw-", 0) == 0 || base == "moss-diarize-ja-nsfw";
+           base.rfind("moss-transcribe-diarize-ja-nsfw-", 0) == 0 || base == "moss-diarize-ja-nsfw" ||
+           base.rfind("piper-", 0) == 0;
 }
 
 bool crispasr_registry_lookup(const std::string& backend, CrispasrRegistryEntry& out,
