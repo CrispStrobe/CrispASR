@@ -2508,7 +2508,6 @@
         "approx_size_mb": 13
       },
       "_gguf_note": "CrispASR converter F32 -> F16 recipe (67 2-D weights F16, rest F32); sha256 1925f109f5be806c73bbdcc62768c97c9c9a2a2e2bcb22d068531fa2725b416e. Default of -m auto --backend tiny-voca. The guard q4_0 recipe (waveform cos 0.9993) and F32 are the other published files.",
-      "voice": null,
       "no_voice": true,
       "tts_phrase": "The quick brown fox jumps over the lazy dog",
       "roundtrip_asr_backend": "parakeet-tdt-0.6b-en",
