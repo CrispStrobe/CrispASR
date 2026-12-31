@@ -56,7 +56,8 @@
   for arch tiny-voca; runtime dequantises quantized tensors to F32 at load.
   Evidence + JSON: docs/validation/tiny-voca-20261231.md#quantization,
   docs/validation/tiny-voca-quant-20261231.json.
-- Published (2026-12-31, follow-up lane `feat/tiny-voca-hf-publish-20261231`):
+- Published (2026-12-31, follow-up lane `feat/tiny-voca-hf-publish-20261231`,
+  PR https://github.com/CrispStrobe/CrispASR/pull/833):
   `cstr/tiny-voca-GGUF` revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`
   (public; uploaded private, read back + SHA-256 checked, then public) with
   `tiny-voca-f16.gguf` (13,222,624 B, sha256 `1925f109…5b416e`, default),
