@@ -271,6 +271,18 @@
   a cancelled iOS job (rerun requested). START/END PR #825 merged into main
   as de1803fb797187e653b51743f26acaa6fd54921d after reference and broad CI.
   No CUDA BF16, V2, or public dispatch claim.
+- **NFA04 Original shared dispatch claim (2026-12-31, Codex):**
+  integrate only the qualified Original CPU reference GGUF into existing
+  shared alignment, C ABI and CLI via authoritative GGUF architecture.
+  Keep native SentencePiece/ICU opt-in, fail closed if unavailable/malformed
+  or given the non-runnable Hybrid companion, preserve explicit whitespace
+  units (including presegmented Japanese), original display text and
+  legacy grouping counts, reject clips outside the current 120 s contract.
+  Preserve existing centisecond ABI with bounded nearest rounding and
+  fail transactional for unrepresentable intervals. Test architecture
+  routing, wrong bundle, cache/thread/offset and existing Qwen/CTC paths;
+  actual C ABI and CLI parity on both pinned PCM/text fixtures. No Hybrid
+  production dispatch, quantization, registry publication or CUDA claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
