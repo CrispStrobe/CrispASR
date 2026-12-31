@@ -2,6 +2,7 @@
 #include "tinyasr_runtime.h"
 #include "whisper_params.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
 
@@ -104,6 +105,20 @@ public:
         if (!stream->start())
             return {};
         return stream;
+    }
+
+    void transcribe_streaming(const float* pcm, int samples, int64_t /*offset*/, const whisper_params& params,
+                              crispasr_stream_callback on_text) override {
+        auto stream = create_realtime_session(params);
+        if (!stream)
+            return;
+        for (int position = 0; position < samples;) {
+            const int count = std::min(samples - position, 1600);
+            if (!stream->append(pcm + position, count, false, on_text))
+                return;
+            position += count;
+        }
+        stream->append(nullptr, 0, true, std::move(on_text));
     }
 
     void shutdown() override { model_.reset(); }

@@ -14,7 +14,7 @@ SOURCE_SHA = None
 RUST_SHA = None
 PROBE = None
 SURFACE_SHA = None
-SURFACE_PROBE = None
+SURFACE_FILES = {}
 
 
 def command(*args, cwd=None, env=None):
@@ -140,8 +140,8 @@ def main():
     if SURFACE_SHA:
         full = work/'full'
         unpack(src.with_name('tinyasr-surfaces.bin'), SURFACE_SHA, full)
-        if SURFACE_PROBE:
-            (full/'tools/validation/tinyasr/surfaces.py').write_text(SURFACE_PROBE, encoding='utf-8')
+        for name, source in SURFACE_FILES.items():
+            (full/name).write_text(source, encoding='utf-8')
         build = work/'build'
         log = work.parent/'tinyasr-build.log'
         try:
@@ -166,6 +166,8 @@ def main():
                          work/'inputs/en-ru-uk.tzf', work/'inputs/jfk.wav', 'en', expected, env=env)
         report['surfaces'] = json.loads(result.splitlines()[-1])
         report['surface_source'] = SURFACE_SHA
+        report['surface_overlays'] = {name: hashlib.sha256(source.encode()).hexdigest()
+                                      for name, source in SURFACE_FILES.items()}
     (work.parent/'tinyasr.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
     shutil.rmtree(work)
 

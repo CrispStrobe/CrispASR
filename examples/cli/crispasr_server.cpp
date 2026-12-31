@@ -2095,11 +2095,14 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             json_error(res, 400, lerr, "invalid_request_error", "language");
             return;
         }
-        if (backend) {
-            const auto error = backend->language_error(rp.language);
-            if (!error.empty()) {
-                json_error(res, 400, error, "invalid_request_error", "language");
-                return;
+        {
+            std::lock_guard<std::mutex> lock(model_mutex);
+            if (backend) {
+                const auto error = backend->language_error(rp.language);
+                if (!error.empty()) {
+                    json_error(res, 400, error, "invalid_request_error", "language");
+                    return;
+                }
             }
         }
         rp.source_lang = form_string(req, "source_lang", rp.source_lang);
@@ -2310,11 +2313,14 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             json_error(res, 400, lerr, "invalid_request_error", "language");
             return;
         }
-        if (backend) {
-            const auto error = backend->language_error(language);
-            if (!error.empty()) {
-                json_error(res, 400, error, "invalid_request_error", "language");
-                return;
+        {
+            std::lock_guard<std::mutex> lock(model_mutex);
+            if (backend) {
+                const auto error = backend->language_error(language);
+                if (!error.empty()) {
+                    json_error(res, 400, error, "invalid_request_error", "language");
+                    return;
+                }
             }
         }
         std::string prompt = form_string(req, "prompt", "");
