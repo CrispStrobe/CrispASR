@@ -12,6 +12,7 @@
 // here: every mask is all-true).
 
 #include "tiny_voca_tts.h"
+#include "core/thread_object.h"
 
 #include "core/cpu_gelu.h"
 #include "core/cpu_linear.h"
@@ -1203,11 +1204,12 @@ int tiny_voca_phonemize(tiny_voca_context* ctx, const char* text, int32_t* ids, 
             stress[i] = ph.stress[(size_t)i];
         if (symbols) {
             // caller-owned UTF-8 strings; stored per call in a static thread-local pool
-            static thread_local std::vector<std::string> pool;
-            if (pool.size() < ph.symbols.size())
-                pool.resize(ph.symbols.size());
-            pool[(size_t)i] = ph.symbols[(size_t)i];
-            symbols[i] = pool[(size_t)i].c_str();
+            static thread_local core_tls::object<std::vector<std::string>> pool;
+            std::vector<std::string>& payload = *pool;
+            if (payload.size() < ph.symbols.size())
+                payload.resize(ph.symbols.size());
+            payload[(size_t)i] = ph.symbols[(size_t)i];
+            symbols[i] = payload[(size_t)i].c_str();
         }
     }
     return (int)ph.ids.size();
