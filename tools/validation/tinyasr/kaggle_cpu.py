@@ -14,6 +14,7 @@ SOURCE_SHA = None
 RUST_SHA = None
 PROBE = None
 SURFACE_SHA = None
+SURFACE_PROBE = None
 
 
 def command(*args, cwd=None, env=None):
@@ -139,17 +140,25 @@ def main():
     if SURFACE_SHA:
         full = work/'full'
         unpack(src.with_name('tinyasr-surfaces.bin'), SURFACE_SHA, full)
+        if SURFACE_PROBE:
+            (full/'tools/validation/tinyasr/surfaces.py').write_text(SURFACE_PROBE, encoding='utf-8')
         build = work/'build'
         log = work.parent/'tinyasr-build.log'
-        with log.open('w') as stream:
-            subprocess.run(['cmake', '-S', full, '-B', build, '-G', 'Ninja',
-                            '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG',
-                            '-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG', '-DCRISPASR_BUILD_TESTS=OFF',
-                            '-DGGML_NATIVE=OFF', '-DGGML_BLAS=OFF', '-DCRISPASR_CURL=OFF',
-                            '-DCRISPASR_OPUS=OFF', '-DCRISPASR_AMR=OFF'],
-                           stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=150)
-            subprocess.run(['cmake', '--build', build, '--parallel', '4', '--target', 'crispasr-cli'],
-                           stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=2700)
+        try:
+            with log.open('w') as stream:
+                subprocess.run(['cmake', '-S', full, '-B', build, '-G', 'Ninja',
+                                '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG',
+                                '-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG', '-DCRISPASR_BUILD_TESTS=OFF',
+                                '-DGGML_NATIVE=OFF', '-DGGML_BLAS=OFF', '-DCRISPASR_CURL=OFF',
+                                '-DCRISPASR_OPUS=OFF', '-DCRISPASR_AMR=OFF'],
+                               stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=150)
+                subprocess.run(['cmake', '--build', build, '--parallel', '4', '--target', 'crispasr-cli'],
+                               stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=2700)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            with log.open('rb') as stream:
+                stream.seek(max(0, log.stat().st_size - 10000))
+                print(stream.read().decode(errors='replace'), flush=True)
+            raise
         lib, = build.rglob('libcrispasr.so')
         env['PYTHONPATH'] = str(full/'python')
         expected = report['fixtures']['en-ru-uk']['transcript']

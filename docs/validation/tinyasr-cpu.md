@@ -35,4 +35,14 @@ Use the same model and runtime environment for `crispasr --server`. Send a pack 
 
 The focused CPU probe builds the upstream library from the pinned source and compares the CrispASR wrapper against direct calls to the TinyASR file API. It checks word timing bounds, live partials and final text, reset behavior and rejection of an unsupported language. The test uses three packs and the existing CrispASR English, Arabic and Korean WAV fixtures. It covers the shared runtime code separately from full CLI, Session or HTTP integration.
 
-The first offline attempt stopped before inference because the staged Rust sysroot lacked its bundled linker. The runner now calls the system C linker.
+The first offline attempt stopped before inference because the staged Rust sysroot lacked its bundled linker. The runner now calls the system C linker. The second probe required identical live partial counts after reset. TinyASR adjusts its partial cadence using measured decode time, so the final probe requires stable final text, one finish and valid partials on each run.
+
+Kaggle CPU version 15 completed the adapter probe. All three packs matched the direct upstream API for recorded transcript and word timings.
+
+| Pack | Encoder | Timed words | Nonempty live partials, first and repeated |
+|---|---|---:|---|
+| en-ru-uk | Zipformer | 22 | 20, 23 |
+| ar | Zipformer | 14 | 13, 14 |
+| ko | Zapformer | 15 | 8, 8 |
+
+Each pack produced the same live final text after reset and rejected an unavailable language. The script SHA-256 was `e442c969fce1b8dbe5a0fbb5cf64d70547a9b8c13cb46601d47a8fc57aa22095`. The two recognition modes can produce different text. These are three clips on one CPU host. [Adapter receipt](tinyasr-cpu-20261231.json)

@@ -38,6 +38,7 @@ def main():
         pcm = np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float32)/32768
     with Session(str(model), lib_path=str(lib), n_threads=2, use_gpu=False) as session:
         check(session.backend == 'tinyasr', 'Session misdetected model')
+        session.set_beam_size(4)
         segments = session.transcribe(pcm, language=lang)
         text = ' '.join(s.text.strip() for s in segments)
         check(text == expected, f'Session text {text!r}')
