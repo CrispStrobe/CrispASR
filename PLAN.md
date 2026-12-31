@@ -207,6 +207,12 @@
   preparation, F32 Dense outputs, Fusion features/coefficients/distributions
   and timings. Actual conversion and GGML neural parity remain pending;
   diagnostics use captured Original hidden/path/local logits, not V2 BF16.
+- **NFA03 V2 orchestration follow-up claim (2026-12-31, Codex):**
+  join the native coarse path, Original-path Dense, START bonus/search,
+  re-pool after a changed path, adaptive START, physical repair, END
+  features/Fusion and exact endpoint clamp. Keep the CPU F32 path explicitly
+  diagnostic, with BF16 hidden storage, no public dispatch or full V2 CUDA
+  claim. Add model-free transactional/chunking/changed-path controls.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
