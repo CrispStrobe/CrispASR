@@ -1,5 +1,7 @@
 ### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
 
+- PR: https://github.com/CrispStrobe/CrispASR/pull/832 (branch `feat/tiny-voca-tts-20261231`).
+
 - Source `oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0, 4.54M params,
   24 kHz, voices `arcs_male`/`arcs_female`, 86-symbol Arabic+English IPA
   inventory), built on Muhammed Nazeem's Tiny-Voca v2 architecture. Verified
