@@ -32,7 +32,6 @@ INTENTIONAL_EXCLUSIONS = {
         "zonos": "HF repo not yet uploaded",
         "zonos-tts": "alias for zonos",
         "fastpitch": "paused per user request",
-        "tiny-voca": "no published GGUF yet (convert locally with models/convert-tiny-voca-to-gguf.py)",
         "qwen3-1.7b": "ASR variant — same runtime as qwen3, tested via mega-asr (1.7B LoRA variant)",
         "omniasr-llm-1b": "size variant — tested via omniasr-llm (300m)",
     },

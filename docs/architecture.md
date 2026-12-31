@@ -1627,8 +1627,11 @@ pad/blank/oov). Currently character-level; G2P not yet implemented.
 ### tiny-voca
 
 Tiny-Voca v2 (`oddadmix/tiny-voca-arabic-code-switching`, Apache-2.0,
-4.54M params), single ~21 MB F32 GGUF (184 tensors, PyTorch state_dict names),
-24 kHz mono, two voices (`arcs_male`, `arcs_female`). **Not VITS.** A
+4.54M params), GGUF (184 tensors, PyTorch state_dict names, 22.24 MB F32
+reference), 24 kHz mono, two voices (`arcs_male`, `arcs_female`). **Not VITS.**
+Published at `cstr/tiny-voca-GGUF`: F16 13.22 MB (default of `-m auto`), guard
+`q4_0` recipe 13.59 MB (44 block matmuls F16 + 8 small matrices F32), F32
+22.24 MB. A
 feed-forward transformer with a pitch-driven source-filter waveform head
 (verified from the Hugging Face reference code `tiny_voca/model.py`):
 

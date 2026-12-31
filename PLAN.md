@@ -56,11 +56,31 @@
   for arch tiny-voca; runtime dequantises quantized tensors to F32 at load.
   Evidence + JSON: docs/validation/tiny-voca-20261231.md#quantization,
   docs/validation/tiny-voca-quant-20261231.json.
-- Open: publish the GGUF on HF and add a registry row + AUTO_DOWNLOAD cap
-  (`-m auto` today unavailable); reuse CrispEmbed Ichkil/crisp-tashkeel instead
-  of the glossary; ggml graph path for GPU (runtime is CPU-only today);
-  multi-split sentence parity against the reference tokenizer for arbitrary
-  texts; larger ASR-roundtrip sweep on Kaggle/Colab if desired.
+- Published (2026-12-31, follow-up lane `feat/tiny-voca-hf-publish-20261231`):
+  `cstr/tiny-voca-GGUF` revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`
+  (public; uploaded private, read back + SHA-256 checked, then public) with
+  `tiny-voca-f16.gguf` (13,222,624 B, sha256 `1925f109…5b416e`, default),
+  `tiny-voca-q4_0.gguf` (13,589,088 B, sha256 `74e38dc7…bbcd7b`, guard recipe)
+  and `tiny-voca-f32.gguf` (22,239,776 B, sha256 `8cec8315…2bf089`, reference);
+  card `hf_readmes/tiny-voca-GGUF.md` + upstream LICENSE/NOTICE/UPSTREAM.md/
+  manifest.json. All three reproduce byte-for-byte from upstream
+  `model.safetensors` (revision `3b44d63e…09e807`) on merged main `d5bdac3cd`.
+  Registry: `tiny-voca` (F16 default) + aliases `tiny-voca-f16`,
+  `tiny-voca-q4_0`, `tiny-voca-f32` pinned to that revision, published quants
+  allowlisted (`--model-quant f16|q4_0|f32`; q8_0 refused), `CAP_AUTO_DOWNLOAD`
+  added (`src/core/backend_caps_table.h` regenerated). Online smoke: `-m auto`,
+  each alias and `--model-quant q4_0` downloaded with matching SHA-256 and
+  synthesized; `tts_asr_roundtrip.py` on the downloaded F16 read 0/110 English
+  words with both moonshine-tiny and parakeet-tdt-0.6b-v3 q4_k. Evidence:
+  docs/validation/tiny-voca-20261231.md#publication-hugging-face--registry-20261231;
+  regression manifest entry `tiny-voca-f16-en`. Q8_0/Q6_K, Q5_K and unguarded
+  Q4_0/Q4_K stay unpublished (lossy).
+- Open: reuse CrispEmbed Ichkil/crisp-tashkeel instead of the glossary; ggml
+  graph path for GPU (runtime is CPU-only today; quantized files dequantise to
+  F32 at load, so they are a disk-size win only); hosted CI consumer test of
+  the tiny-voca auto-download path (local online smoke only); multi-split
+  sentence parity against the reference tokenizer for arbitrary texts; larger
+  ASR-roundtrip sweep on Kaggle/Colab if desired.
 
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 

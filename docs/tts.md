@@ -138,7 +138,7 @@ object pipeline. To test raw streaming in `cmd.exe`, request
 | **`bark`** | Suno Bark: 3-stage GPT-2 (text→semantic→coarse→fine) + EnCodec 24 kHz decoder. All sub-models packed into one GGUF. Supports speaker conditioning via `.npz` prompts. MIT license. | Yes (`--voice <speaker.npz>`) | ~423 MB via `-m auto` (selective Q4_K) |
 | **`speecht5`** | Microsoft SpeechT5 80M: char-level encoder (12L) + AR mel decoder (6L) + 5-conv postnet + HiFi-GAN @ 16 kHz. MIT. Speaker via 512-d x-vector; without `--voice` the one published with the model. Numbers are read in English, or in German with `-l de` (for `speecht5-german-f16.gguf`, whose German is hard to understand, as the original's is). | Yes (`--voice <xvector.bin>`, raw float32) | ~300 MB via `-m auto` (F16 GGUF) |
 | **`fastpitch`** | NVIDIA FastPitch 60M: non-autoregressive parallel TTS — 6L FFTransformer encoder + duration/pitch predictors + length regulator + 6L FFTransformer decoder + HiFi-GAN @ 22 kHz. Deterministic (no sampling). CC-BY-4.0. | No (single speaker) | ~230 MB via `-m auto` (Q8_0 GGUF) |
-| [`tiny-voca`](#tiny-voca--arabic--english-code-switching) | Tiny-Voca v2 4.54M (`oddadmix/tiny-voca-arabic-code-switching`, Apache-2.0): 4/2/5-layer feed-forward transformer + pitch-driven source-filter head (band-limited harmonic pulse train + gaussian noise shaped by complex-cepstrum STFT filters) @ 24 kHz. Arabic + English code-switching, voices `arcs_male` / `arcs_female`, 86-symbol IPA inventory. `--voice`, `--tts-speed`, `--tts-pitch-shift`. Not VITS. | No (two preset voices) | Convert with `models/convert-tiny-voca-to-gguf.py` (~21 MB F32, no `-m auto` entry yet) |
+| [`tiny-voca`](#tiny-voca--arabic--english-code-switching) | Tiny-Voca v2 4.54M (`oddadmix/tiny-voca-arabic-code-switching`, Apache-2.0): 4/2/5-layer feed-forward transformer + pitch-driven source-filter head (band-limited harmonic pulse train + gaussian noise shaped by complex-cepstrum STFT filters) @ 24 kHz. Arabic + English code-switching, voices `arcs_male` / `arcs_female`, 86-symbol IPA inventory. `--voice`, `--tts-speed`, `--tts-pitch-shift`. Not VITS. | No (two preset voices) | ~13.2 MB via `-m auto` (F16 default; guard `q4_0` 13.6 MB and F32 22.2 MB at `cstr/tiny-voca-GGUF`) |
 | **`bananamind-tts`** | BananaMind-TTS-V2.1 13M: Tacotron-lite (char tokenizer + Conv1d+BN+ReLU encoder + BiLSTM + AR GRU decoder with location-sensitive attention + postnet) + HiFi-GAN @ 22 kHz. English (LJ Speech) and German (ThorstenVoice). Apache-2.0. Runtime is designed as a template for standard Tacotron2 ports — add `decoder_rnn_type=lstm` to the GGUF to switch to the LSTM decoder path ([architecture notes](architecture.md#bananamind-tts)). | No (fixed voice per locale) | ~40 MB Q8_0 / ~50 MB F32 per locale |
 | [`parler-tts`](#parler-tts--prompt-conditioned-voice-description) | Parler TTS Mini v1.1 (~900M): T5 encoder + MusicGen decoder + DAC 44.1 kHz. Apache-2.0. Prompt-conditioned: describe the voice in natural language via `--instruct`. | No (prompt-conditioned) | ~900 MB via `-m auto` (Q8_0 GGUF) |
 | **`voxcpm2-tts`** | VoxCPM2: 2B Qwen2 backbone + flow matching + VAE decoder @ 48 kHz. Zero-shot voice cloning via `--voice <ref.wav>`. | Yes | ~2.4 GB via `-m auto` |
@@ -2234,7 +2234,17 @@ noise, each shaped in the STFT domain by time-varying complex-cepstrum filters
 scratch on ~133 h of code-switched Arabic/English synthetic speech.
 
 ```bash
-# 1. Convert the Hugging Face weights (one-time, needs numpy + gguf;
+# 1. Use the published GGUF (auto-downloaded into ~/.cache/crispasr)
+crispasr --backend tiny-voca -m auto \
+    --tts "اجتماع الـ team سيكون غدا على Zoom، فلا تنس مراجعة الـ slides." \
+    --voice arcs_female --tts-output out.wav
+
+# Registry aliases / files (all pinned to cstr/tiny-voca-GGUF):
+#   tiny-voca (default = tiny-voca-f16.gguf), tiny-voca-f16, tiny-voca-q4_0, tiny-voca-f32
+crispasr --backend tiny-voca -m tiny-voca-q4_0 \
+    --tts "أرسلت لك الـ link على الـ email." --tts-output probe.wav
+
+# Or convert the Hugging Face weights yourself (one-time, needs numpy + gguf;
 #    the English lexicon comes from the model's phonemizer/lexicon.tsv and
 #    $DIZIONE_DATA, the Arabic vowel glossary is optional, see below)
 git lfs clone https://huggingface.co/oddadmix/tiny-voca-arabic-code-switching /models/tiny-voca
@@ -2246,11 +2256,26 @@ python models/convert-tiny-voca-to-gguf.py \
     --speaker-identity-evidence "model card: All voices are synthetic" \
     --output tiny-voca-arabic-code-switching-f32.gguf
 
-# 2. Synthesize (Arabic + English in one sentence)
+# 2. Synthesize with the local file
 crispasr --backend tiny-voca -m tiny-voca-arabic-code-switching-f32.gguf \
     --tts "اجتماع الـ team سيكون غدا على Zoom، فلا تنس مراجعة الـ slides." \
     --voice arcs_female --tts-output out.wav
 ```
+
+Published files at [`cstr/tiny-voca-GGUF`](https://huggingface.co/cstr/tiny-voca-GGUF)
+(revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`, card + SHA-256s in
+`hf_readmes/tiny-voca-GGUF.md`):
+
+| file | bytes | sha256 | what |
+|---|---:|---|---|
+| `tiny-voca-f16.gguf` | 13,222,624 | `1925f109…5b416e` | default: 67 2-D weights F16, the rest F32; exact durations, waveform cos 0.9916, EN ASR 0/110 |
+| `tiny-voca-q4_0.gguf` | 13,589,088 | `74e38dc7…bbcd7b` | guard recipe: 44 block matmuls F16 + 8 small matrices F32 (no Q4_0 tensors); waveform cos 0.9993 male / 0.9998 female |
+| `tiny-voca-f32.gguf` | 22,239,776 | `8cec8315…2bf089` | converter F32 reference, bit-exact to the source tensors |
+
+`-m auto --backend tiny-voca` fetches the F16 default; `--model-quant q4_0` or
+`f32` picks the other two (unpublished quants are refused). Q8_0/Q6_K and
+unguarded Q4_0/Q4_K are lossy and not published (see Quantization below).
+`-m <file.gguf>` keeps working.
 
 - `--voice arcs_male` (default, index 0) or `arcs_female` (index 1); the session
   ABI exposes the same via `crispasr_session_set_speaker_id` /
@@ -2373,6 +2398,14 @@ recipe (`--tensor-type` still overrides); unguarded Q4_0/Q4_K was measured at
 acoustic cos 0.70, 5 drifted durations and 1/110 English errors. Details and
 numbers: [docs/validation/tiny-voca-20261231.md](validation/tiny-voca-20261231.md#quantization)
 and [the results JSON](validation/tiny-voca-quant-20261231.json).
+
+Published at `cstr/tiny-voca-GGUF`: `tiny-voca-f32.gguf` (reference),
+`tiny-voca-f16.gguf` (`crispasr-quantize in.gguf out.gguf q8_0 --tensor-type
+'.*\.weight=f16'`, the default) and `tiny-voca-q4_0.gguf` (the guard recipe
+from `crispasr-quantize in.gguf out.gguf q4_0`). Q8_0/Q6_K (phase drift),
+Q5_K and unguarded Q4_0/Q4_K are not published. Quantized tensors are
+dequantised to host F32 once at load, so those files are a disk-size win only —
+compute stays on the F32 loop path (no RAM or speed gain).
 
 ### Limitations
 

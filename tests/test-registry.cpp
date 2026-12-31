@@ -919,8 +919,11 @@ TEST_CASE("registry: fill with preferred quant does not crash on any entry (#152
         CrispasrRegistryEntry eq;
         const bool found = crispasr_registry_lookup(e.backend, eq, "q4_k");
         if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon" ||
-            e.backend == "moss-diarize-ja-nsfw" || e.backend == "piper") {
-            // These profiles have no qualified Q4_K artifact.
+            e.backend == "moss-diarize-ja-nsfw" || e.backend == "piper" || e.backend == "tiny-voca") {
+            // These profiles have no qualified Q4_K artifact. tiny-voca publishes
+            // F16 (default), the guard Q4_0 recipe and F32 only (a q4_k request
+            // is the SAME guard file bytes as q4_0 — docs/tts.md — so it is not
+            // a separate artifact).
             REQUIRE_FALSE(found);
             continue;
         }
@@ -1252,4 +1255,38 @@ TEST_CASE("registry: LFM2-Audio brings the detokenizer that its speech needs", "
     CHECK(entry.companion_filename == "lfm2-audio-1.5b-f16-detokenizer.gguf");
     REQUIRE(crispasr_registry_lookup_by_filename("lfm2-audio-1.5b-jp-q5_k.gguf", entry));
     CHECK(entry.companion_filename == "lfm2-audio-1.5b-jp-f16-detokenizer.gguf");
+}
+
+TEST_CASE("registry: tiny-voca defaults to F16 and pins the published GGUFs", "[unit][registry][tiny-voca]") {
+    const std::string rev = "07a864d19b3adbe2b486c9d8602e40e2803f6510";
+    CrispasrRegistryEntry e;
+    REQUIRE(crispasr_registry_lookup("tiny-voca", e));
+    REQUIRE(e.filename == "tiny-voca-f16.gguf");
+    REQUIRE(e.url == "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/" + rev + "/tiny-voca-f16.gguf");
+    REQUIRE(e.approx_size == "~13.2 MB");
+    REQUIRE(e.license.find("Apache-2.0") != std::string::npos);
+    REQUIRE(e.companion_filename.empty());
+
+    for (const char* alias : {"tiny-voca-f16", "tiny-voca-q4_0", "tiny-voca-f32"}) {
+        CrispasrRegistryEntry a;
+        REQUIRE(crispasr_registry_lookup(alias, a));
+        REQUIRE(a.backend == alias);
+        REQUIRE(a.filename == std::string(alias) + ".gguf");
+        REQUIRE(a.url == "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/" + rev + "/" + alias + ".gguf");
+        REQUIRE(crispasr_registry_lookup_by_filename(a.filename, e));
+        REQUIRE(e.url.find("/resolve/" + rev + "/") != std::string::npos);
+    }
+
+    // --model-quant selects the published files; unpublished quants are refused
+    // instead of building a 404 URL.
+    REQUIRE(crispasr_registry_lookup("tiny-voca", e, "q4_0"));
+    REQUIRE(e.filename == "tiny-voca-q4_0.gguf");
+    REQUIRE(e.url == "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/" + rev + "/tiny-voca-q4_0.gguf");
+    REQUIRE(e.approx_size == "~13.6 MB");
+    REQUIRE(crispasr_registry_lookup("tiny-voca", e, "f32"));
+    REQUIRE(e.filename == "tiny-voca-f32.gguf");
+    REQUIRE(e.approx_size == "~22.2 MB");
+    for (const char* quant : {"q8_0", "q6_k", "q4_k", "q5_k"}) {
+        REQUIRE_FALSE(crispasr_registry_lookup("tiny-voca", e, quant));
+    }
 }

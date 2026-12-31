@@ -311,7 +311,7 @@ quick-start commands and engine selection guidance.
 | **bark** | [`cstr/bark-small-GGUF`](https://huggingface.co/cstr/bark-small-GGUF) | Suno Bark 3-stage GPT-2 TTS: text→semantic (12L) → coarse EnCodec (12L, 2 codebooks) → fine (12L, 8 codebooks) → EnCodec 24 kHz decoder; speaker conditioning via `.npz` prompts (`--voice <file.npz>`) | multilingual | MIT |
 | **speecht5** | [`cstr/speecht5-tts-GGUF`](https://huggingface.co/cstr/speecht5-tts-GGUF) | SpeechT5 80M: char-level encoder (12L) + AR mel decoder (6L) + 5-layer conv postnet + HiFi-GAN at 16 kHz; speaker via 512-d x-vector (`--voice <xvector.bin>`) | en | MIT |
 | **fastpitch** | [`cstr/fastpitch-en-GGUF`](https://huggingface.co/cstr/fastpitch-en-GGUF) | NVIDIA FastPitch 60M: non-autoregressive parallel TTS — 6L encoder + duration/pitch predictors + 6L decoder + HiFi-GAN at 22 kHz; deterministic, single forward pass ([more](docs/architecture.md#fastpitch)) | en | CC-BY-4.0 |
-| **tiny-voca** | [`oddadmix/tiny-voca-arabic-code-switching`](https://huggingface.co/oddadmix/tiny-voca-arabic-code-switching) | Tiny-Voca v2 4.54M: feed-forward transformer + pitch-driven source-filter head at 24 kHz; Arabic + English code-switching, two voices (`arcs_male`, `arcs_female`); convert with `models/convert-tiny-voca-to-gguf.py` ([more](docs/architecture.md#tiny-voca)) | ar, en | Apache-2.0 |
+| **tiny-voca** | [`cstr/tiny-voca-GGUF`](https://huggingface.co/cstr/tiny-voca-GGUF) (upstream [`oddadmix/tiny-voca-arabic-code-switching`](https://huggingface.co/oddadmix/tiny-voca-arabic-code-switching)) | Tiny-Voca v2 4.54M: feed-forward transformer + pitch-driven source-filter head at 24 kHz; Arabic + English code-switching, two voices (`arcs_male`, `arcs_female`); F16 default via `-m auto`, guard `q4_0` and F32 published too ([more](docs/architecture.md#tiny-voca)) | ar, en | Apache-2.0 |
 | **bananamind-tts** | `Banaxi-Tech/BananaMind-TTS-V2.1-Preview` | BananaMind-TTS 13M: Tacotron-lite char-level encoder (Conv+BN+BiLSTM) + AR GRU decoder with location-sensitive attention + postnet + HiFi-GAN at 22 kHz; fixed voice per locale ([more](docs/architecture.md#bananamind-tts)) | en, de | Apache-2.0 |
 | **parler-tts** | [`cstr/parler-tts-mini-v1.1-GGUF`](https://huggingface.co/cstr/parler-tts-mini-v1.1-GGUF) | Parler TTS Mini v1.1 (~900M): T5 encoder + MusicGen decoder + DAC 44.1 kHz; prompt-conditioned (describe voice in text via `--instruct`) | en | Apache-2.0 |
 | **outetts** | [`cstr/outetts-0.3-1b-GGUF`](https://huggingface.co/cstr/outetts-0.3-1b-GGUF) | OLMo-1B talker + WavTokenizer single-codebook VQ-GAN at 24 kHz; voice cloning via speaker profile JSON (`--voice <speaker.json>`) | en | CC-BY-NC-SA-4.0 |
@@ -343,7 +343,7 @@ quick-start commands and engine selection guidance.
 | speecht5 | yes (xvec) | — | 16 | yes | — |
 | parler-tts | — | temp | 44 | yes | — |
 | fastpitch | — | — | 22 | — | — |
-| tiny-voca | — | — (seed) | 24 | — | — |
+| tiny-voca | — | — (seed) | 24 | yes | — |
 | piper | — | — | 22 | — | — |
 | pocket-tts | yes | temp | 24 | yes | — |
 | pokka-tts | yes (`--voice ref.wav`) + presets | temp | 24 | yes | — |

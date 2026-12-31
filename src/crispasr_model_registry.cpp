@@ -1983,6 +1983,45 @@ constexpr Entry k_registry[] = {
     {"fastpitch", "fastpitch-en-q8_0.gguf",
      "https://huggingface.co/cstr/fastpitch-en-GGUF/resolve/main/fastpitch-en-q8_0.gguf",
      "~120 MB", nullptr, nullptr},
+    // Tiny-Voca v2 (oddadmix/tiny-voca-arabic-code-switching, Apache-2.0):
+    // 4.54M-param Arabic + English code-switching TTS, 24 kHz, two synthetic
+    // voices (arcs_male, arcs_female). Published at cstr/tiny-voca-GGUF,
+    // revision 07a864d19b3adbe2b486c9d8602e40e2803f6510 (card + SHA-256s in
+    // hf_readmes/tiny-voca-GGUF.md and docs/validation/tiny-voca-20261231.md).
+    // F16 (13,222,624 B, sha256 1925f109f5be806c73bbdcc62768c97c9c9a2a2e2bcb22d068531fa2725b416e)
+    // is the default: exact durations, waveform cos 0.9916, EN ASR 0/110.
+    // q4_0 is the guard recipe (13,589,088 B, sha256 74e38dc7eae86ba4cd79e4bb10ce88796ff6581c3287360df33289639dbbcd7b):
+    // 44 block matmuls F16 + 8 small matrices F32, NO Q4_0 tensors despite the
+    // name; waveform cos 0.9993 male / 0.9998 female. f32 is the converter
+    // reference (22,239,776 B, sha256 8cec8315fa61dc481e4b3eeb3ec987899308026d39af1043f54bb9c2022bf089).
+    // Q8_0/Q6_K (phase drift) and unguarded Q4_0/Q4_K (acoustic cos 0.70) are
+    // lossy and NOT published. Quantized tensors are dequantised to host F32
+    // at load: a disk-size win only, no RAM/speed gain.
+    {"tiny-voca", "tiny-voca-f16.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f16.gguf",
+     "~13.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)", ",f16,q4_0,f32,"},
+    {"tiny-voca", "tiny-voca-q4_0.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-q4_0.gguf",
+     "~13.6 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)", ",f16,q4_0,f32,"},
+    {"tiny-voca", "tiny-voca-f32.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f32.gguf",
+     "~22.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)", ",f16,q4_0,f32,"},
+    // Bare-name aliases (`-m tiny-voca-f16|q4_0|f32`) resolve to the same files.
+    {"tiny-voca-f16", "tiny-voca-f16.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f16.gguf",
+     "~13.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)"},
+    {"tiny-voca-q4_0", "tiny-voca-q4_0.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-q4_0.gguf",
+     "~13.6 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)"},
+    {"tiny-voca-f32", "tiny-voca-f32.gguf",
+     "https://huggingface.co/cstr/tiny-voca-GGUF/resolve/07a864d19b3adbe2b486c9d8602e40e2803f6510/tiny-voca-f32.gguf",
+     "~22.2 MB", nullptr, nullptr, nullptr,
+     "Apache-2.0 (oddadmix/tiny-voca-arabic-code-switching; synthetic voices)"},
 
     // Truecaser — mayhewsw/pytorch-truecaser ports. BiLSTM is the
     // recommended variant (97.9% F1 on German). Standalone .bin format
