@@ -49,8 +49,8 @@ bool gguf_original::align(const std::vector<float>& audio, const std::vector<std
         error = "Original GGUF model is not loaded";
         return false;
     }
-    return original_align(data_->tokenizer, clean_unit_unicode, data_->acoustic, &data_->heads, audio, units,
-                          options, output, error, data_->threads);
+    return original_align(data_->tokenizer, clean_unit_unicode, data_->acoustic, &data_->heads, audio, units, options,
+                          output, error, data_->threads);
 }
 
 } // namespace nemotron_fa

@@ -13,8 +13,8 @@ public:
     gguf_original();
     ~gguf_original();
     bool load(const char* path, int threads, std::string& error);
-    bool align(const std::vector<float>& audio, const std::vector<std::string>& units,
-               const original_options& options, original_alignment& output, std::string& error) const;
+    bool align(const std::vector<float>& audio, const std::vector<std::string>& units, const original_options& options,
+               original_alignment& output, std::string& error) const;
 
 private:
     struct impl;

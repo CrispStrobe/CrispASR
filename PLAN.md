@@ -213,6 +213,15 @@
   features/Fusion and exact endpoint clamp. Keep the CPU F32 path explicitly
   diagnostic, with BF16 hidden storage, no public dispatch or full V2 CUDA
   claim. Add model-free transactional/chunking/changed-path controls.
+  Implemented generic and two-GGUF native F32 diagnostic pipelines, with
+  full-vocabulary initial CTC, lossless subset extraction for search,
+  one Dense pass on initial word pools and START re-pooling on changed
+  paths. Strict native controls and ASan/UBSan pass, including forced
+  changed path, single/multi-batch agreement, bounded intervals and
+  transactional rejection. Hosted both-fixture probe starts from PCM and
+  explicit units; compares pinned Python F32 diagnostic (Original CPU
+  acoustic capture, actual weights and source V2 functions, no autocast),
+  exact initial/selected paths and physical/timing checks. Hosted pending.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
@@ -236,8 +245,17 @@
   Hosted probe accepts only PCM, UTF-8 units and pinned GGUF, uses batch
   size seven, checks IDs/cuts/CTC paths and repair flags exactly, compares
   refined/final seconds with existing Original capture and checks physical
-  interval invariants. Waiting for real checkpoint run; no source-joined
-  inference receipt yet.
+  interval invariants. Hosted run 52941669843 passed all functional steps,
+  including the complete native Original pipeline on both speech fixtures.
+  Exact IDs/cuts/CTC paths/text/repair flags on 35 English and 46 Japanese
+  tokens; 36 positive, bounded, nonoverlapping words. Final interval max
+  error 2.80762 microseconds JFK and 1.11759 microseconds Japanese, from
+  PCM plus text only (implementation parity, not accuracy ground truth).
+  [English](docs/validation/issue813-original-pipeline-jfk.json) and
+  [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
+  receipts from SHA-256 verified artifact 18320418366. The only job failure
+  was five-file clang-format; applied its exact patch and blob-verified.
+  Confirmation run pending. No CUDA BF16, V2, or public dispatch claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and

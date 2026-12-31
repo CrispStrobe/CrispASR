@@ -91,8 +91,8 @@ bool original_align_encoded(const local_head_weights* heads, const std::vector<f
         original_alignment result;
         result.ctc_frames = acoustic.ctc_frames;
         result.tokens = tokens;
-        if (!coarse_spans(acoustic.log_probs, acoustic.ctc_frames, acoustic_vocab, tokens.blank, tokens.ids, tokens.cuts,
-                          result.token_spans, result.word_spans)) {
+        if (!coarse_spans(acoustic.log_probs, acoustic.ctc_frames, acoustic_vocab, tokens.blank, tokens.ids,
+                          tokens.cuts, result.token_spans, result.word_spans)) {
             error = "Original CTC path is infeasible";
             return false;
         }
@@ -110,8 +110,8 @@ bool original_align_encoded(const local_head_weights* heads, const std::vector<f
             // already-built feature batches, never independently pool chunks.
             if (!make_local_timeline(audio, timeline, error) ||
                 !make_start_features(timeline, audio.size(), acoustic.log_probs, acoustic.ctc_frames, acoustic_vocab,
-                                     tokens.blank, acoustic.hidden, tokens.ids, tokens.cuts, result.token_spans,
-                                     shared, error))
+                                     tokens.blank, acoustic.hidden, tokens.ids, tokens.cuts, result.token_spans, shared,
+                                     error))
                 return false;
         }
         if (options.start_head) {
@@ -155,7 +155,8 @@ bool original_align_encoded(const local_head_weights* heads, const std::vector<f
                 const auto part = end_part(all, first, count);
                 std::vector<float> logits;
                 std::vector<double> predicted;
-                if (!end_head_forward(*heads, part, logits, error) || !decode_end_logits(part, logits, predicted, error))
+                if (!end_head_forward(*heads, part, logits, error) ||
+                    !decode_end_logits(part, logits, predicted, error))
                     return false;
                 ends.insert(ends.end(), predicted.begin(), predicted.end());
             }
@@ -186,8 +187,8 @@ bool original_align_encoded(const local_head_weights* heads, const std::vector<f
 
 bool original_align(const unit_tokenizer& tokenizer, const unit_cleaner& cleaner, const acoustic_weights& acoustic,
                     const local_head_weights* heads, const std::vector<float>& audio,
-                    const std::vector<std::string>& units, const original_options& options,
-                    original_alignment& output, std::string& error, int threads) {
+                    const std::vector<std::string>& units, const original_options& options, original_alignment& output,
+                    std::string& error, int threads) {
     output = {};
     error.clear();
     if (!valid_request(heads, audio, units, options, error))
