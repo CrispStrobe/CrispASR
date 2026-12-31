@@ -198,6 +198,15 @@
   using shared CPU GGML matrices. Qualify against pinned real-weight
   PyTorch F32 CPU diagnostic (round input storage per source; no CUDA
   autocast), not full V2 CUDA BF16 or end-to-end accuracy.
+  Implemented 32-tensor strict conversion/roundtrip and GGML provider,
+  native Dense input rounding/padding/word pools, subpixel and four masked
+  dilated convolution blocks, global/conditional scores and real adaptive
+  15-to-32-to-4 Fusion. Local strict C++ controls and ASan/UBSan pass;
+  Python scripts syntax-checked. Hosted gates compare real pinned weights
+  on both speech fixtures, independently check source and shared-timeline
+  preparation, F32 Dense outputs, Fusion features/coefficients/distributions
+  and timings. Actual conversion and GGML neural parity remain pending;
+  diagnostics use captured Original hidden/path/local logits, not V2 BF16.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16

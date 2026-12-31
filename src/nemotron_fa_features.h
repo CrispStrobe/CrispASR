@@ -12,6 +12,10 @@ constexpr int local_channels = 91;
 constexpr int local_start_frames = 49;
 constexpr int local_context_width = 1280;
 
+// Finite-input IEEE storage roundtrips shared by the Original and Dense diagnostics.
+float round_bfloat16(float value);
+float round_float16(float value);
+
 struct local_timeline {
     int origin = 0; // 10 ms ticks
     int rows = 0;
