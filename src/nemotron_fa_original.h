@@ -43,7 +43,7 @@ bool original_align_encoded(const local_head_weights* heads, const std::vector<f
 // runtime dispatch, speaker streams, resampling, quantization or V2 hybrid.
 bool original_align(const unit_tokenizer& tokenizer, const unit_cleaner& cleaner, const acoustic_weights& acoustic,
                     const local_head_weights* heads, const std::vector<float>& audio,
-                    const std::vector<std::string>& units, const original_options& options,
-                    original_alignment& output, std::string& error, int threads = 1);
+                    const std::vector<std::string>& units, const original_options& options, original_alignment& output,
+                    std::string& error, int threads = 1);
 
 } // namespace nemotron_fa

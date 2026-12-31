@@ -22,8 +22,8 @@ public:
             return zeros.data();
         return nullptr;
     }
-    bool project(const std::string& name, const std::string&, const std::vector<float>& input,
-                 int rows, int in, int out, int kernel, std::vector<float>& output) const override {
+    bool project(const std::string& name, const std::string&, const std::vector<float>& input, int rows, int in,
+                 int out, int kernel, std::vector<float>& output) const override {
         if (reject || input.size() != size_t(rows) * in * kernel)
             return false;
         output.assign(size_t(rows) * out, 0.0f);
@@ -161,8 +161,8 @@ int main() {
 
     options.repair = true;
     heads.reject = true;
-    if (original_align_encoded(&heads, audio, units, tokens, acoustic, options, out, error) ||
-        !out.words.empty() || error.empty())
+    if (original_align_encoded(&heads, audio, units, tokens, acoustic, options, out, error) || !out.words.empty() ||
+        error.empty())
         return 13;
     if (original_align_encoded(nullptr, audio, units, tokens, acoustic, options, out, error) || !out.words.empty())
         return 14;
@@ -176,9 +176,12 @@ int main() {
         return 16;
     reject_tokenizer tokenizer;
     no_acoustic encoder;
-    auto identity = [](const std::string& in, std::string& cleaned, std::string&) { cleaned = in; return true; };
-    if (original_align(tokenizer, identity, encoder, nullptr, audio, units, coarse, out, error) ||
-        encoder.called || !out.words.empty() || error.empty())
+    auto identity = [](const std::string& in, std::string& cleaned, std::string&) {
+        cleaned = in;
+        return true;
+    };
+    if (original_align(tokenizer, identity, encoder, nullptr, audio, units, coarse, out, error) || encoder.called ||
+        !out.words.empty() || error.empty())
         return 17;
     return 0;
 }
