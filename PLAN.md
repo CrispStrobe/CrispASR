@@ -170,6 +170,13 @@
   Hosted numerical and build/controls passed; only exact clang-format
   patch required. Original native pipeline integration and V2 hybrid remain
   separate. Tokenizer PR #822 merged 2026-12-31.
+- **NFA03 V2 search/fusion math claim (2026-12-31, Codex):** independently
+  port the pinned plain-text word-conditioned Dense interpolation,
+  boundary potential/START probability bonus, byte-trace CTC search with
+  exact tie order, and fb=False adaptive Fusion feature, mask, mean/median
+  and exact physical endpoint semantics. Use pinned hybrid.py numerical
+  equations on synthetic logits and captured Original CTC emissions; Dense
+  and Fusion weights/actual CUDA BF16 inference are separate gates.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
