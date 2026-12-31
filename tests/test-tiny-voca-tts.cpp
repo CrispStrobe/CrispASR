@@ -8,6 +8,7 @@
 #include "core/tiny_voca_text.h"
 #include "tiny_voca_tts.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
