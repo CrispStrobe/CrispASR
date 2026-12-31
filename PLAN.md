@@ -190,6 +190,14 @@
   [English](docs/validation/issue813-hybrid-math-jfk-numpy.json),
   [Japanese](docs/validation/issue813-hybrid-math-japanese-numpy.json).
   Hosted pinned Fusion.forward CPU synthetic-coefficient gate queued.
+- **NFA03 V2 Dense/Fusion weight follow-up claim (2026-12-31, Codex):**
+  convert only the verified pinned Dense/Fusion .pt checkpoints with
+  weights_only=True, strictly validate shapes/config/hash and roundtrip
+  to a separate lossless F32 GGUF. Port word-conditioned Dense input
+  preparation, subpixel/dilated masked network and adaptive Fusion MLP
+  using shared CPU GGML matrices. Qualify against pinned real-weight
+  PyTorch F32 CPU diagnostic (round input storage per source; no CUDA
+  autocast), not full V2 CUDA BF16 or end-to-end accuracy.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
