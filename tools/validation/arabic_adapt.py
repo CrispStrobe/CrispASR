@@ -12,6 +12,7 @@ BALANCED = False
 DIAGNOSE = False
 WORD_REVIEW = None
 TANWIN = None
+TANWIN_PROTECTED = False
 PROTECT = False
 CLASSICAL = None
 TEXT = None
@@ -337,7 +338,8 @@ def main():
         report['sampling'] = dict(modern_pool=len(train)-len(replay), epochs=[])
     if TANWIN:
         audit = worker.load('tanwin', TANWIN)
-        report['comparison'] = audit.compare(fit, model, train, dev, classical_dev, mixed, codec, report.pop('sampling'))
+        report['comparison'] = audit.compare(fit, model, train, dev, classical_dev, mixed, codec,
+                                             report.pop('sampling'), protected=TANWIN_PROTECTED)
         (out/'tanwin.json').write_text(json.dumps(report, indent=2)+'\n')
         return
     if PROTECT:

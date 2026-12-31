@@ -11,6 +11,7 @@
   Main weights 1,669,272,382 bytes; five weight files together 1,684,548,064
   bytes (not measured runtime memory). Config: 128 mel features, 10 ms hop,
   32-layer width-1280 RoPE Transformer at 80 ms, two-layer CTC timestamp
+- [Combined Arabic ending trial](docs/validation/arabic-prose-trial.md#combining-the-two-training-changes) reduced duplicate endings from 26 to 1 and recovered 18 classical words versus the balanced control. The pilot still led on classical exact words.
   adapter at 40 ms, Start/End Local Heads, Dense Boundary and Adaptive
   Fusion. Reference wheel 0.7.0; full plain-text hybrid is CUDA BF16 with
   both local heads and interval repair. Other device/precision paths may
