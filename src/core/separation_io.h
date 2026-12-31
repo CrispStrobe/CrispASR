@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "crispasr_wav_format.h"
 #include "crispasr_wav_writer.h" // crispasr_make_wav_int16_interleaved
 
 #include <algorithm>
@@ -95,4 +96,18 @@ inline std::string crispasr_stem_to_wav(const crispasr_separation_view& v, int s
     if (s < 0 || s >= v.n_sources || !v.sources || !v.sources[s])
         return {};
     return crispasr_make_wav_int16_interleaved(v.sources[s], v.n_frames, v.n_channels, v.sample_rate);
+}
+
+// Serialize stem `s` in the requested sample format. PCM16 keeps the existing
+// serializer (and exact output); PCM24 and IEEE float32 use the shared WAV
+// format encoder. These stems are user audio, so like the PCM16 writer they
+// carry no AI-provenance metadata.
+inline std::string crispasr_stem_to_wav(const crispasr_separation_view& v, int s, core_wav_fmt::WavSampleFormat fmt) {
+    if (s < 0 || s >= v.n_sources || !v.sources || !v.sources[s])
+        return {};
+    if (fmt == core_wav_fmt::WavSampleFormat::Pcm16)
+        return crispasr_make_wav_int16_interleaved(v.sources[s], v.n_frames, v.n_channels, v.sample_rate);
+    const auto bytes = core_wav_fmt::encode_wav_bytes(v.sources[s], (size_t)v.n_frames, (uint32_t)v.sample_rate,
+                                                      (uint16_t)v.n_channels, fmt);
+    return std::string(bytes.begin(), bytes.end());
 }

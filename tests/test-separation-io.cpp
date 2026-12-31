@@ -97,3 +97,48 @@ TEST_CASE("separation view -> wav: out-of-range index is empty", "[unit][separat
     REQUIRE(crispasr_stem_to_wav(v, 1).empty());
     REQUIRE(crispasr_stem_to_wav(v, -1).empty());
 }
+
+TEST_CASE("separation stems honor the requested WAV sample format", "[unit][separation]") {
+    const float pcm[4] = {1.0f, -1.0f, 0.5f, 0.0f};
+    const float* srcs[1] = {pcm};
+    const char* names[1] = {"speaker"};
+    crispasr_separation_view v;
+    v.n_sources = 1;
+    v.n_channels = 1;
+    v.n_frames = 4;
+    v.sample_rate = 24000;
+    v.sources = srcs;
+    v.source_names = names;
+
+    auto u16 = [](const std::string& w, size_t o) { return (uint16_t)((uint8_t)w[o] | ((uint8_t)w[o + 1] << 8)); };
+    auto u32 = [](const std::string& w, size_t o) {
+        return (uint32_t)((uint8_t)w[o] | ((uint8_t)w[o + 1] << 8) | ((uint8_t)w[o + 2] << 16) |
+                          ((uint8_t)w[o + 3] << 24));
+    };
+
+    const std::string p16 = crispasr_stem_to_wav(v, 0);
+    REQUIRE(p16.size() == 44 + 4 * 2);
+    REQUIRE(u16(p16, 34) == 16);
+    REQUIRE(u16(p16, 20) == 1); // PCM
+
+    const std::string p24 = crispasr_stem_to_wav(v, 0, core_wav_fmt::WavSampleFormat::Pcm24);
+    REQUIRE(p24.size() == 44 + 4 * 3);
+    REQUIRE(p24.compare(0, 4, "RIFF") == 0);
+    REQUIRE(u16(p24, 20) == 1);       // PCM
+    REQUIRE(u16(p24, 34) == 24);      // bits per sample
+    REQUIRE(u16(p24, 32) == 3);       // block align
+    REQUIRE(u32(p24, 40) == 4u * 3u); // data size
+    // +1.0 -> 0x7fffff, -1.0 -> -0x7fffff, +0.5 -> 0x400000, 0 -> 0.
+    const unsigned char want24[12] = {0xff, 0xff, 0x7f, 0x01, 0x00, 0x80, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00};
+    REQUIRE(p24.compare(44, 12, std::string((const char*)want24, 12)) == 0);
+
+    const std::string f32 = crispasr_stem_to_wav(v, 0, core_wav_fmt::WavSampleFormat::Float32);
+    REQUIRE(f32.size() == 44 + 4 * 4);
+    REQUIRE(u16(f32, 20) == 3);       // IEEE float
+    REQUIRE(u16(f32, 34) == 32);      // bits per sample
+    REQUIRE(u16(f32, 32) == 4);       // block align
+    REQUIRE(u32(f32, 40) == 4u * 4u); // data size
+
+    REQUIRE(crispasr_stem_to_wav(v, 1, core_wav_fmt::WavSampleFormat::Pcm24).empty());
+    REQUIRE(crispasr_stem_to_wav(v, -1, core_wav_fmt::WavSampleFormat::Pcm24).empty());
+}
