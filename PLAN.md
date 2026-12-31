@@ -1,3 +1,9 @@
+### Whisper full JSON token boundaries — #829 (2026-12-31, Codex)
+
+- The legacy Whisper `-ojf` writer now shares the #475 UTF-8 carry logic.
+  The reported split of 串 passes the model-free JSON tests. Token IDs and
+  timings remain on their original entries. No inference run.
+
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 
 - Source `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`; [request and reported comparison](https://github.com/CrispStrobe/CrispASR/issues/813).

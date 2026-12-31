@@ -2298,37 +2298,6 @@ static void output_srt(const std::vector<crispasr_segment>& segs, std::ofstream&
     }
 }
 
-static char* escape_double_quotes_and_backslashes(const char* str) {
-    if (str == NULL) {
-        return NULL;
-    }
-
-    size_t escaped_length = strlen(str) + 1;
-
-    for (size_t i = 0; str[i] != '\0'; i++) {
-        if (str[i] == '"' || str[i] == '\\') {
-            escaped_length++;
-        }
-    }
-
-    char* escaped = (char*)calloc(escaped_length, 1); // pre-zeroed
-    if (escaped == NULL) {
-        return NULL;
-    }
-
-    size_t pos = 0;
-    for (size_t i = 0; str[i] != '\0'; i++) {
-        if (str[i] == '"' || str[i] == '\\') {
-            escaped[pos++] = '\\';
-        }
-        escaped[pos++] = str[i];
-    }
-
-    // no need to set zero due to calloc() being used prior
-
-    return escaped;
-}
-
 // double quote should be escaped by another double quote. (rfc4180)
 static char* escape_double_quotes_in_csv(const char* str) {
     if (str == NULL) {
@@ -2444,11 +2413,9 @@ static void output_json(const std::vector<crispasr_segment>& segs, std::ofstream
         fout << "\"" << name << "\": ";
     };
 
-    auto value_s = [&](const char* name, const char* val, bool end) {
+    auto value_s = [&](const char* name, const std::string& val, bool end) {
         start_value(name);
-        char* val_escaped = escape_double_quotes_and_backslashes(val);
-        fout << "\"" << val_escaped << (end ? "\"\n" : "\",\n");
-        free(val_escaped);
+        fout << "\"" << crispasr_json_escape(val) << (end ? "\"\n" : "\",\n");
     };
 
     auto end_value = [&](bool end) { fout << (end ? "\n" : ",\n"); };
@@ -2551,10 +2518,11 @@ static void output_json(const std::vector<crispasr_segment>& segs, std::ofstream
         if (full) {
             start_arr("tokens");
             const int n = (int)segs[i].tokens.size();
+            std::string carry;
             for (int j = 0; j < n; ++j) {
                 const auto& token = segs[i].tokens[j];
                 start_obj(nullptr);
-                value_s("text", token.text.c_str(), false);
+                value_s("text", crispasr_json_token_text(token.text, carry, j + 1 == n), false);
                 if (token.t0 > -1 && token.t1 > -1) {
                     // If we have per-token timestamps, write them out
                     times_o(token.t0, token.t1, false);
