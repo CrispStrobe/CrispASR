@@ -56,7 +56,7 @@ def main():
         companion_rejected = rejected.returncode != 0 and not cli_output.exists()
 
     expected = [(word["word"], word["start"], word["end"]) for word in report["words"]]
-    normalized = [(word["text"], word["start"], word["end"]) for word in cli]
+    normalized = [(word["word"], word["start"], word["end"]) for word in cli]
     exact = {"original_words": [v[0] for v in abi] == units == [v[0] for v in expected],
              "cli_equals_abi": normalized == abi,
              "no_character_predictions": all(not word.get("characters") for word in cli),
