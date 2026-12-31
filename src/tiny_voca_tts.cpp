@@ -181,8 +181,28 @@ static bool read_tensor(const core_gguf::tensor_map& tensors, const std::string&
             out[(size_t)i] = ggml_fp16_to_fp32(raw[(size_t)i]);
         return true;
     }
-    std::fprintf(stderr, "tiny_voca: tensor %s has unsupported type %d (use an F32/F16 GGUF)\n", name.c_str(),
-                 (int)t->type);
+    // A quantized GGUF (Q8_0, Q6_K, Q5_K, Q4_K, Q4_0, ...) is dequantised to
+    // host F32 once at load: the runtime does its own float loops, so the
+    // quantized file only changes weight fidelity and file size, not the
+    // compute path.
+    if (ggml_is_quantized(t->type)) {
+        const ggml_type_traits* traits = ggml_get_type_traits(t->type);
+        if (!traits || !traits->to_float) {
+            std::fprintf(stderr, "tiny_voca: tensor %s: type %s has no dequantiser\n", name.c_str(),
+                         ggml_type_name(t->type));
+            return false;
+        }
+        const int64_t n_per_row = t->ne[0];
+        const size_t row_bytes = ggml_row_size(t->type, n_per_row);
+        const int64_t nrows = n / n_per_row;
+        std::vector<uint8_t> raw((size_t)nrows * row_bytes);
+        ggml_backend_tensor_get(t, raw.data(), 0, raw.size());
+        for (int64_t r = 0; r < nrows; r++)
+            traits->to_float(raw.data() + (size_t)r * row_bytes, out.data() + (size_t)r * (size_t)n_per_row, n_per_row);
+        return true;
+    }
+    std::fprintf(stderr, "tiny_voca: tensor %s has unsupported type %d (%s)\n", name.c_str(), (int)t->type,
+                 ggml_type_name(t->type));
     return false;
 }
 
@@ -810,6 +830,12 @@ static bool tv_synthesize_tokens(const tiny_voca_context& ctx, const int32_t* id
         return false;
     }
     durations_out = durations;
+    if (!tv_dump_dir().empty()) {
+        std::vector<float> dur_f((size_t)N);
+        for (int t = 0; t < N; t++)
+            dur_f[(size_t)t] = (float)durations[(size_t)t];
+        tv_dump_f32("durations.f32", dur_f.data(), dur_f.size());
+    }
 
     // ---- expand tokens by duration ----
     tv_bench_stage _b_expand("expand+prosody");

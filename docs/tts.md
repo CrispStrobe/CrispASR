@@ -2355,6 +2355,25 @@ the glossary vowelization differs from in-context CATT (see above).
 | `CRISPASR_TINY_VOCA_DUMP=<dir>` | write per-stage float32 dumps (`hidden.f32`, `prosody.f32`, `acoustic.f32`, `voicing.f32`, `pulses.f32`, `f0.f32`, `harm.wave`, `noise_wave.f32`, `wave.f32`, `noise.f32`) for `tools/reference_backends/tiny_voca_tts.py compare` |
 | `CRISPASR_TINY_VOCA_NOISE_FILE=<f32>` | parity harness only: read the gaussian noise stream from a file instead of the seeded RNG |
 
+### Quantization
+
+`crispasr-quantize in.gguf out.gguf <type>` works on the tiny-voca GGUF;
+quantized weights are dequantised to host F32 once at load, so the float
+compute path is unchanged.
+
+| request | file | what you get | probe (male) |
+|---|---|---|---|
+| `f32` | 22.24 MB | source | reference |
+| `q8_0` / `q6_k` | 9.40 MB | all 52 2-D weights Q8_0 (`q6_k` falls back to Q8_0: rows are 192/640, no 256-block) | stage cos >= 0.99997, waveform cos 0.707 (phase drift), EN ASR 0/110, Jais tokens = F32 |
+| `q5_k` | 7.77 MB | Q5_0 fallback | acoustic cos 0.90, 1 duration drift, EN ASR 0/110 |
+| `q4_0` / `q4_k` | 13.59 MB | **guard recipe**: 44 block matmuls F16 + 8 small matrices (tokens/stress/voices/frame_voices, duration.out, prosody_head, vocoder.harmonic, vocoder.noise) F32 | exact durations, stage cos 1.000000, waveform cos 0.9993 male / 0.9998 female, EN ASR 0/110, Jais tokens = F32 |
+
+For arch `tiny-voca` the quantizer floors sub-8-bit requests to that mixed
+recipe (`--tensor-type` still overrides); unguarded Q4_0/Q4_K was measured at
+acoustic cos 0.70, 5 drifted durations and 1/110 English errors. Details and
+numbers: [docs/validation/tiny-voca-20261231.md](validation/tiny-voca-20261231.md#quantization)
+and [the results JSON](validation/tiny-voca-quant-20261231.json).
+
 ### Limitations
 
 - The two voices are synthetic (trained on synthetic speech); English is

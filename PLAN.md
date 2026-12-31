@@ -44,6 +44,18 @@
   sentence-level function-word de-stressing, homograph/morphology and
   date/money/unit normalizers are not ported (digits become English cardinals
   inside English names, Arabic cardinals elsewhere).
+- Quantize/diff phase (2026-12-31, same PR): `crispasr-quantize` built and run
+  for q8_0/q6_k/q5_k/q4_k/q4_0 (q6_k falls back to q8_0; q5_k to q5_0; q4_k to
+  q4_0 because every row is 192/640 wide). Measured on the pinned probe +
+  both voices + Moonshine English roundtrip + Jais-ASR: Q8_0 9.40 MB, acoustic
+  cos 0.99998, EN ASR 0/110, Jais equal, waveform cos 0.707 (phase drift);
+  unguarded Q4_0 7.22 MB acoustic cos 0.70, 5 drifted durations, EN ASR 1/110;
+  minimal high-precision set = 44 block matmuls F16 + 8 small matrices F32
+  (13.59 MB, exact durations, waveform cos 0.9993 male/0.9998 female, EN ASR
+  0/110, Jais equal to F32), now a guard in `examples/crispasr-quantize/main.cpp`
+  for arch tiny-voca; runtime dequantises quantized tensors to F32 at load.
+  Evidence + JSON: docs/validation/tiny-voca-20261231.md#quantization,
+  docs/validation/tiny-voca-quant-20261231.json.
 - Open: publish the GGUF on HF and add a registry row + AUTO_DOWNLOAD cap
   (`-m auto` today unavailable); reuse CrispEmbed Ichkil/crisp-tashkeel instead
   of the glossary; ggml graph path for GPU (runtime is CPU-only today);
