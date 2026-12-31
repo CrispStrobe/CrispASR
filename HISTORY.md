@@ -1,3 +1,26 @@
+## 2026-12-31 — Tiny-Voca: 4.54M-param Arabic + English code-switching TTS, and what its weights survive
+
+`oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0) is now the `tiny-voca`
+backend: converter (`models/convert-tiny-voca-to-gguf.py`, bakes the 86-symbol
+inventory, dizione's 124,926-word English lexicon and a CATT-derived Arabic
+vowel glossary), CPU runtime (`src/tiny_voca_tts.cpp`, hand-written float
+loops + core FFT), Arabic MSA + English front end (`src/core/tiny_voca_text.cpp`),
+CLI/session-ABI wiring, two voices (`arcs_male`, `arcs_female`), 24 kHz.
+PyTorch parity on the pinned probe: waveform cos 0.99999999, max abs 4.77e-05.
+English roundtrip (Moonshine-tiny): 0/110. Jais-ASR reads the Arabic clips back
+word for word. The neural CATT diacritizer is approximated by the glossary,
+pre-vowelled input runs the exact MSA rules; dizione's sentence-level
+de-stressing is not ported (docs/tts.md).
+
+Quantization (`crispasr-quantize`, probe + both voices + ASR): every weight row
+is 192 or 640 wide, so K-quants do not tile — Q6_K->Q8_0 (9.40 MB, acoustic cos
+0.99998, EN 0/110), Q5_K->Q5_0 (7.77 MB, acoustic 0.90), Q4_K->Q4_0 (7.22 MB,
+acoustic 0.70, 5 durations drifted, EN 1/110, one female Jais token changed).
+Keeping the 44 block matmuls at F16 and the 8 small projection/embedding
+matrices at F32 gives 13.59 MB with exact durations and waveform cos 0.9993
+male / 0.9998 female; that is now a floor for sub-8-bit requests in the
+quantizer, and the runtime dequantises quantized tensors to F32 at load.
+
 ## 2026-12-28 — Zonos gets the phonemes of the original: every word alone, all marks between them
 
 The original's call of phonemizer lists the space among the punctuation marks, so espeak-ng sees one word at a time and reads its full form ("mˈɪt", "ˈaɪ hˈæv

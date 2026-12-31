@@ -209,6 +209,7 @@ static const BackendCaps k_backend_caps[] = {
     {"tada-1b", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"tada-3b-ml", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"tada-tts-1b", 205056u, "temperature,auto-download,tts,voice-cloning"},
+    {"tiny-voca", 65536u, "tts"},
     {"vibevoice", 336962u, "timestamps-ctc,diarize,flash-attn,punctuation-native,auto-download,tts"},
     {"vibevoice-1.5b", 468034u, "timestamps-ctc,diarize,flash-attn,punctuation-native,auto-download,tts,voice-cloning"},
     {"vibevoice-bitnet", 336962u, "timestamps-ctc,diarize,flash-attn,punctuation-native,auto-download,tts"},

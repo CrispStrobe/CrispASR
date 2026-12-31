@@ -1,0 +1,586 @@
+{
+ "date": "2026-12-31",
+ "model": "oddadmix/tiny-voca-arabic-code-switching",
+ "arch": "tiny-voca",
+ "tool": "crispasr-quantize (examples/crispasr-quantize/main.cpp)",
+ "probe": {
+  "text": "أرسلت لك الـ link على الـ email.",
+  "tokens": "reference tiny_voca.text.phonemize",
+  "noise": "seed 0 pinned (ref/s1_arcs_male/noise.f32)",
+  "note": "waveform cosine is sample-aligned; phase drift from small F0 differences lowers it even when ASR tokens match"
+ },
+ "recipes": {
+  "f32": {
+   "file": "tiny-voca-arabic-code-switching-f32.gguf",
+   "size_bytes": 22239776,
+   "size_mb": 22.24,
+   "sha256": "8cec8315fa61dc481e4b3eeb3ec987899308026d39af1043f54bb9c2022bf089",
+   "probe_male": {
+    "frames": 177,
+    "samples": 45312,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 1.0,
+     "max_abs": 0.0,
+     "best_lag_cos": 1.0,
+     "best_lag_samples": 0
+    },
+    "hidden": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    },
+    "prosody": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    },
+    "acoustic": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    },
+    "voicing": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    }
+   },
+   "probe_female": {
+    "frames": 212,
+    "samples": 54272,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 1.0,
+     "max_abs": 0.0,
+     "best_lag_cos": 1.0,
+     "best_lag_samples": 0
+    },
+    "hidden": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    },
+    "prosody": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    },
+    "acoustic": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    },
+    "voicing": {
+     "cos": 1.0,
+     "max_abs": 0.0
+    }
+   },
+   "text_mixed_samples": {
+    "arcs_male": 115200,
+    "arcs_female": 126976
+   },
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "probe_moonshine_en": "Or sell to like a link, I'll email.",
+    "en_roundtrip_moonshine_tiny": "0/110",
+    "probe_female_jais": "أرسلت لك اللينك على الإيميل",
+    "text_mixed_arcs_male_jais": "اجتماع التيم سيكون غدا على زوم فلا تنسى مراجعة السلايدز",
+    "text_mixed_arcs_female_jais": "اجتماع الفريق سيكون غدا على زوم فلا تنس مراجعة السلايدز"
+   }
+  },
+  "q8_0": {
+   "file": "tiny-voca-q8_0.gguf",
+   "size_bytes": 9403712,
+   "size_mb": 9.4,
+   "sha256": "425bea5b5c24225f4420932ce5e305174f658262393cab14a599c9f90647dc3c",
+   "probe_male": {
+    "frames": 177,
+    "samples": 45312,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 0.706653,
+     "max_abs": 0.16405072063207626,
+     "best_lag_cos": 0.838632,
+     "best_lag_samples": -9
+    },
+    "hidden": {
+     "cos": 0.99997315,
+     "max_abs": 0.023508526384830475
+    },
+    "prosody": {
+     "cos": 0.99999737,
+     "max_abs": 0.05355548858642578
+    },
+    "acoustic": {
+     "cos": 0.99997747,
+     "max_abs": 0.1823282241821289
+    },
+    "voicing": {
+     "cos": 0.9999994,
+     "max_abs": 0.005632966756820679
+    }
+   },
+   "probe_female": {
+    "frames": 211,
+    "samples": 54016,
+    "durations_differing_tokens_vs_f32": 1,
+    "waveform": {
+     "cos": 0.573396,
+     "max_abs": 0.18490491807460785,
+     "best_lag_cos": 0.57541,
+     "best_lag_samples": 2
+    },
+    "hidden": {
+     "cos": 0.99997638,
+     "max_abs": 0.021382436156272888
+    },
+    "prosody": {
+     "cos": 0.99104991,
+     "max_abs": 7.574636697769165
+    },
+    "acoustic": {
+     "cos": 0.8942715,
+     "max_abs": 8.694949507713318
+    },
+    "voicing": {
+     "cos": 0.99479127,
+     "max_abs": 0.5239849090576172
+    }
+   },
+   "text_mixed_samples": {
+    "arcs_male": 114944,
+    "arcs_female": 126720
+   },
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "probe_moonshine_en": "Or sell to like a link, I'll email.",
+    "en_roundtrip_moonshine_tiny": "0/110",
+    "probe_female_jais": "أرسلت لك اللينك على الإيميل",
+    "text_mixed_arcs_male_jais": "اجتماع التيم سيكون غدا على زوم فلا تنسى مراجعة السلايدز",
+    "text_mixed_arcs_female_jais": "اجتماع الفريق سيكون غدا على زوم فلا تنس مراجعة السلايدز"
+   }
+  },
+  "q6_k": {
+   "file": "tiny-voca-q6_k.gguf",
+   "size_bytes": 9403712,
+   "size_mb": 9.4,
+   "sha256": "e899dac691c9450dcd2f75acf85afd5400366c624d6290eddb2f12f286f7d6a2",
+   "probe_male": {
+    "frames": 177,
+    "samples": 45312,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 0.706653,
+     "max_abs": 0.16405072063207626,
+     "best_lag_cos": 0.838632,
+     "best_lag_samples": -9
+    },
+    "hidden": {
+     "cos": 0.99997315,
+     "max_abs": 0.023508526384830475
+    },
+    "prosody": {
+     "cos": 0.99999737,
+     "max_abs": 0.05355548858642578
+    },
+    "acoustic": {
+     "cos": 0.99997747,
+     "max_abs": 0.1823282241821289
+    },
+    "voicing": {
+     "cos": 0.9999994,
+     "max_abs": 0.005632966756820679
+    }
+   },
+   "text_mixed_samples": null,
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "probe_moonshine_en": "Or sell to like a link, I'll email.",
+    "en_roundtrip_moonshine_tiny": "0/110"
+   }
+  },
+  "q5_k": {
+   "file": "tiny-voca-q5_k.gguf",
+   "size_bytes": 7765056,
+   "size_mb": 7.77,
+   "sha256": "f8b2a6039c45588b451a9ed7ad090d5aa462d69f5d4ae2a1979cf3bd6c931d57",
+   "probe_male": {
+    "frames": 176,
+    "samples": 45056,
+    "durations_differing_tokens_vs_f32": 1,
+    "waveform": {
+     "cos": 0.098274,
+     "max_abs": 0.229852594435215,
+     "best_lag_cos": 0.302492,
+     "best_lag_samples": 93
+    },
+    "hidden": {
+     "cos": 0.99829614,
+     "max_abs": 0.20455849170684814
+    },
+    "prosody": {
+     "cos": 0.99174431,
+     "max_abs": 8.389322221279144
+    },
+    "acoustic": {
+     "cos": 0.90221207,
+     "max_abs": 7.767300873994827
+    },
+    "voicing": {
+     "cos": 0.99671087,
+     "max_abs": 0.6064408421516418
+    }
+   },
+   "probe_female": {
+    "frames": 207,
+    "samples": 52992,
+    "durations_differing_tokens_vs_f32": 5,
+    "waveform": {
+     "cos": -0.052871,
+     "max_abs": 0.25802260637283325,
+     "best_lag_cos": 0.333106,
+     "best_lag_samples": 137
+    },
+    "hidden": {
+     "cos": 0.99835742,
+     "max_abs": 0.20678555965423584
+    },
+    "prosody": {
+     "cos": 0.90997631,
+     "max_abs": 12.324705600738525
+    },
+    "acoustic": {
+     "cos": 0.70207289,
+     "max_abs": 16.594857692718506
+    },
+    "voicing": {
+     "cos": 0.95141684,
+     "max_abs": 0.9840640611946583
+    }
+   },
+   "text_mixed_samples": {
+    "arcs_male": 114688,
+    "arcs_female": 126208
+   },
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "probe_moonshine_en": "Or sell to like a link, I'll email.",
+    "en_roundtrip_moonshine_tiny": "0/110"
+   }
+  },
+  "q4_k": {
+   "file": "tiny-voca-q4_k.gguf",
+   "size_bytes": 7218816,
+   "size_mb": 7.22,
+   "sha256": "98d4b62f86381bdeb7ae711f9248a05d2459def515009781c4100c8efc62ee5a",
+   "probe_male": {
+    "frames": 180,
+    "samples": 46080,
+    "durations_differing_tokens_vs_f32": 5,
+    "waveform": {
+     "cos": -0.067998,
+     "max_abs": 0.2583336979150772,
+     "best_lag_cos": 0.156597,
+     "best_lag_samples": 137
+    },
+    "hidden": {
+     "cos": 0.99327496,
+     "max_abs": 0.3796851634979248
+    },
+    "prosody": {
+     "cos": 0.94585174,
+     "max_abs": 11.455646991729736
+    },
+    "acoustic": {
+     "cos": 0.6995825,
+     "max_abs": 10.71085786819458
+    },
+    "voicing": {
+     "cos": 0.97289817,
+     "max_abs": 0.9899007640779018
+    }
+   },
+   "probe_female": {
+    "frames": 211,
+    "samples": 54016,
+    "durations_differing_tokens_vs_f32": 1,
+    "waveform": {
+     "cos": 0.183715,
+     "max_abs": 0.20222453027963638,
+     "best_lag_cos": 0.348298,
+     "best_lag_samples": -262
+    },
+    "hidden": {
+     "cos": 0.99353733,
+     "max_abs": 0.3719679117202759
+    },
+    "prosody": {
+     "cos": 0.99358432,
+     "max_abs": 7.828514337539673
+    },
+    "acoustic": {
+     "cos": 0.95433244,
+     "max_abs": 8.975850820541382
+    },
+    "voicing": {
+     "cos": 0.99661812,
+     "max_abs": 0.5395537763834
+    }
+   },
+   "text_mixed_samples": {
+    "arcs_male": 125184,
+    "arcs_female": 127488
+   },
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "probe_moonshine_en": "Or sell to like a link, I'll email.",
+    "en_roundtrip_moonshine_tiny": "1/110 (comma->period in long sentence: 'read, to write' heard as 'read. Do write')"
+   }
+  },
+  "q4_0": {
+   "file": "tiny-voca-q4_0.gguf",
+   "size_bytes": 7218816,
+   "size_mb": 7.22,
+   "sha256": "f5d36e08e1470b427a59af2024d16c93f5269360e60c95ae0b82b07e17fe6a75",
+   "probe_male": {
+    "frames": 180,
+    "samples": 46080,
+    "durations_differing_tokens_vs_f32": 5,
+    "waveform": {
+     "cos": -0.067998,
+     "max_abs": 0.2583336979150772,
+     "best_lag_cos": 0.156597,
+     "best_lag_samples": 137
+    },
+    "hidden": {
+     "cos": 0.99327496,
+     "max_abs": 0.3796851634979248
+    },
+    "prosody": {
+     "cos": 0.94585174,
+     "max_abs": 11.455646991729736
+    },
+    "acoustic": {
+     "cos": 0.6995825,
+     "max_abs": 10.71085786819458
+    },
+    "voicing": {
+     "cos": 0.97289817,
+     "max_abs": 0.9899007640779018
+    }
+   },
+   "probe_female": {
+    "frames": 211,
+    "samples": 54016,
+    "durations_differing_tokens_vs_f32": 1,
+    "waveform": {
+     "cos": 0.183715,
+     "max_abs": 0.20222453027963638,
+     "best_lag_cos": 0.348298,
+     "best_lag_samples": -262
+    },
+    "hidden": {
+     "cos": 0.99353733,
+     "max_abs": 0.3719679117202759
+    },
+    "prosody": {
+     "cos": 0.99358432,
+     "max_abs": 7.828514337539673
+    },
+    "acoustic": {
+     "cos": 0.95433244,
+     "max_abs": 8.975850820541382
+    },
+    "voicing": {
+     "cos": 0.99661812,
+     "max_abs": 0.5395537763834
+    }
+   },
+   "text_mixed_samples": {
+    "arcs_male": 125184,
+    "arcs_female": 127488
+   },
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "probe_moonshine_en": "Or sell to like a link, I'll email.",
+    "en_roundtrip_moonshine_tiny": "1/110 (same)",
+    "probe_female_jais": "أرسلت لك اللينك على الإيميل",
+    "text_mixed_arcs_male_jais": "اجتماع التيم سيكون غدا على زوم فلا تنسى مراجعة السلايدز",
+    "text_mixed_arcs_female_jais": "اجتماع الفريق سيكون غدا على زوم فلا تنسى مراجعة السلايدز"
+   }
+  },
+  "q4_0_guarded": {
+   "file": "q4blocks16.gguf",
+   "size_bytes": 13589088,
+   "size_mb": 13.59,
+   "sha256": "74e38dc7eae86ba4cd79e4bb10ce88796ff6581c3287360df33289639dbbcd7b",
+   "probe_male": {
+    "frames": 177,
+    "samples": 45312,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 0.999283,
+     "max_abs": 0.01684880768880248,
+     "best_lag_cos": 0.999283,
+     "best_lag_samples": 0
+    },
+    "hidden": {
+     "cos": 0.99999999,
+     "max_abs": 0.0005884766578674316
+    },
+    "prosody": {
+     "cos": 1.0,
+     "max_abs": 0.0013799667358398438
+    },
+    "acoustic": {
+     "cos": 0.99999998,
+     "max_abs": 0.0035669803619384766
+    },
+    "voicing": {
+     "cos": 1.0,
+     "max_abs": 0.00017017126083374023
+    }
+   },
+   "probe_female": {
+    "frames": 212,
+    "samples": 54272,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 0.999817,
+     "max_abs": 0.011768574360758066,
+     "best_lag_cos": 0.999817,
+     "best_lag_samples": 0
+    },
+    "hidden": {
+     "cos": 0.99999999,
+     "max_abs": 0.0005314350128173828
+    },
+    "prosody": {
+     "cos": 1.0,
+     "max_abs": 0.0009737014770507812
+    },
+    "acoustic": {
+     "cos": 0.99999999,
+     "max_abs": 0.002016782760620117
+    },
+    "voicing": {
+     "cos": 1.0,
+     "max_abs": 0.00021225214004516602
+    }
+   },
+   "text_mixed_samples": {
+    "arcs_male": 115200,
+    "arcs_female": 126976
+   },
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "en_roundtrip_moonshine_tiny": "0/110",
+    "probe_female_jais": "أرسلت لك اللينك على الإيميل",
+    "text_mixed_arcs_male_jais": "اجتماع التيم سيكون غدا على زوم فلا تنسى مراجعة السلايدز",
+    "text_mixed_arcs_female_jais": "اجتماع الفريق سيكون غدا على زوم فلا تنس مراجعة السلايدز"
+   }
+  },
+  "q4_0_heads_f32_only": {
+   "file": "q4heads.gguf",
+   "size_bytes": 7371360,
+   "size_mb": 7.37,
+   "sha256": "70730e3479a540549968036a535bf2ac1ec5c7541388d5c3f6b33beedb8060c4",
+   "probe_male": {
+    "frames": 178,
+    "samples": 45568,
+    "durations_differing_tokens_vs_f32": 1,
+    "waveform": {
+     "cos": 0.06699,
+     "max_abs": 0.24194299429655075,
+     "best_lag_cos": 0.315095,
+     "best_lag_samples": 451
+    },
+    "hidden": {
+     "cos": 0.99718985,
+     "max_abs": 0.287136971950531
+    },
+    "prosody": {
+     "cos": 0.99962377,
+     "max_abs": 0.9592442512512207
+    },
+    "acoustic": {
+     "cos": 0.99394819,
+     "max_abs": 2.6400620341300964
+    },
+    "voicing": {
+     "cos": 0.99980342,
+     "max_abs": 0.11000573635101318
+    }
+   },
+   "text_mixed_samples": null,
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "en_roundtrip_moonshine_tiny": "1/110 (same)"
+   }
+  },
+  "all_f16": {
+   "file": "all16.gguf",
+   "size_bytes": 13222624,
+   "size_mb": 13.22,
+   "sha256": "1925f109f5be806c73bbdcc62768c97c9c9a2a2e2bcb22d068531fa2725b416e",
+   "probe_male": {
+    "frames": 177,
+    "samples": 45312,
+    "durations_differing_tokens_vs_f32": 0,
+    "waveform": {
+     "cos": 0.991587,
+     "max_abs": 0.044289032462984324,
+     "best_lag_cos": 0.991587,
+     "best_lag_samples": 0
+    },
+    "hidden": {
+     "cos": 0.99999996,
+     "max_abs": 0.0009208321571350098
+    },
+    "prosody": {
+     "cos": 1.0,
+     "max_abs": 0.0019440650939941406
+    },
+    "acoustic": {
+     "cos": 0.99999997,
+     "max_abs": 0.0035831332206726074
+    },
+    "voicing": {
+     "cos": 1.0,
+     "max_abs": 0.00021195411682128906
+    }
+   },
+   "text_mixed_samples": null,
+   "asr": {
+    "probe_male_jais": "أرسلت لك اللينك على الإيميل",
+    "en_roundtrip_moonshine_tiny": "0/110"
+   }
+  }
+ },
+ "quantizer_facts": {
+  "quantizable_tensors": 52,
+  "tensors_total": 184,
+  "guards": {
+   "1d_biases_norms": "skipped (2-D rule — stays F32)",
+   "3d_convs": "duration.conv1/conv2 and 11 depthwise convs skipped (2-D rule — stay F32)",
+   "small_rows": "frame_position.weight and prosody_projection.weight have row width 3 < 32 — stay F32",
+   "k_quant_row_width": "rows are 192 or 640, never a multiple of 256: Q6_K falls back to Q8_0, Q5_K to Q5_0, Q4_K to Q4_0 (warning printed)",
+   "new_tiny_voca_guard": "examples/crispasr-quantize/main.cpp: sub-8-bit requests for arch tiny-voca keep the 44 block matmuls at F16 and the 8 small 2-D matrices at F32; q8_0/q6_k pass through; --tensor-type overrides still win. Guard output for q4_0 is byte-identical (sha256) to the explicit-override recipe."
+  },
+  "quantized_tensors_under_q4_0": [
+   "tokens.weight",
+   "stress.weight",
+   "voices.weight",
+   "frame_voices.weight",
+   "duration.out.weight",
+   "prosody_head.weight",
+   "vocoder.harmonic.weight",
+   "vocoder.noise.weight",
+   "encoder.blocks.{0..3}.attention.{qkv,out}.weight",
+   "encoder.blocks.{0..3}.{expand,project}.weight",
+   "prosody_stack.blocks.{0..1}.*",
+   "acoustic_stack.blocks.{0..4}.*"
+  ]
+ },
+ "recommendation": {
+  "default_f32_like": "q4_0_guarded recipe (blocks F16 + 8 small matrices F32; what `crispasr-quantize in.gguf out.gguf q4_0` now emits): 13.59 MB, exact durations both voices, waveform cos 0.999283 male / 0.999817 female, English ASR 0/110, Jais-ASR transcripts equal to F32 on both voices.",
+  "smaller": "q8_0 or q6_k (both 9.40 MB, q6_k falls back to q8_0): English ASR 0/110, Jais probe transcripts equal; stage cos >= 0.99997 on the male probe, but small F0 differences decorrelate the raw waveform phase (male cos 0.707 zero-lag / 0.839 best-lag; female 0.573) and 1 frame of female duration differs.",
+  "avoid": "q4_0/q4_k unguarded (7.22 MB): acoustic cos 0.70, 5/25 token durations shifted, +0.42 s on the male mixed sentence, English ASR 1/110, female mixed transcript 'تنسى' vs F32 'تنس'.",
+  "minimal_high_precision_set": "All 44 block matmuls F16 AND all 8 remaining 2-D weights F32; each group is load-bearing (embeddings F32 alone restores hidden 1.0 but prosody cos 0.985; heads F32 without embeddings keeps hidden 0.996; without vocoder heads waveform cos 0.988). No smaller subset matched F32 stage/ASR behaviour.",
+  "runtime": "src/tiny_voca_tts.cpp dequantises quantized tensors to host F32 once at load (ggml_get_type_traits()->to_float); compute stays F32 loops."
+ }
+}
