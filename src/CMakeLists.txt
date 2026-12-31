@@ -3019,7 +3019,8 @@ add_library(nemotron-fa-core STATIC nemotron_fa_frontend.h nemotron_fa_frontend.
             nemotron_fa_tokenizer.h nemotron_fa_tokenizer.cpp
             nemotron_fa_features.h nemotron_fa_features.cpp
             nemotron_fa_heads.h nemotron_fa_heads.cpp
-            nemotron_fa_original.h nemotron_fa_original.cpp)
+            nemotron_fa_original.h nemotron_fa_original.cpp
+            nemotron_fa_hybrid.h nemotron_fa_hybrid.cpp)
 set_target_properties(nemotron-fa-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(nemotron-fa-core PUBLIC .)
 target_compile_features(nemotron-fa-core PUBLIC cxx_std_17)

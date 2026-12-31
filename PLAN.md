@@ -177,6 +177,19 @@
   and exact physical endpoint semantics. Use pinned hybrid.py numerical
   equations on synthetic logits and captured Original CTC emissions; Dense
   and Fusion weights/actual CUDA BF16 inference are separate gates.
+  Implemented the source-reviewed byte-trace dynamic program (entry bonus,
+  interior blank penalty, stay/step/skip ties), Dense interpolation and
+  START bonus, no-FB normalized logits/moments/15-channel features, adaptive
+  mean/median masked expectations/fallback and exact END bound clamp.
+  Unit controls and ASan/UBSan pass. Pinned wheel verified; extracted
+  source functions against both captured Original CTC/head logits with
+  seeded synthetic Dense and adaptive coefficients: 44/44 arrays pass,
+  boundary score max abs 5.96e-8, exact both token paths and normalized
+  masks, maximum fusion time error 0.001954 ms. NumPy-only independent
+  Fusion formula, not counterpart CUDA or real model weights.
+  [English](docs/validation/issue813-hybrid-math-jfk-numpy.json),
+  [Japanese](docs/validation/issue813-hybrid-math-japanese-numpy.json).
+  Hosted pinned Fusion.forward CPU synthetic-coefficient gate queued.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
