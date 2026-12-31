@@ -117,6 +117,7 @@ struct glint_aac_config {
 };
 
 // Library version as (major << 16) | (minor << 8) | patch.
+#define GLINT_VERSION_CODE (11 << 8)  // 0.11.0
 int            glint_version(void);
 // 0 for a library built with GLINT_AAC=OFF: every glint_aac_* function then
 // fails, and the whole-file functions refuse AAC. The ABI is the same.
@@ -182,6 +183,10 @@ enum glint_enc_format {
 // stream. The input is auto-resampled to a codec-valid rate (Opus -> 48k;
 // MP3/AAC -> nearest supported rate). bitrate_kbps is the CBR/target rate;
 // vbr_quality 0..9 selects VBR (-1 = CBR); quality is GLINT_QUALITY_*.
+// Ogg Opus and tagged MP3 describe the playable length. Raw AAC-LC ADTS
+// has no gapless trim fields. For sample-aligned playback of this encoder's
+// ADTS output, discard the first 2048 decoded frames and retain the original
+// frame count at the encoded rate (the final block is padded to 1024).
 // Returns a malloc'd buffer of *out_size bytes — free with glint_free —
 // or NULL on error.
 uint8_t* glint_encode_audio(const float* pcm, int frames, int channels,

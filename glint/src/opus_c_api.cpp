@@ -1,6 +1,7 @@
 // glint - Opus C ABI (decoder, multistream decoder, CELT encoder)
 // MIT License - Clean-room implementation
 
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <new>
@@ -148,13 +149,16 @@ uint8_t* glint_opus_encode_file(const float* pcm, int frames, int channels,
     enc.init(channels);
     if (vbr) enc.set_vbr(bitrate_bps);
     glint::opus::OggOpusWriter w;
-    w.begin(channels, 120, 48000);  // pre-skip 120 (one CELT overlap)
+    constexpr int pre_skip = 120;  // one CELT overlap
+    w.begin(channels, pre_skip, 48000);
 
     const int frame = 960;  // 20 ms at 48 kHz
     uint8_t pkt[1500];
     std::vector<float> buf(static_cast<size_t>(frame) * channels);
-    for (long p = 0; p < frames; p += frame) {
-        int got = static_cast<int>(std::min<long>(frame, frames - p));
+    // Flush the overlap even if the input ended on a packet boundary.
+    const int64_t end = static_cast<int64_t>(frames) + pre_skip;
+    for (int64_t p = 0; p < end; p += frame) {
+        int got = p < frames ? static_cast<int>(std::min<int64_t>(frame, frames - p)) : 0;
         for (int i = 0; i < frame * channels; i++) buf[i] = 0.0f;
         for (int i = 0; i < got * channels; i++)
             buf[i] = pcm[static_cast<size_t>(p) * channels + i];
@@ -163,10 +167,11 @@ uint8_t* glint_opus_encode_file(const float* pcm, int frames, int channels,
         if (nb > 1275) nb = 1275;
         pkt[0] = static_cast<uint8_t>((31 << 3) | ((channels == 2) << 2));
         int r = enc.encode_frame(buf.data(), frame, pkt + 1, nb);
-        if (r < 0) continue;
+        if (r < 0) return nullptr;
         w.add_packet(pkt, 1 + r, frame);
     }
-    const auto& bytes = w.finish();
+    const auto& bytes = w.finish(frames);
+    if (bytes.empty() || bytes.size() > INT_MAX) return nullptr;
     uint8_t* out = static_cast<uint8_t*>(std::malloc(bytes.size()));
     if (!out) return nullptr;
     if (!bytes.empty()) std::memcpy(out, bytes.data(), bytes.size());

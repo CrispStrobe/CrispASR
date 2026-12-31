@@ -919,7 +919,7 @@ TEST_CASE("registry: fill with preferred quant does not crash on any entry (#152
         CrispasrRegistryEntry eq;
         const bool found = crispasr_registry_lookup(e.backend, eq, "q4_k");
         if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon" ||
-            e.backend == "moss-diarize-ja-nsfw") {
+            e.backend == "moss-diarize-ja-nsfw" || e.backend == "piper") {
             // These profiles have no qualified Q4_K artifact.
             REQUIRE_FALSE(found);
             continue;
