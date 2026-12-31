@@ -175,6 +175,15 @@
   retain independent component fixtures and compare full V2 on CUDA BF16
   reference. Qualify CPU/device variants separately; do not inherit full
   V2 scores for the partial port.
+- **NFA04 Original pipeline claim (2026-12-31, Codex):** independently
+  join native SentencePiece, acoustic/CTC inference, START/END feature and
+  head execution, repair and explicit-unit output in a transactional
+  internal CPU provider. Preserve neighbor pools across head batches,
+  original text/CTC/refined timestamps and original head/repair options;
+  test invalid inputs and chunking. Hosted gate must begin with PCM and
+  text plus the verified GGUF only (no upstream logits, hidden, IDs or
+  paths fed into native execution); compare both existing fixtures to the
+  captured Original. No production dispatch, quantization or V2 claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
