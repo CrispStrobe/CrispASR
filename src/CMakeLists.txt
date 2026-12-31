@@ -3018,7 +3018,8 @@ add_library(nemotron-fa-core STATIC nemotron_fa_frontend.h nemotron_fa_frontend.
             nemotron_fa_acoustic.h nemotron_fa_acoustic.cpp
             nemotron_fa_tokenizer.h nemotron_fa_tokenizer.cpp
             nemotron_fa_features.h nemotron_fa_features.cpp
-            nemotron_fa_heads.h nemotron_fa_heads.cpp)
+            nemotron_fa_heads.h nemotron_fa_heads.cpp
+            nemotron_fa_original.h nemotron_fa_original.cpp)
 set_target_properties(nemotron-fa-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(nemotron-fa-core PUBLIC .)
 target_compile_features(nemotron-fa-core PUBLIC cxx_std_17)
@@ -3044,6 +3045,9 @@ if (CRISPASR_NEMOTRON_FA_TOKENIZER)
     target_include_directories(nemotron-fa-tokenizer-gguf PRIVATE ${NEMOTRON_FA_SENTENCEPIECE_INCLUDE_DIR})
     target_link_libraries(nemotron-fa-tokenizer-gguf PUBLIC nemotron-fa-core crispasr-core ggml ggml-base
                           crispasr_link_ggml_cpu PRIVATE ICU::uc ${NEMOTRON_FA_SENTENCEPIECE_LIBRARY})
+    add_library(nemotron-fa-original-gguf STATIC nemotron_fa_original_gguf.h nemotron_fa_original_gguf.cpp)
+    set_target_properties(nemotron-fa-original-gguf PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(nemotron-fa-original-gguf PUBLIC nemotron-fa-gguf nemotron-fa-tokenizer-gguf)
 endif()
 
 

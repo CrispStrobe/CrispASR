@@ -184,6 +184,17 @@
   text plus the verified GGUF only (no upstream logits, hidden, IDs or
   paths fed into native execution); compare both existing fixtures to the
   captured Original. No production dispatch, quantization or V2 claim.
+  Implemented original_align_encoded and original_align (generic) plus
+  opt-in gguf_original provider composing the actual weights/tokenizer and
+  ICU cleaner. Full model-independent controls pass: preserved original
+  strings, exact CTC paths, one/multi-batch identical results, real neighbor
+  pools across chunk boundaries, separate START/END/raw controls, invalid
+  paths and transactional failures; invalid text stops before the encoder.
+  Hosted probe accepts only PCM, UTF-8 units and pinned GGUF, uses batch
+  size seven, checks IDs/cuts/CTC paths and repair flags exactly, compares
+  refined/final seconds with existing Original capture and checks physical
+  interval invariants. Waiting for real checkpoint run; no source-joined
+  inference receipt yet.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and

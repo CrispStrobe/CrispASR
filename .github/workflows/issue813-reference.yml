@@ -7,6 +7,7 @@ on:
       - codex/issue813-nemotron-native-tokenizer
       - codex/issue813-nemotron-local-features
       - codex/issue813-nemotron-local-heads
+      - codex/issue813-nemotron-original-pipeline
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
@@ -18,6 +19,7 @@ on:
       - 'tools/ci-heavy/issue813_unicode_sweep.py'
       - 'tools/ci-heavy/issue813_local_features_probe.py'
       - 'tools/ci-heavy/issue813_local_heads_probe.py'
+      - 'tools/ci-heavy/issue813_original_pipeline_probe.py'
       - 'tests/test-nemotron-fa-*'
       - 'tools/ci-heavy/issue813_japanese_fixture.py'
   workflow_dispatch:
@@ -152,8 +154,20 @@ jobs:
           cmake --build /tmp/nemotron-native-build --target test-nemotron-fa-acoustic test-nemotron-fa-acoustic-reference \
             test-nemotron-fa-tokenizer test-nemotron-fa-unicode test-nemotron-fa-tokenizer-reference \
             test-nemotron-fa-features test-nemotron-fa-features-reference \
-            test-nemotron-fa-heads test-nemotron-fa-heads-reference -j 4
-          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode|features|heads)-controls$' --output-on-failure
+            test-nemotron-fa-heads test-nemotron-fa-heads-reference \
+            test-nemotron-fa-original test-nemotron-fa-original-reference -j 4
+          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode|features|heads|original)-controls$' --output-on-failure
+      - name: Complete native Original alignment from matching PCM and text
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          original=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-original-reference -print -quit)
+          test -x "$original"
+          python tools/ci-heavy/issue813_original_pipeline_probe.py --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/original --probe "$original" \
+            --output reference/original-pipeline-probe.json
+          python tools/ci-heavy/issue813_original_pipeline_probe.py --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/japanese --probe "$original" \
+            --output reference/japanese-original-pipeline-probe.json
       - name: Native local START/END feature parity on English and Japanese speech
         if: always() && steps.build_native.outcome == 'success'
         run: |
