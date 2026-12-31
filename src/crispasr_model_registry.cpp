@@ -1817,21 +1817,18 @@ constexpr Entry k_registry[] = {
      "~401 KB",
      "Apache-2.0 (KittenML/kitten-tts-nano-0.8-fp32)"},
 
-    // Piper — rhasspy/piper VITS TTS. 250+ community voices, 30+ languages.
-    // Default voice: en_US-lessac-medium (~30 MB F16).
-    {"piper", "piper-en_US-lessac-medium-f16.gguf",
-     "https://huggingface.co/cstr/piper-en_US-lessac-medium-GGUF/resolve/main/piper-en_US-lessac-medium-f16.gguf",
-     "~30 MB", nullptr, nullptr},
-    // German voices from the consolidated piper-voices-GGUF repo
-    {"piper", "piper-de_DE-thorsten-medium-f16.gguf",
-     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/main/piper-de_DE-thorsten-medium-f16.gguf",
-     "~30 MB", nullptr, nullptr},
-    {"piper", "piper-de_DE-thorsten-high-f16.gguf",
-     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/main/piper-de_DE-thorsten-high-f16.gguf",
-     "~54 MB", nullptr, nullptr},
-    {"piper", "piper-de_DE-kerstin-low-f16.gguf",
-     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/main/piper-de_DE-kerstin-low-f16.gguf",
-     "~30 MB", nullptr, nullptr},
+    // Reviewed December 28 conversions only. Distinct local filenames prevent
+    // an older cached GGUF from being mistaken for the reviewed bytes.
+    // Dataset terms and upstream collection tag are separate; see hf_readmes.
+    {"piper", "piper-en_GB-cori-hifitts-20261228-medium-f16.gguf",
+     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-en_GB-cori-medium-f16.gguf",
+     "~30 MB", nullptr, nullptr, nullptr, "MIT (upstream collection tag); CC-BY-4.0 dataset: Hi-Fi TTS, SLR109", ",f16,"},
+    {"piper", "piper-de_DE-thorsten_emotional-rdh-20261228-medium-f16.gguf",
+     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-de_DE-thorsten_emotional-medium-f16.gguf",
+     "~36 MB", nullptr, nullptr, nullptr, "MIT (upstream collection tag); CC0 dataset: Thorsten-Voice / rdh", ",f16,"},
+    {"piper", "piper-de_DE-mls-20261228-medium-f16.gguf",
+     "https://huggingface.co/cstr/piper-voices-GGUF/resolve/e1c43ca8996facbc317bc8f058f27c09e6d4a5fa/piper-de_DE-mls-medium-f16.gguf",
+     "~37 MB", nullptr, nullptr, nullptr, "MIT (upstream collection tag); CC-BY-4.0 dataset: MLS, SLR94", ",f16,"},
 
     // Bark — suno/bark 3-stage hierarchical TTS (MIT). bark-small ~300M params,
     // 24 kHz, 10 German speakers (v2/de_speaker_0..9). Single GGUF packs all
@@ -2642,7 +2639,8 @@ std::string crispasr_managed_download(const std::string& filename, const std::st
 bool crispasr_registry_blocks_default_fallback(const std::string& model_arg) {
     const std::string base = basename_of(model_arg);
     return base.rfind("granite-speech-5.0-2b-", 0) == 0 || base.rfind("nemotron-3.5-asr-streaming-0.6b-", 0) == 0 ||
-           base.rfind("moss-transcribe-diarize-ja-nsfw-", 0) == 0 || base == "moss-diarize-ja-nsfw";
+           base.rfind("moss-transcribe-diarize-ja-nsfw-", 0) == 0 || base == "moss-diarize-ja-nsfw" ||
+           base.rfind("piper-", 0) == 0;
 }
 
 bool crispasr_registry_lookup(const std::string& backend, CrispasrRegistryEntry& out,

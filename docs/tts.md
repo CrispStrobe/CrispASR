@@ -77,20 +77,20 @@ can reduce speech quality.
 
 ## Piper — community voices
 
-The default US Lessac voice needs no manual model download:
+The default reviewed British English Cori voice needs no manual model download:
 
 ```powershell
 .\crispasr.exe --backend piper -m auto --tts "Hello from Piper." --tts-output piper.wav
 ```
 
-With `-l de` it uses the German voice `piper-de_DE-thorsten-medium-f16.gguf`; other languages need a voice of
+With `-l de` it uses the German voice `piper-de_DE-thorsten_emotional-rdh-20261228-medium-f16.gguf`; other languages need a voice of
 that language with `-m`.
 
-For another voice, download its GGUF from
+For another voice, review its training ancestry and applicable rights before downloading its GGUF from
 [`cstr/piper-voices-GGUF`](https://huggingface.co/cstr/piper-voices-GGUF).
 Either pass the full path, or put it in `CRISPASR_MODELS_DIR` and pass its bare
 filename. CrispASR resolves that exact file; it does not replace an unknown
-community voice with the registered US default (#397).
+community voice with the registered English default (#397).
 
 ```powershell
 $env:CRISPASR_MODELS_DIR = 'D:\ai\crispasr'

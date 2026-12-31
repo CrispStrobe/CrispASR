@@ -4293,12 +4293,12 @@ int crispasr_run_backend(const whisper_params& params_in) {
         }
     }
 
-    // Every piper voice speaks one language, and the default one is American: it read German with English
+    // Every piper voice speaks one language, and the default one is British English: it read German with English
     // sounds. An explicit voice file stays as it is.
     if (model_is_auto && backend_name == "piper" && !params.language.empty() && params.language != "auto" &&
         params.language.compare(0, 2, "en") != 0) {
         if (params.language.compare(0, 2, "de") == 0) {
-            params.model = "piper-de_DE-thorsten-medium-f16.gguf";
+            params.model = "piper-de_DE-thorsten_emotional-rdh-20261228-medium-f16.gguf";
             if (!params.no_prints)
                 fprintf(stderr, "crispasr: -l %s with --backend piper — using the voice %s\n", params.language.c_str(),
                         params.model.c_str());
