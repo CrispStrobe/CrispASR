@@ -592,6 +592,30 @@
   confirmation 53027731365 and combined-tree run 53029509880 passed;
   all 13 broad CI jobs passed. Hybrid #834 merged as
   6aa4472d5561d8dcd24f9c7c5d1be98698bb2018 (2027-01-01).
+- **NFA04 explicit Hybrid F32 CPU diagnostic dispatch claim (2027-01-01, Codex):**
+  expose the already qualified two-GGUF native diagnostic only behind an
+  explicit align-only CLI option and an additive C ABI entry, with exact
+  Original/companion architectures, matching pinned bundle provenance,
+  shared explicit text and centisecond physical timing controls, and a
+  cache keyed by both paths/thread count. Reject missing/swapped/incompatible
+  bundles, conflicting modes, unsupported builds and invalid input
+  transactionally. Compare actual CLI/ABI to the pinned Python F32
+  diagnostic on both fixtures. Retain the single-bundle Original behavior;
+  no upstream CUDA BF16, quantization, registry or general ASR claim.
+- **NFA04 explicit Hybrid F32 diagnostic dispatch implementation (2027-01-01):**
+  additive `crispasr_align_words_nemotron_hybrid_f32_abi` and explicit
+  `--align-only --nemotron-hybrid-f32` option, existing result getters/free,
+  exact two-bundle GGUF architecture checks plus pinned provider validation,
+  shared Original explicit units/physical centiseconds and typed cache
+  keyed by both paths/thread count. No automatic Hybrid or legacy fallback.
+  Locally passed strict/UBSan extracted shared-dispatch controls using
+  mock providers with optional build ON/OFF, including cache mode/companion
+  changes, offset, nonfinite audio and unsupported builds. Updated actual
+  probe compiles with strict warnings; Python scripts/YAML and synthetic
+  receipt/negative CLI contract passed. Real hosted enabled build, both
+  independent F32 expected-interval fixture gates and broad CI pending.
+  [Integration notes](docs/validation/issue813-nemotron-hybrid-dispatch.md).
+  No language-wrapper method, deployment, CUDA BF16 or quantization claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and

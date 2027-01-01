@@ -12,6 +12,7 @@ on:
       - codex/issue813-nemotron-hybrid-weights
       - codex/issue813-nemotron-hybrid-pipeline
       - codex/issue813-nemotron-original-dispatch
+      - codex/issue813-nemotron-hybrid-dispatch
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
@@ -31,6 +32,10 @@ on:
       - 'tools/ci-heavy/issue813_hybrid_pipeline_probe.py'
       - 'tools/ci-heavy/issue813_original_dispatch_probe.py'
       - 'src/crispasr_aligner.*'
+      - 'src/crispasr_c_api.cpp'
+      - 'examples/cli/cli.cpp'
+      - 'examples/cli/whisper_params.h'
+      - 'examples/cli/crispasr_run.cpp'
       - 'tests/test_align_only.cpp'
       - 'include/crispasr_session.h'
       - 'models/convert-nemotron-fa-hybrid-reference-to-gguf.py'
@@ -180,6 +185,7 @@ jobs:
             test-nemotron-fa-hybrid-pipeline test-nemotron-fa-hybrid-pipeline-reference test-nemotron-fa-dispatch -j 4
           ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode|features|heads|original|hybrid|dense|hybrid-pipeline|dispatch)-controls$' --output-on-failure
       - name: Joined native Hybrid F32 CPU diagnostic from PCM and explicit units
+        id: hybrid_reference
         if: always() && steps.build_native.outcome == 'success'
         run: |
           hybrid_pipeline=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-hybrid-pipeline-reference -print -quit)
@@ -277,6 +283,20 @@ jobs:
           python tools/ci-heavy/issue813_original_dispatch_probe.py --audio /tmp/ja-fixture/audio.wav \
             --gguf /tmp/nemotron-fa-reference.gguf --hybrid-gguf /tmp/nemotron-fa-hybrid-reference.gguf \
             --reference reference/japanese --probe "$dispatch" --cli "$cli" --output reference/japanese-dispatch-probe.json
+      - name: Explicit Hybrid F32 shared dispatch with pinned real audio and text
+        if: always() && steps.build_dispatch.outcome == 'success' && steps.hybrid_reference.outcome == 'success'
+        run: |
+          dispatch=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-dispatch-reference -print -quit)
+          cli=$(find /tmp/nemotron-native-build -type f -name crispasr -print -quit)
+          test -x "$dispatch" && test -x "$cli"
+          python tools/ci-heavy/issue813_original_dispatch_probe.py --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --hybrid-gguf /tmp/nemotron-fa-hybrid-reference.gguf \
+            --reference reference/original --probe "$dispatch" --cli "$cli" \
+            --hybrid-reference reference/hybrid-pipeline-probe.json --output reference/hybrid-dispatch-probe.json
+          python tools/ci-heavy/issue813_original_dispatch_probe.py --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --hybrid-gguf /tmp/nemotron-fa-hybrid-reference.gguf \
+            --reference reference/japanese --probe "$dispatch" --cli "$cli" \
+            --hybrid-reference reference/japanese-hybrid-pipeline-probe.json --output reference/japanese-hybrid-dispatch-probe.json
       - name: Check native formatting and retain exact diff if needed
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         run: |

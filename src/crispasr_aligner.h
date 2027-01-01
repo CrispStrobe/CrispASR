@@ -154,6 +154,13 @@ std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string& aligner
                                                       int n_threads, bool* out_load_failed = nullptr,
                                                       int chunk_seconds = 30);
 
+// Explicit two-bundle Hybrid F32 CPU diagnostic, not upstream CUDA/BF16 V2.
+// Uses the same explicit-unit and absolute centisecond contract as Original.
+// Unsupported builds, wrong/missing bundles or invalid intervals return empty.
+std::vector<CrispasrAlignedWord> crispasr_align_words_nemotron_hybrid_f32(
+    const std::string& original, const std::string& companion, const std::string& transcript, const float* samples,
+    int n_samples, int64_t offset, int threads, bool* out_load_failed = nullptr);
+
 struct CrispasrUltraAlignedWord {
     std::string text;
     double start_ms = 0;

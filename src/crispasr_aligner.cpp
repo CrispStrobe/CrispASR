@@ -17,6 +17,7 @@
 #include "wav2vec2-ggml.h"
 #ifdef CRISPASR_HAVE_NEMOTRON_FA
 #include "nemotron_fa_dispatch.h"
+#include "nemotron_fa_hybrid_pipeline_gguf.h"
 #include "nemotron_fa_original_gguf.h"
 #include <exception>
 #endif
@@ -38,7 +39,7 @@
 // are 300 MB–1 GB and the load/free dominates wall time for short segments.
 namespace {
 
-enum class AlignerType { None, Qwen3FA, Wav2Vec2, CanaryCTC, NemotronOriginal };
+enum class AlignerType { None, Qwen3FA, Wav2Vec2, CanaryCTC, NemotronOriginal, NemotronHybridF32 };
 
 static std::mutex g_aligner_cache_mtx;
 static void* g_aligner_cache_ctx = nullptr;
@@ -46,6 +47,7 @@ static std::string g_aligner_cache_path;
 static AlignerType g_aligner_cache_type = AlignerType::None;
 #ifdef CRISPASR_HAVE_NEMOTRON_FA
 static int g_nemotron_cache_threads = 0;
+static std::string g_nemotron_cache_companion;
 #endif
 
 static void aligner_cache_free_locked() {
@@ -71,6 +73,12 @@ static void aligner_cache_free_locked() {
     case AlignerType::NemotronOriginal:
         delete static_cast<nemotron_fa::gguf_original*>(g_aligner_cache_ctx);
         g_nemotron_cache_threads = 0;
+        g_nemotron_cache_companion.clear();
+        break;
+    case AlignerType::NemotronHybridF32:
+        delete static_cast<nemotron_fa::gguf_hybrid_diagnostic*>(g_aligner_cache_ctx);
+        g_nemotron_cache_threads = 0;
+        g_nemotron_cache_companion.clear();
         break;
 #endif
     default:
@@ -755,9 +763,10 @@ static bool nemotron_reference_arch(const std::string& arch) {
     return arch == "nemotron-fa-reference" || arch == "nemotron-fa-hybrid-reference";
 }
 
-static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::string& model, const std::string& transcript,
-                                                                const float* samples, int n_samples, int64_t offset,
-                                                                int threads, bool* out_load_failed) {
+static std::vector<CrispasrAlignedWord> align_nemotron_reference(const std::string& model, const std::string& companion,
+                                                                 const std::string& transcript, const float* samples,
+                                                                 int n_samples, int64_t offset, int threads,
+                                                                 bool* out_load_failed) {
 #ifdef CRISPASR_HAVE_NEMOTRON_FA
     using namespace nemotron_fa;
     if (n_samples < original_min_samples || n_samples > original_max_samples ||
@@ -778,30 +787,57 @@ static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::strin
             if (!std::isfinite(samples[i]))
                 return {};
 
+        const bool hybrid = !companion.empty();
+        const auto type = hybrid ? AlignerType::NemotronHybridF32 : AlignerType::NemotronOriginal;
         const int effective_threads = threads > 0 ? threads : 4;
         std::lock_guard<std::mutex> lock(g_aligner_cache_mtx);
-        if (g_aligner_cache_type != AlignerType::NemotronOriginal || g_aligner_cache_path != model ||
+        if (g_aligner_cache_type != type || g_aligner_cache_path != model || g_nemotron_cache_companion != companion ||
             g_nemotron_cache_threads != effective_threads) {
             aligner_cache_free_locked();
-            auto candidate = std::make_unique<gguf_original>();
             std::string error;
-            if (!candidate->load(model.c_str(), effective_threads, error)) {
+            std::unique_ptr<gguf_hybrid_diagnostic> hybrid_candidate;
+            std::unique_ptr<gguf_original> original_candidate;
+            bool loaded = false;
+            if (hybrid) {
+                hybrid_candidate = std::make_unique<gguf_hybrid_diagnostic>();
+                loaded = hybrid_candidate->load(model.c_str(), companion.c_str(), effective_threads, error);
+            } else {
+                original_candidate = std::make_unique<gguf_original>();
+                loaded = original_candidate->load(model.c_str(), effective_threads, error);
+            }
+            if (!loaded) {
                 if (out_load_failed)
                     *out_load_failed = true;
-                fprintf(stderr, "crispasr[aligner]: Nemotron Original load failed: %s\n", error.c_str());
+                fprintf(stderr, "crispasr[aligner]: Nemotron reference load failed: %s\n", error.c_str());
                 return {};
             }
             g_aligner_cache_path = model;
-            g_aligner_cache_type = AlignerType::NemotronOriginal;
+            g_nemotron_cache_companion = companion;
+            g_aligner_cache_type = type;
             g_nemotron_cache_threads = effective_threads;
-            g_aligner_cache_ctx = candidate.release();
+            if (hybrid)
+                g_aligner_cache_ctx = hybrid_candidate.release();
+            else
+                g_aligner_cache_ctx = original_candidate.release();
         }
-        auto* native = static_cast<gguf_original*>(g_aligner_cache_ctx);
+
+        const std::vector<float> audio(samples, samples + n_samples);
         original_alignment alignment;
         std::string error;
-        if (!native->align(std::vector<float>(samples, samples + n_samples), units, {}, alignment, error)) {
-            fprintf(stderr, "crispasr[aligner]: Nemotron Original alignment failed: %s\n", error.c_str());
-            return {};
+        if (hybrid) {
+            hybrid_diagnostic_alignment result;
+            auto* native = static_cast<gguf_hybrid_diagnostic*>(g_aligner_cache_ctx);
+            if (!native->align(audio, units, 64, result, error)) {
+                fprintf(stderr, "crispasr[aligner]: Nemotron Hybrid F32 diagnostic failed: %s\n", error.c_str());
+                return {};
+            }
+            alignment = std::move(result.alignment);
+        } else {
+            auto* native = static_cast<gguf_original*>(g_aligner_cache_ctx);
+            if (!native->align(audio, units, {}, alignment, error)) {
+                fprintf(stderr, "crispasr[aligner]: Nemotron Original alignment failed: %s\n", error.c_str());
+                return {};
+            }
         }
         if (alignment.words.size() != units.size())
             return {};
@@ -814,7 +850,7 @@ static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::strin
         }
         std::vector<std::pair<int64_t, int64_t>> rounded;
         if (!round_original_intervals(intervals, n_samples, offset, rounded)) {
-            fprintf(stderr, "crispasr[aligner]: Nemotron Original intervals cannot be represented in centiseconds\n");
+            fprintf(stderr, "crispasr[aligner]: Nemotron reference intervals cannot be represented in centiseconds\n");
             return {};
         }
         std::vector<CrispasrAlignedWord> output;
@@ -823,11 +859,12 @@ static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::strin
             output.push_back({std::move(units[i]), rounded[i].first, rounded[i].second, {}, counts[i]});
         return output;
     } catch (const std::exception& ex) {
-        fprintf(stderr, "crispasr[aligner]: Nemotron Original failed: %s\n", ex.what());
+        fprintf(stderr, "crispasr[aligner]: Nemotron reference failed: %s\n", ex.what());
         return {};
     }
 #else
     (void)model;
+    (void)companion;
     (void)transcript;
     (void)samples;
     (void)n_samples;
@@ -835,9 +872,28 @@ static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::strin
     (void)threads;
     if (out_load_failed)
         *out_load_failed = true;
-    fprintf(stderr, "crispasr[aligner]: Nemotron Original requires CRISPASR_NEMOTRON_FA_TOKENIZER=ON\n");
+    fprintf(stderr, "crispasr[aligner]: Nemotron reference requires CRISPASR_NEMOTRON_FA_TOKENIZER=ON\n");
     return {};
 #endif
+}
+
+std::vector<CrispasrAlignedWord> crispasr_align_words_nemotron_hybrid_f32(
+    const std::string& original, const std::string& companion, const std::string& transcript, const float* samples,
+    int n_samples, int64_t offset, int threads, bool* out_load_failed) {
+    if (out_load_failed)
+        *out_load_failed = false;
+    if (original.empty() || companion.empty() || transcript.empty() || !samples || n_samples <= 0)
+        return {};
+    // Never infer Hybrid from a filename or fall back to another alignment engine.
+    if (gguf_architecture(original) != "nemotron-fa-reference" ||
+        gguf_architecture(companion) != "nemotron-fa-hybrid-reference") {
+        if (out_load_failed)
+            *out_load_failed = true;
+        fprintf(stderr, "crispasr[aligner]: Hybrid F32 requires an Original GGUF and its Hybrid companion\n");
+        return {};
+    }
+    return align_nemotron_reference(original, companion, transcript, samples, n_samples, offset, threads,
+                                    out_load_failed);
 }
 
 static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& aligner_model,
@@ -857,8 +913,8 @@ std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string& aligner
     if (arch == "nemotron-fa-reference")
         // The native pipeline already repairs and validates physical intervals.
         // Never allow the legacy heuristic to redistribute measured endpoints.
-        return align_nemotron_original(aligner_model, transcript, samples, n_samples, t_offset_cs, n_threads,
-                                       out_load_failed);
+        return align_nemotron_reference(aligner_model, {}, transcript, samples, n_samples, t_offset_cs, n_threads,
+                                        out_load_failed);
     const auto filename = aligner_model.substr(aligner_model.find_last_of("/\\\\") + 1);
     if (arch == "nemotron-fa-hybrid-reference" || (arch.empty() && path_contains_ci(filename, "nemotron"))) {
         if (out_load_failed)
