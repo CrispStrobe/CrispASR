@@ -176,8 +176,16 @@ def main():
         executable = work/'tinyasr-sse-unit'
         command('g++', '-std=c++17', '-Isrc', 'tests/test-tinyasr-sse.cpp', '-o', executable, cwd=full)
         command(executable)
-        command('python3', '-B', full/'tools/gen-backend-caps-table.py', '--crispasr', build/'bin/crispasr',
-                '--check', cwd=full)
+        import runpy
+        caps = runpy.run_path(str(full/'tools/gen-backend-caps-table.py'))
+        roster = json.loads(command(build/'bin/crispasr', '--list-backends-json'))['backends']
+        roster, _ = caps['with_optional_rows'](roster)
+        expected = caps['committed_rows']()
+        observed = {row['name']: {k: row[k] for k in ('name', 'caps_bitmask', 'caps')} for row in roster}
+        if observed != expected:
+            changed = sorted(name for name in observed.keys() | expected.keys()
+                             if observed.get(name) != expected.get(name))
+            raise ValueError(f'Native capability table differs for {changed}')
         lib, = build.rglob('libcrispasr.so')
         env['PYTHONPATH'] = str(full/'python')
         expected = report['fixtures']['en-ru-uk']['transcript']
