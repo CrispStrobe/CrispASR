@@ -45,6 +45,19 @@ TEST_CASE("#475 json_escape replaces invalid UTF-8 and keeps valid text", "[issu
     CHECK(crispasr_json_escape("q\"\\\n") == "q\\\"\\\\\\n");
 }
 
+TEST_CASE("#829 Whisper tokens 940 and 110 split a Japanese character", "[issue-475][issue-829]") {
+    std::string carry;
+    CHECK(crispasr_json_token_text("\xe4\xb8", carry, false).empty());
+    CHECK(crispasr_json_token_text("\xb2", carry, false) == "串");
+    CHECK(crispasr_json_token_text("がない", carry, true) == "がない");
+    CHECK(carry.empty());
+
+    // A truncated final character must not leak into the next segment.
+    const auto tail = crispasr_json_token_text("end\xe4", carry, true);
+    CHECK(crispasr_json_escape(tail) == "end\xef\xbf\xbd");
+    CHECK(carry.empty());
+}
+
 TEST_CASE("#475 -ojf token texts land on character boundaries", "[issue-475]") {
     // the issue's tokens: "하" "," " \xeb" "\x91" "\x98" "," " \xec" "\x85" "\x8b" "."
     const std::vector<std::string> toks = {"하", ",", " \xeb", "\x91", "\x98", ",", " \xec", "\x85", "\x8b", "."};
