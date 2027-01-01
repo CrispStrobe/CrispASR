@@ -6,6 +6,10 @@
 - Repeat the frozen English and Korean graph comparisons and capture an exact
   15-second English speech prefix for a longer same-input comparison. Measure
   process peak RSS, graph storage, build time and cold and warm execution.
+- Kaggle CPU version 10 passed all 2,240 stage checks on the two frozen clips
+  and the 15-second prefix. Peak RSS fell by 71%, 41% and 77%, respectively.
+  The scheduler is available as an opt-in encoder diagnostic.
+  [Measurements](tools/validation/tinyasr/SCHEDULER.md)
 
 ### TinyASR encoder depthwise optimization (2027-01-01)
 
