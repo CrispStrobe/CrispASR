@@ -7359,6 +7359,13 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_session_utf8.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-session-utf8 PROPERTIES LABELS "unit;session" TIMEOUT 60)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_test(NAME test-issue829-legacy-json-utf8
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue829_legacy_json_utf8.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(test-issue829-legacy-json-utf8 PROPERTIES LABELS "unit;output;issue-829" TIMEOUT 90)
+    endif()
     add_test(NAME test-cohere-v2-text-integrity
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_text_integrity.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -8812,4 +8819,3 @@ catch_discover_tests(test-sinusoidal-positions
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;fastpitch"
 )
-
