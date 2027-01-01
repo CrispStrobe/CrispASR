@@ -1,16 +1,14 @@
-### Windows development artifact portability (#767, draft PR #814, 2026-12-29)
+### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
-- Traced and verified artifact 17970780710 at bf925994; its CPU DLL has an
-  AVX-512 baseline. The development workflow escaped the release-only guard.
-- Prepared fixed-AVX2 configuration, cache/PE checks, and targeted regressions;
-  retained generic, explicit AVX-512 and runtime-dispatched optimized paths.
-- Local checks and the single CUDA 12.4 Windows smoke job pass (run 52462768652,
-  first attempt). Downloaded CPU DLL independently verifies the AVX2 baseline;
-  all six guarded VNNI variants remain built. No additional hosted jobs ran.
-- Full package rebuild and non-AVX-512 Windows execution remain pending.
-- [Evidence and English reply draft](docs/validation/windows-cuda-cpu-portability-20261229.md).
-  Branch pushed and draft PR opened with authorization. Temporary verification
-  trigger removed; issue response remains unposted. No merge or release made.
+- Verified that artifact 17970780710 at `bf925994` shipped an AVX-512 CPU DLL.
+  The development workflow had no explicit CPU floor.
+- #814 merged as `193b30b1f` with fixed AVX2 packaging and cache/PE checks.
+  The [exact-head CUDA 12.4 Windows smoke](https://github.com/CrispStrobe/CrispASR/actions/runs/53179710089/job/164680393203)
+  compiled the CPU DLL and two CUDA kernels and passed the CPU baseline check.
+- The [CUDA 12.4 package verification](https://github.com/CrispStrobe/CrispASR/actions/runs/53189530258)
+  is running against `73abb1986`. It builds the existing development recipe
+  and checks the unpacked CLI, CPU backend and runner ISA.
+- [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
 ### TinyASR subtitle export checks (#837, 2027-01-01)
 
