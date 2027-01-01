@@ -1,3 +1,4 @@
+#include "core/gguf_loader.h"
 #include "core/tinyasr_zapformer_encoder.h"
 #include "core/tinyasr_zipformer_encoder.h"
 #include "crispasr_diff.h"
@@ -36,31 +37,47 @@ std::string value(const gguf_context* file, const char* key) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc >= 3 && argc <= 5,
-                std::string("usage: ") + argv[0] + " model.gguf reference.gguf [--depthwise=ssm] [--benchmark]");
+        require(
+            argc >= 3 && argc <= 7,
+            std::string("usage: ") + argv[0] +
+                " model.gguf reference.gguf [--depthwise=ssm] [--allocator=sched] [--benchmark [--verify-repeats]]");
         auto depthwise = core_tinyasr::DepthwiseKernel::taps;
+        bool scheduled = false;
         bool benchmark = false;
+        bool verify_repeats = false;
         for (int i = 3; i < argc; ++i) {
             const std::string_view flag(argv[i]);
             if (flag == "--depthwise=ssm" && depthwise == core_tinyasr::DepthwiseKernel::taps)
                 depthwise = core_tinyasr::DepthwiseKernel::ssm;
+            else if (flag == "--allocator=sched" && !scheduled)
+                scheduled = true;
             else if (flag == "--benchmark" && !benchmark)
                 benchmark = true;
+            else if (flag == "--verify-repeats" && !verify_repeats)
+                verify_repeats = true;
             else
                 throw std::invalid_argument("unexpected argument " + std::string(flag));
         }
+        require(!verify_repeats || benchmark, "--verify-repeats requires --benchmark");
         using Clock = std::chrono::steady_clock;
         const auto elapsed_ms = [](Clock::time_point from) {
             return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
         };
         const auto load_start = Clock::now();
-        ggml_context* weight_context = nullptr;
-        std::unique_ptr<gguf_context, decltype(&gguf_free)> model(
-            gguf_init_from_file(argv[1], {false, &weight_context}), gguf_free);
-        std::unique_ptr<ggml_context, decltype(&ggml_free)> weights(weight_context, ggml_free);
-        const double load_ms = elapsed_ms(load_start);
-        require(model && weights && value(model.get(), "general.architecture") == "tinyasr",
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> model(gguf_init_from_file(argv[1], {true, nullptr}),
+                                                                  gguf_free);
+        require(model && value(model.get(), "general.architecture") == "tinyasr",
                 "expected full TinyASR encoder weights");
+        std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> backend(ggml_backend_cpu_init(), ggml_backend_free);
+        require(backend != nullptr, "could not initialize CPU backend");
+        constexpr int threads = 2;
+        ggml_backend_cpu_set_n_threads(backend.get(), threads);
+        core_gguf::WeightLoad weights;
+        const auto free_weights = [](core_gguf::WeightLoad* loaded) { core_gguf::free_weights(*loaded); };
+        const std::unique_ptr<core_gguf::WeightLoad, decltype(free_weights)> weight_owner(&weights, free_weights);
+        require(core_gguf::load_weights(argv[1], backend.get(), "TinyASR encoder", weights),
+                "could not load TinyASR encoder weights");
+        const double load_ms = elapsed_ms(load_start);
         const auto family = value(model.get(), "tinyasr.encoder_type");
         require(family == "zipformer" || family == "zapformer", "unsupported TinyASR encoder");
         const bool zapformer = family == "zapformer";
@@ -111,17 +128,23 @@ int main(int argc, char** argv) {
         require(source.first && source.second == static_cast<size_t>(ggml_nelements(expected_input)),
                 "could not read recorded encoder input");
         const auto build_start = Clock::now();
+        const size_t graph_size = 2048 * static_cast<size_t>(layers);
         constexpr size_t arena_size = 1536ull * 1024 * 1024;
-        std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(ggml_init({arena_size, nullptr, false}), ggml_free);
+        const size_t metadata_size =
+            2 * graph_size * ggml_tensor_overhead() + ggml_graph_overhead_custom(graph_size, false);
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(
+            ggml_init({scheduled ? metadata_size : arena_size, nullptr, scheduled}), ggml_free);
         require(graph != nullptr, "could not allocate the encoder diagnostic");
         auto* input = ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, expected_input->ne[0], expected_input->ne[1]);
-        std::memcpy(input->data, source.first, ggml_nbytes(input));
-        const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.get(), name.c_str()); };
+        ggml_set_input(input);
+        std::vector<std::pair<ggml_tensor*, std::vector<float>>> position_inputs;
+        const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.ctx, name.c_str()); };
         const auto positions = [&](int64_t frames, int width) {
-            const auto values = zapformer ? core_tinyasr::zapformer_relative_encoding(frames)
-                                          : core_tinyasr::zipformer_relative_encoding(frames, width);
+            auto values = zapformer ? core_tinyasr::zapformer_relative_encoding(frames)
+                                    : core_tinyasr::zipformer_relative_encoding(frames, width);
             auto* tensor = ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, width, 2 * frames - 1);
-            std::memcpy(tensor->data, values.data(), ggml_nbytes(tensor));
+            ggml_set_input(tensor);
+            position_inputs.emplace_back(tensor, std::move(values));
             return tensor;
         };
         std::vector<ggml_tensor*> encoder_layers;
@@ -140,7 +163,7 @@ int main(int argc, char** argv) {
             encoder_layers = std::move(encoder.layers);
             encoder_output = encoder.output;
         }
-        auto* operations = ggml_new_graph_custom(graph.get(), static_cast<size_t>(2048 * layers), false);
+        auto* operations = ggml_new_graph_custom(graph.get(), graph_size, false);
         const auto stage_name = [layers](int i) {
             return i == layers ? std::string("encoder_output") : "encoder_layer_" + std::to_string(i);
         };
@@ -153,32 +176,77 @@ int main(int argc, char** argv) {
                         ggml_is_contiguous(actual),
                     "encoder stage shape or layout mismatch: " + name);
             ggml_set_output(actual);
+            if (actual->view_src)
+                ggml_set_output(actual->view_src);
             ggml_build_forward_expand(operations, actual);
         }
-        if (benchmark) {
-            auto plan = ggml_graph_plan(operations, 2, nullptr);
-            plan.work_data = static_cast<uint8_t*>(ggml_new_buffer(graph.get(), plan.work_size));
-            std::printf("timing load_ms=%.6f build_ms=%.6f graph_bytes=%zu nodes=%d\n", load_ms,
-                        elapsed_ms(build_start), ggml_used_mem(graph.get()), ggml_graph_n_nodes(operations));
-            for (int run = 0; run < 4; ++run) {
-                const auto compute_start = Clock::now();
-                require(ggml_graph_compute(operations, &plan) == GGML_STATUS_SUCCESS, "encoder compute failed");
-                std::printf("timing run=%d compute_ms=%.6f\n", run, elapsed_ms(compute_start));
-            }
+
+        // Keep weights on the CPU backend and reuse only the scheduled activation buffer.
+        std::unique_ptr<ggml_backend_sched, decltype(&ggml_backend_sched_free)> scheduler(nullptr,
+                                                                                          ggml_backend_sched_free);
+        ggml_cplan plan = {};
+        size_t sched_bytes = 0;
+        if (scheduled) {
+            auto* cpu = backend.get();
+            scheduler.reset(ggml_backend_sched_new(&cpu, nullptr, 1, graph_size, false, false));
+            require(scheduler != nullptr && ggml_backend_sched_alloc_graph(scheduler.get(), operations),
+                    "could not schedule encoder graph");
+            sched_bytes = ggml_backend_sched_get_buffer_size(scheduler.get(), cpu);
         } else {
-            require(ggml_graph_compute_with_ctx(graph.get(), operations, 2) == GGML_STATUS_SUCCESS,
-                    "encoder compute failed");
+            plan = ggml_graph_plan(operations, threads, nullptr);
+            if (plan.work_size)
+                plan.work_data = static_cast<uint8_t*>(ggml_new_buffer(graph.get(), plan.work_size));
         }
-        for (int i = 0; i <= layers; ++i) {
-            const auto name = stage_name(i);
-            auto* actual = tensor(i);
-            const auto report = reference.compare(name, static_cast<const float*>(actual->data), ggml_nelements(actual),
-                                                  crispasr_diff::Ref::COS_FIRST_DIM);
-            require(report.found && report.n_nonfinite == 0 && report.n_elem == (size_t)ggml_nelements(actual),
-                    "invalid encoder comparison " + name);
-            std::printf("%s %zu max_abs=%.8g rms=%.8g cos_min=%.8g cos_mean=%.8g norm_ratio=%.8g\n", name.c_str(),
-                        report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean, report.norm_ratio);
+        if (benchmark) {
+            const size_t ctx_bytes = ggml_used_mem(graph.get());
+            std::printf("timing load_ms=%.6f build_ms=%.6f graph_bytes=%zu nodes=%d ctx_bytes=%zu sched_bytes=%zu\n",
+                        load_ms, elapsed_ms(build_start), ctx_bytes + sched_bytes, ggml_graph_n_nodes(operations),
+                        ctx_bytes, sched_bytes);
         }
+        std::vector<float> readback;
+        const auto compare = [&] {
+            for (int i = 0; i <= layers; ++i) {
+                const auto name = stage_name(i);
+                const auto* actual = tensor(i);
+                const auto count = static_cast<size_t>(ggml_nelements(actual));
+                const auto* data = static_cast<const float*>(actual->data);
+                if (scheduled) {
+                    readback.resize(count);
+                    ggml_backend_tensor_get(actual, readback.data(), 0, ggml_nbytes(actual));
+                    data = readback.data();
+                }
+                const auto report = reference.compare(name, data, count, crispasr_diff::Ref::COS_FIRST_DIM);
+                require(report.found && report.n_nonfinite == 0 && report.n_elem == count,
+                        "invalid encoder comparison " + name);
+                std::printf("%s %zu max_abs=%.8g rms=%.8g cos_min=%.8g cos_mean=%.8g norm_ratio=%.8g\n", name.c_str(),
+                            report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean,
+                            report.norm_ratio);
+            }
+        };
+        const auto set_input = [&](ggml_tensor* dst, const float* values) {
+            if (scheduled)
+                ggml_backend_tensor_set(dst, values, 0, ggml_nbytes(dst));
+            else
+                std::memcpy(dst->data, values, ggml_nbytes(dst));
+        };
+        for (int run = 0; run < (benchmark ? 4 : 1); ++run) {
+            // The scheduler can reuse the storage of inputs after their final use.
+            set_input(input, source.first);
+            for (const auto& entry : position_inputs)
+                set_input(entry.first, entry.second.data());
+            const auto compute_start = Clock::now();
+            const auto status = scheduled ? ggml_backend_sched_graph_compute(scheduler.get(), operations)
+                                          : ggml_graph_compute(operations, &plan);
+            require(status == GGML_STATUS_SUCCESS, "encoder compute failed");
+            if (benchmark)
+                std::printf("timing run=%d compute_ms=%.6f\n", run, elapsed_ms(compute_start));
+            if (verify_repeats) {
+                std::printf("verification run=%d\n", run);
+                compare();
+            }
+        }
+        if (!verify_repeats)
+            compare();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "TinyASR encoder: %s\n", e.what());
         return 1;

@@ -1,3 +1,12 @@
+### TinyASR CPU encoder lifetime allocation (2027-01-01)
+
+- Compare the fused depthwise encoder with and without a single CPU backend
+  scheduler. Share weight storage, preserve every diagnostic checkpoint and
+  refill all input tensors before each execution.
+- Repeat the frozen English and Korean graph comparisons and capture an exact
+  15-second English speech prefix for a longer same-input comparison. Measure
+  process peak RSS, graph storage, build time and cold and warm execution.
+
 ### TinyASR encoder depthwise optimization (2027-01-01)
 
 - Compare the existing per-tap graphs with the fused depthwise operation used
