@@ -5,6 +5,12 @@
   encoder comparison, and record graph size and repeated execution time.
 - Measure the shipped provider adapter separately against the direct Rust C
   API on identical audio and decoding settings.
+- Kaggle CPU v9 passed all encoder comparisons and the two provider timing
+  pairs of arms. Fused convolution reduced peak RSS by 34% English and 16%
+  Korean. The per-tap path stays the diagnostic default. Next qualify longer
+  inputs, then test allocation reuse or Zapformer attention against the same
+  intermediate gates.
+  [Measurements](docs/validation/tinyasr-performance.md)
 
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 

@@ -8642,6 +8642,9 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s tests -p test_tinyasr_decoder_trace.py -v)
     set_tests_properties(tinyasr-decoder-trace-controls PROPERTIES
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME tinyasr-benchmark-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_bench.py -v)
+    set_tests_properties(tinyasr-benchmark-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)
