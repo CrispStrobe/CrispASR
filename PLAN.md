@@ -12,6 +12,26 @@
   Branch pushed and draft PR opened with authorization. Temporary verification
   trigger removed; issue response remains unposted. No merge or release made.
 
+### TinyASR English teacher-forced decoder traces (2027-01-01)
+
+- Capture the grouped convolution and gated LSTM predictor separately from
+  the ordered token and TDT duration logits. Use three already-frozen English
+  encoder frames and six forced contexts, with packed and F32-decoder arms.
+- Kaggle CPU version 7 captured both arms. Version 8 ran the native graph
+  for 55 stages in each arm and matched all 18 top tokens and durations.
+  [Native receipt](tools/tinyasr-ggml/cpu-tdt-20270101.json)
+- Port and qualify duration-aware search, optional EOU and streaming against
+  the pinned runtime. The teacher-forced graph uses three frozen encoder rows.
+  [Boundary and fixture](docs/validation/tinyasr-en-decoder-boundary.md)
+
+### TinyASR full Zapformer encoder (2027-01-01)
+
+- Kaggle CPU version 6 passed all 24 packed Rust comparisons from the
+  frozen language-conditioned input. Final minimum cosine was 0.99927878.
+- The same run passed the combined F16 arm with the first convolution kept
+  in F32. Minimum frontend cosine was 0.99968189.
+  [Per-stage evidence](tools/tinyasr-ggml/cpu-zapformer-encoder-20270101.json)
+
 ### TinyASR full Zipformer encoder (2027-01-01)
 
 - Extend the proven layer graph to the six recorded English stacks. The

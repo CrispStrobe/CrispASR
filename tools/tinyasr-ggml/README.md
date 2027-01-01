@@ -94,6 +94,10 @@ reference filterbank, biases, pointwise and projection weights fixed in
 that arm. It measures weight storage error without changing activation
 precision or qualifying the speed of F16 operators.
 
+For an individual kernel, use `--f16-kernel conv0`, `conv1`, `conv2` or
+`convnext`. Pair each run with the F32-weight control and the same F32
+reference filterbank.
+
 ## CPU measurements on 2027-01-01
 
 Kaggle CPU version 1 used Rust 1.98.1. The [machine-readable receipt](cpu-20270101.json)
@@ -149,11 +153,20 @@ tensor digests. The table compares each native arm with the F32 reference.
 | English | 0.99999946 | 0.99999982 | `conv1` 0.99981147 | 0.99999923 |
 | Korean | 1.0 | 1.0 | `conv2` 0.99757695 | 0.99999976 |
 
-The Korean F32-weight `conv2` control was 0.99999338. Keep the three
-Korean subsampling kernels in F32 while checking the weight roundtrip one
-kernel at a time. The depthwise kernel is applied after `conv2`. This
-grouped arm gives no decision on any individual kernel or integer format.
-It also gives no decoded-text comparison for the independently built graph.
+The Korean F32-weight `conv2` control was 0.99999338. Kaggle CPU version 5
+isolated the four kernels one at a time with the same input and F32 reference.
+Rounding `encoder_embed.conv.0.weight` alone dropped downstream `conv2`
+minimum cosine to 0.99878293. Retain the first kernel in F32. The `conv1`,
+`conv2` and ConvNeXt depthwise arms reached minimum cosine 0.99991268,
+0.99987543 and 0.99999338, respectively.
+[Individual results](cpu-zapformer-20270101.json)
+
+Version 6 rounded those three kernels together with `conv0` still in F32.
+The seven stages passed the same 0.999 minimum cosine gate. The lowest value
+was 0.99968189 at `conv2`, and the encoder-input cosine printed as 1.0.
+This qualifies F16 weight rounding for those three kernels on the frozen
+Korean clip. Keep `encoder_embed.conv.0.weight` in F32 for that recipe.
+[Joint precision check](cpu-zapformer-encoder-20270101.json)
 
 The first-layer Rust precision comparison independently held each input
 byte-identical. Packed versus F32-layer output minimum cosine was 0.99992630
@@ -260,7 +273,58 @@ below includes its residual addition.
   `l0_conv1`, `l0_ff2`, and `l0_norm` before the final clamp. Its causal
   means, angular basis and sequence normalization require a separate graph.
 
-The CPU measurements above predate these optional hooks. No F16 storage
-sensitivity was measured by comparing the two upstream execution modes.
-Keep the F32 baseline for a controlled comparison before adding any
-tensor-specific rules to a quantizer.
+The packed reference measures agreement with the published model's arithmetic.
+The expanded F32 layer reference isolates the native graph's arithmetic.
+
+## Full Zapformer encoder comparison
+
+The Korean graph takes the recorded language-conditioned encoder input.
+It repeats the final frame to fill the stack grouping, projects and scales
+each group, accumulates the learned layer bypasses, and reuses the stack
+projection transposed to return to the original frame layout. It groups
+and trims the final output and applies the encoder RMS normalization.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zapformer-encoder-diff
+build/tinyasr-graph/tinyasr-zapformer-encoder-diff ko.gguf ko-packed-ref.gguf
+```
+
+Use the full converter output with a reference from the same pack.
+The hosted CPU probe compares all 23 layer outputs and the final encoder
+output. The graphs for the predictor and search are separate.
+
+Kaggle CPU version 6 built the graph at
+`4c1e05adf490058d98b3b01131a4f2535933dda8`. All 24 packed comparisons were
+finite and shape-matched with minimum cosine above 0.999. The lowest
+minimum cosine was 0.99910283 at layer 22, where maximum absolute error
+was 0.2061913. The final `[512,80]` output reached 0.99927878 minimum
+cosine, 0.011247858 maximum absolute error and a 1.0000432 norm ratio.
+The conditional F32 control remained unrun. [Per-stage receipt](cpu-zapformer-encoder-20270101.json)
+
+## English hybrid predictor and TDT comparison
+
+The teacher-forced graph runs the two-token grouped convolution, the
+512-channel recurrent predictor, the learned predictor gate, and the token
+and duration joiner. It compares all intermediate stages across the six
+fixed histories and three recorded encoder rows. It also reports exact
+top-token and top-duration agreement at each row.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+build/tinyasr-graph/tinyasr-tdt-diff decoder-weights.gguf decoder-reference.gguf
+```
+
+Run this with the packed reference for published-model arithmetic and the
+decoder-only F32 trace for native arithmetic. Use the same frozen weights
+and encoder frames in both runs. [Capture and model inputs](../../docs/validation/tinyasr-en-decoder-boundary.md)
+
+Kaggle CPU version 8 built source `dca30fd7b84b4049a9c18342d9ea1bdd1573a215`.
+All 55 stages in each precision arm were finite and shape-matched. Minimum
+cosine was 0.99992061 against packed Rust and printed as 1.0 against F32.
+The native graph agreed on 18/18 top token IDs and 18/18 top duration
+classes in each arm. The fixture chose blank in 15 of its 18 rows and
+global token ID 996 in the other three. Maximum absolute differences in
+the packed arm were 0.23617744 for token logits and 0.12020588 for
+duration logits. In the F32 arm they were 0.00039577484 and 0.00020599365.
+Streaming, duration-aware search and complete recognition remain separate
+validation boundaries. [Per-stage receipt](cpu-tdt-20270101.json)
