@@ -8633,6 +8633,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME thewhisper-tensor-probe-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_thewhisper_tensor_probe.py -v)
     set_tests_properties(thewhisper-tensor-probe-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME tinyasr-reference-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_reference.py -v)
+    set_tests_properties(tinyasr-reference-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30 SKIP_RETURN_CODE 77)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)
@@ -8819,3 +8822,10 @@ catch_discover_tests(test-sinusoidal-positions
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;fastpitch"
 )
+
+# TinyASR can revise or clear a live hypothesis. Keep the SSE delta
+# contract covered without a model or the external CPU provider.
+add_executable(test-tinyasr-sse test-tinyasr-sse.cpp)
+target_include_directories(test-tinyasr-sse PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tinyasr-sse COMMAND test-tinyasr-sse)
+set_tests_properties(tinyasr-sse PROPERTIES LABELS "unit")
