@@ -1,3 +1,7 @@
+### TinyASR native ggml frontend (2027-01-01)
+
+- In progress, compare the pinned Zipformer and Zapformer frontend stages against the upstream diagnostic traces before porting the encoder stacks.
+
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
 - Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
