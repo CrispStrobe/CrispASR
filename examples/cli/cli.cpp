@@ -634,6 +634,8 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.mtsidon_batch_speakers = true;
     } else if (arg == "--mtsidon-match-input-level" || arg == "--match-input-level") {
         params.mtsidon_match_input_level = true;
+    } else if (arg == "--mtsidon-no-refresh-cache" || arg == "--no-refresh-cache") {
+        params.mtsidon_refresh_cache = false;
     } else if (arg == "--cache-dir") {
         params.cache_dir = ARGV_NEXT;
     } else if (arg == "--alt") {
@@ -1869,6 +1871,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "input RMS (alias --match-input-level; env CRISPASR_MTSIDON_MATCH_INPUT_LEVEL=1)\n",
             params.mtsidon_match_input_level ? "on" : "off");
     fprintf(out,
+            "             --mtsidon-no-refresh-cache [%-7s] MT-Sidon: use the previous long-recording "
+            "speaker-cache ranking (alias --no-refresh-cache; env CRISPASR_MTSIDON_REFRESH_CACHE=0)\n",
+            params.mtsidon_refresh_cache ? "false" : "true");
+    fprintf(out,
             "             --tts-steps N            [%-7d] diffusion/ODE steps (vibevoice 10-20; irodori 40; "
             "chatterbox/f5/tada)\n",
             params.tts_steps);
@@ -2298,37 +2304,6 @@ static void output_srt(const std::vector<crispasr_segment>& segs, std::ofstream&
     }
 }
 
-static char* escape_double_quotes_and_backslashes(const char* str) {
-    if (str == NULL) {
-        return NULL;
-    }
-
-    size_t escaped_length = strlen(str) + 1;
-
-    for (size_t i = 0; str[i] != '\0'; i++) {
-        if (str[i] == '"' || str[i] == '\\') {
-            escaped_length++;
-        }
-    }
-
-    char* escaped = (char*)calloc(escaped_length, 1); // pre-zeroed
-    if (escaped == NULL) {
-        return NULL;
-    }
-
-    size_t pos = 0;
-    for (size_t i = 0; str[i] != '\0'; i++) {
-        if (str[i] == '"' || str[i] == '\\') {
-            escaped[pos++] = '\\';
-        }
-        escaped[pos++] = str[i];
-    }
-
-    // no need to set zero due to calloc() being used prior
-
-    return escaped;
-}
-
 // double quote should be escaped by another double quote. (rfc4180)
 static char* escape_double_quotes_in_csv(const char* str) {
     if (str == NULL) {
@@ -2444,11 +2419,9 @@ static void output_json(const std::vector<crispasr_segment>& segs, std::ofstream
         fout << "\"" << name << "\": ";
     };
 
-    auto value_s = [&](const char* name, const char* val, bool end) {
+    auto value_s = [&](const char* name, const std::string& val, bool end) {
         start_value(name);
-        char* val_escaped = escape_double_quotes_and_backslashes(val);
-        fout << "\"" << val_escaped << (end ? "\"\n" : "\",\n");
-        free(val_escaped);
+        fout << "\"" << crispasr_json_escape(val) << (end ? "\"\n" : "\",\n");
     };
 
     auto end_value = [&](bool end) { fout << (end ? "\n" : ",\n"); };
@@ -2551,10 +2524,11 @@ static void output_json(const std::vector<crispasr_segment>& segs, std::ofstream
         if (full) {
             start_arr("tokens");
             const int n = (int)segs[i].tokens.size();
+            std::string carry;
             for (int j = 0; j < n; ++j) {
                 const auto& token = segs[i].tokens[j];
                 start_obj(nullptr);
-                value_s("text", token.text.c_str(), false);
+                value_s("text", crispasr_json_token_text(token.text, carry, j + 1 == n), false);
                 if (token.t0 > -1 && token.t1 > -1) {
                     // If we have per-token timestamps, write them out
                     times_o(token.t0, token.t1, false);

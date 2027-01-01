@@ -146,6 +146,10 @@ std::string crispasr_segments_to_vtt(const std::vector<crispasr_segment>& segs, 
 // Minimal JSON escape (RFC 8259). Shared so the server doesn't duplicate it.
 std::string crispasr_json_escape(const std::string& s);
 
+// Return whole characters for one -ojf token, before JSON escaping. Start
+// each segment with empty carry; the last token also emits any incomplete tail.
+std::string crispasr_json_token_text(const std::string& piece, std::string& carry, bool last);
+
 // OpenAI-compatible JSON: {"text": "..."}
 std::string crispasr_segments_to_openai_json(const std::vector<crispasr_segment>& segs);
 

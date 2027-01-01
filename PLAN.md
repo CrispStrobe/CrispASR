@@ -1,6 +1,22 @@
-### TinyASR CPU backend (2026-12-31)
+### TinyASR CPU backend (2027-01-01)
 
-- Draft PR #824 integrates TinyASR Zipformer and Zapformer on CPU. Three packs matched the direct API and the Linux CLI, Session and HTTP smoke passed for English. Qualify HTTP streaming and other platforms before release. [Evidence](docs/validation/tinyasr-cpu.md)
+- PR #824 integrates TinyASR Zipformer and Zapformer using the upstream CPU provider.
+  Three packs matched the direct API. The Linux CPU build passed CLI, Session and
+  HTTP tests, including SSE reconstruction, and checked capability declarations
+  against the native roster. [Evidence](docs/validation/tinyasr-cpu.md)
+- Qualify the paragraph companion and other platforms separately. Continue the
+  independent native ggml port with the staged reference traces below.
+
+### TinyASR native ggml frontend (2027-01-01)
+
+- The [converter and full-context references](tools/tinyasr-ggml/README.md)
+  cover English Zipformer and Korean Zapformer. An independent Rust reader
+  verified all 1,375 dequantized weights by shape and digest. Kaggle CPU
+  version 1 compared seven native frontend stages in both precision arms.
+- English packed `conv2` and `convnext` minimum cosine was 0.992098 and
+  0.998367. The F32 reference isolates the packed kernel's activation
+  quantization. Port the encoder layers and decoder against the archived
+  references before qualifying a native recognition path.
 
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
@@ -112,6 +128,18 @@
   the tiny-voca auto-download path (local online smoke only); multi-split
   sentence parity against the reference tokenizer for arbitrary texts; larger
   ASR-roundtrip sweep on Kaggle/Colab if desired.
+
+### Whisper full JSON token boundaries — #829 (2026-12-31, Codex)
+
+- The legacy Whisper `-ojf` writer now shares the #475 UTF-8 carry logic.
+  The reported split of 串 passes the model-free JSON tests. Token IDs and
+  timings remain on their original entries. No inference run.
+- The model-free legacy fixture invokes the production writer with token IDs
+  940 and 110 and checks strict UTF-8/JSON decoding, the reconstructed Japanese
+  text, and original token timing and scores. The pre-fix writer at `a2deee449`
+  fails both fixture methods with `UnicodeDecodeError`. Both methods pass on
+  the repaired writer. All four entries pass in the focused CTest project,
+  including the three existing Catch2 cases (20 assertions).
 
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 

@@ -5,6 +5,12 @@ add_executable(test-spec-decode test-spec-decode.cpp)
 add_test(NAME spec-decode COMMAND test-spec-decode)
 set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-sortformer-cache test-sortformer-cache.cpp)
+target_include_directories(test-sortformer-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-sortformer-cache PRIVATE Catch2::Catch2WithMain)
+add_test(NAME sortformer-cache COMMAND test-sortformer-cache)
+set_tests_properties(sortformer-cache PROPERTIES LABELS "unit;mtsidon")
+
 add_executable(test-spec-ctc test-spec-ctc.cpp)
 add_test(NAME spec-ctc COMMAND test-spec-ctc)
 set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
@@ -7336,6 +7342,13 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_session_utf8.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-session-utf8 PROPERTIES LABELS "unit;session" TIMEOUT 60)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_test(NAME test-issue829-legacy-json-utf8
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue829_legacy_json_utf8.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(test-issue829-legacy-json-utf8 PROPERTIES LABELS "unit;output;issue-829" TIMEOUT 90)
+    endif()
     add_test(NAME test-cohere-v2-text-integrity
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_text_integrity.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -8603,6 +8616,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME thewhisper-tensor-probe-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_thewhisper_tensor_probe.py -v)
     set_tests_properties(thewhisper-tensor-probe-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME tinyasr-reference-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_reference.py -v)
+    set_tests_properties(tinyasr-reference-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30 SKIP_RETURN_CODE 77)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)

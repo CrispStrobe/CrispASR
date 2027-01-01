@@ -911,6 +911,19 @@ static size_t utf8_complete_prefix_len(const std::string& s) {
     return n;
 }
 
+// #475, #829: a byte-level BPE token can end inside a character. Carry
+// only that incomplete tail so token count, IDs and timings stay unchanged.
+std::string crispasr_json_token_text(const std::string& piece, std::string& carry, bool last) {
+    std::string text = carry + piece;
+    carry.clear();
+    if (!last) {
+        const size_t k = utf8_complete_prefix_len(text);
+        carry = text.substr(k);
+        text.resize(k);
+    }
+    return text;
+}
+
 // JSON text must be UTF-8 (RFC 8259): anything that is not a well-formed
 // sequence becomes U+FFFD instead of passing through (#475 - a split BPE
 // token made strict parsers reject the whole -ojf file).
@@ -1034,20 +1047,10 @@ bool crispasr_write_json(const std::string& path, const std::vector<crispasr_seg
         }
         if (full && !s.tokens.empty()) {
             f << ",\n      \"tokens\": [\n";
-            // #475: a byte-level BPE token may end inside a character (" \xeb",
-            // "\x91", "\x98" = " 둘"). Carry the incomplete tail into the next
-            // token so every token's text is whole characters; the token count,
-            // ids and timings are unchanged and the concatenation is too.
             std::string carry;
             for (size_t j = 0; j < s.tokens.size(); j++) {
                 const auto& t = s.tokens[j];
-                std::string text = carry + t.text;
-                carry.clear();
-                if (j + 1 < s.tokens.size()) {
-                    const size_t k = utf8_complete_prefix_len(text);
-                    carry = text.substr(k);
-                    text.resize(k);
-                }
+                const auto text = crispasr_json_token_text(t.text, carry, j + 1 == s.tokens.size());
                 f << "        { \"text\": \"" << json_escape(text) << "\", \"p\": " << t.confidence
                   << ", \"t0\": " << t.t0 << ", \"t1\": " << t.t1 << ", \"offsets\": { \"from\": " << (t.t0 * 10)
                   << ", \"to\": " << (t.t1 * 10) << " } }" << (j + 1 < s.tokens.size() ? "," : "") << "\n";
