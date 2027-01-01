@@ -120,8 +120,29 @@ the captured QKP and projected lag scores:
 
 The fixture confirms full-context attention, including positive mass on the
 last padded key. Its pre-clamp values are within the clamp limits, so
-saturation still needs a separate synthetic test. Chunk masks and a native
-Zapformer forward remain untested.
+saturation still needs a separate synthetic test. Chunk masks remain a
+streaming qualification task.
+
+## Native first-layer comparison
+
+The graph consumes the archived `l0_input` at the stack boundary. It
+builds the angular basis, gated attention and convolution running means,
+causal convolution, and causal sequence normalization with standard ggml
+operations. The native basis matched all 40,832 recorded Korean values.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zapformer-layer0-diff
+build/tinyasr-graph/tinyasr-zapformer-layer0-diff ko-encoder0.gguf ko-packed-ref.gguf
+build/tinyasr-graph/tinyasr-zapformer-layer0-diff ko-encoder0.gguf ko-layer0-f32-ref.gguf
+```
+
+Kaggle CPU version 5 ran both comparisons from graph commit
+`6f09d0ad0061ea7b67300699a4829846acdf5077`. All 26 stages were finite and
+shape-matched with minimum cosine above 0.999. The final output reached
+0.99996865 minimum cosine and 0.011780918 maximum absolute difference in
+the packed arm. In the F32-layer arm every minimum cosine printed as 1.0,
+with final maximum absolute difference 0.000020742416.
+[Per-stage evidence](../../tools/tinyasr-ggml/cpu-zapformer-20270101.json)
 
 Use the Korean weights/reference pair with a separate native Zapformer
 layer-zero diagnostic and feed the captured `l0_input` to isolate the layer.

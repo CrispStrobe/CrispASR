@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -23,16 +24,24 @@ void require(bool ok, const std::string& why) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc >= 3, "usage: tinyasr-frontend-diff model.gguf reference.gguf [--wav audio.wav] [--conv-f16]");
+        require(argc >= 3, "usage: tinyasr-frontend-diff model.gguf reference.gguf [--wav audio.wav] "
+                           "[--conv-f16 | --f16-kernel {conv0,conv1,conv2,convnext}]");
         const char* wav = nullptr;
-        bool conv_f16 = false;
+        std::bitset<4> round_weights;
+        constexpr std::array<std::string_view, 4> kernels = {"conv0", "conv1", "conv2", "convnext"};
         for (int i = 3; i < argc; ++i) {
             const std::string flag = argv[i];
             if (flag == "--wav" && !wav && i + 1 < argc)
                 wav = argv[++i];
-            else if (flag == "--conv-f16" && !conv_f16)
-                conv_f16 = true;
-            else
+            else if (flag == "--conv-f16" && round_weights.none())
+                round_weights.set();
+            else if (flag == "--f16-kernel" && i + 1 < argc) {
+                const auto kernel = std::find(kernels.begin(), kernels.end(), argv[++i]);
+                require(kernel != kernels.end(), "unknown F16 kernel");
+                const auto index = static_cast<size_t>(kernel - kernels.begin());
+                require(!round_weights.test(index), "kernel already selected for F16");
+                round_weights.set(index);
+            } else
                 throw std::invalid_argument("invalid argument: " + flag);
         }
         ggml_context* raw_weights = nullptr;
@@ -97,8 +106,9 @@ int main(int argc, char** argv) {
             std::memcpy(input->data, mel.first, ggml_nbytes(input));
         }
         const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.get(), name.c_str()); };
-        const auto frontend = core_tinyasr::build_frontend(graph.get(), input, find, type == "zapformer",
-                                                           static_cast<unsigned>(*language.first), languages, conv_f16);
+        const auto frontend =
+            core_tinyasr::build_frontend(graph.get(), input, find, type == "zapformer",
+                                         static_cast<unsigned>(*language.first), languages, round_weights);
         const std::array<const char*, 7> names = {"conv0",      "conv1", "conv2",        "convnext",
                                                   "projection", "embed", "encoder_input"};
         auto* operations = ggml_new_graph(graph.get());

@@ -3,6 +3,7 @@
 #include "ggml.h"
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <stdexcept>
@@ -31,7 +32,7 @@ inline ggml_tensor* frontend_weight(const FindWeight& find, const std::string& n
 // The Tensor order is the original PyTorch order reversed into ggml dimensions.
 // Mel and all seven diagnostic stages have one utterance per graph.
 inline Frontend build_frontend(ggml_context* graph, ggml_tensor* mel, const FindWeight& find, bool zapformer,
-                               unsigned int language, unsigned int languages, bool round_conv_weights_to_f16 = false) {
+                               unsigned int language, unsigned int languages, std::bitset<4> round_weights = {}) {
     if (!mel || mel->type != GGML_TYPE_F32 || mel->ne[0] != 80 || mel->ne[1] < 9 || mel->ne[2] != 1 ||
         mel->ne[3] != 1 || !ggml_is_contiguous(mel) || language >= languages || languages > 16)
         throw std::invalid_argument("invalid TinyASR fbank dimensions or language slot");
@@ -46,9 +47,9 @@ inline Frontend build_frontend(ggml_context* graph, ggml_tensor* mel, const Find
         return frontend_weight(find, "encoder_embed." + name, shape);
     };
     const auto bias = [&](const std::string& name, int64_t size) { return weight(name + ".bias", {size, 1, 1, 1}); };
-    const auto conv_weight = [&](const std::string& name, std::array<int64_t, 4> shape) {
+    const auto conv_weight = [&](size_t stage, const std::string& name, std::array<int64_t, 4> shape) {
         auto* kernel = weight(name, shape);
-        if (round_conv_weights_to_f16)
+        if (round_weights.test(stage))
             kernel = ggml_cast(graph, ggml_cast(graph, kernel, GGML_TYPE_F16), GGML_TYPE_F32);
         return kernel;
     };
@@ -67,7 +68,7 @@ inline Frontend build_frontend(ggml_context* graph, ggml_tensor* mel, const Find
     auto* x = mel;
     for (size_t i = 0; i < conv.size(); ++i) {
         const auto key = "conv." + std::to_string(conv[i]);
-        auto* kernel = conv_weight(key + ".weight", {3, 3, widths[i], widths[i + 1]});
+        auto* kernel = conv_weight(i, key + ".weight", {3, 3, widths[i], widths[i + 1]});
         auto* offset = ggml_reshape_3d(graph, bias(key, widths[i + 1]), 1, 1, widths[i + 1]);
         x = ggml_conv_2d_direct(graph, kernel, x, i == 0 ? 1 : 2, i == 1 ? 2 : 1, i == 0 ? 1 : 0, 0, 1, 1);
         x = activation(ggml_add(graph, x, offset), false);
@@ -79,8 +80,8 @@ inline Frontend build_frontend(ggml_context* graph, ggml_tensor* mel, const Find
     if (width != 19 || x->ne[2] != channels)
         throw std::invalid_argument("unexpected TinyASR convolution width");
     const auto* name = "convnext.depthwise_conv";
-    auto* depthwise = ggml_conv_2d_dw_direct(graph, conv_weight(std::string(name) + ".weight", {7, 7, 1, channels}), x,
-                                             1, 1, 3, 3, 1, 1);
+    auto* depthwise = ggml_conv_2d_dw_direct(graph, conv_weight(3, std::string(name) + ".weight", {7, 7, 1, channels}),
+                                             x, 1, 1, 3, 3, 1, 1);
     auto* dw_bias = ggml_reshape_3d(graph, bias(name, channels), 1, 1, channels);
     depthwise = ggml_add(graph, depthwise, dw_bias);
     depthwise = ggml_cont(graph, ggml_permute(graph, depthwise, 1, 2, 0, 3));
