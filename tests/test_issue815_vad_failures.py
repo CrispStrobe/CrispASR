@@ -48,6 +48,7 @@ class VadFailurePropagation(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix="issue815-vad-")
         path = Path(cls.temp.name)
         vad = source("src/crispasr_vad.cpp")
+        cls.marblenet_probs = "marblenet_vad_probs(vctx," in vad
         fixture = (ROOT / "tests/fixtures/issue815-vad-failures.cpp").read_text()
         helpers = "\n".join(definition(vad, marker) for marker in (
             "static bool is_firered_vad_model(",
@@ -221,7 +222,8 @@ class VadFailurePropagation(unittest.TestCase):
                 self.assertEqual(result["detected"], 0, result)
 
     def test_probability_segment_failure_is_not_silence(self):
-        for backend in ("euphon", "pair", "silero"):
+        backends = ("euphon", "pair", "silero", "marblenet") if self.marblenet_probs else ("euphon", "pair", "silero")
+        for backend in backends:
             for seconds in (2, 120):
                 for mode in ("dispatch", "abi", "cli"):
                     with self.subTest(backend=backend, seconds=seconds, mode=mode):
@@ -235,6 +237,14 @@ class VadFailurePropagation(unittest.TestCase):
                             self.assertEqual(result["energy"], mode == "cli", result)
                             if mode == "dispatch":
                                 self.assertEqual(result["slices"], 0, result)
+
+    def test_marblenet_no_frames_is_successful_silence(self):
+        if not self.marblenet_probs:
+            self.skipTest("baseline uses the segment-based MarbleNet API")
+        result = self.run_case("dispatch", "marblenet", "no-frames")
+        self.assertFalse(result["failed"], result)
+        self.assertEqual(result["slices"], 0, result)
+        self.assertEqual(result["detected"], 1, result)
 
     def test_incremental_errors_are_explicit_and_close_failed_state(self):
         for backend in ("euphon", "pair", "silero"):

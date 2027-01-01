@@ -2,6 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "core/g2p_de.h"
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <string>
 
 // ── German LTS: digraphs ─────────────────────────────────────────────
@@ -166,6 +169,34 @@ TEST_CASE("German LTS: open-syllable lengthening", "[g2p_de][vowel_length]") {
 // ══════════════════════════════════════════════════════════════════════
 // NEW: Compound word splitting
 // ══════════════════════════════════════════════════════════════════════
+
+TEST_CASE("dictionary: capital umlauts, language marks, a second file", "[unit][g2p_de][dictionary]") {
+    std::random_device seed;
+    const auto dir = std::filesystem::temp_directory_path() / ("crispasr-g2p-" + std::to_string(seed()));
+    std::filesystem::create_directories(dir);
+    const std::string first = (dir / "first.tsv").string(), more = (dir / "more.tsv").string();
+    std::ofstream(first) << "# a comment\nÜbung\t/ˈyːbʊŋ/, /anders/\nTeam\t/(en)tˈiːm(de)/\r\nÉcole\t/ekˈɔl/\n";
+    std::ofstream(more) << "Team\t/falsch/\nzwei\t/tsvˈaɪ/\n";
+    g2p_de::context ctx;
+    CHECK(g2p_de::load_ipa_dict_file(ctx.dict, first) == 3);
+    CHECK(g2p_de::load_ipa_dict_file(ctx.dict, more) == 1);
+    CHECK(g2p_de::load_ipa_dict_file(ctx.dict, (dir / "none.tsv").string()) == 0);
+    CHECK(ctx.dict.loaded); // still
+    CHECK(g2p_de::word_to_ipa(ctx, "Übung") == "ˈyːbʊŋ");
+    CHECK(g2p_de::word_to_ipa(ctx, "ÜBUNG") == "ˈyːbʊŋ");
+    CHECK(g2p_de::word_to_ipa(ctx, "Team") == "tˈiːm");
+    CHECK(g2p_de::word_to_ipa(ctx, "zwei") == "tsvˈaɪ");
+    CHECK(ctx.dict.entries.count("école") == 1);
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("German compounds are one word", "[unit][g2p_de][compound]") {
+    g2p_de::context ctx;
+    ctx.dict.entries = {{"verkehr", "fɛɾkˈeːɾ"}, {"flüssen", "flˈʏsən"}, {"haus", "hˈaʊs"}, {"tür", "tˈyːɾ"}};
+    ctx.dict.loaded = true;
+    CHECK(g2p_de::word_to_ipa(ctx, "Haustür") == "hˈaʊstˌyːɾ"); // no full stop, one main stress
+    CHECK(g2p_de::word_to_ipa(ctx, "Verkehrsflüssen") == "fɛɾkˈeːɾsflˌʏsən");
+}
 
 TEST_CASE("German compound splitting", "[g2p_de][compound]") {
     g2p_de::dictionary dict;

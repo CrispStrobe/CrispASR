@@ -634,6 +634,8 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.mtsidon_batch_speakers = true;
     } else if (arg == "--mtsidon-match-input-level" || arg == "--match-input-level") {
         params.mtsidon_match_input_level = true;
+    } else if (arg == "--mtsidon-no-refresh-cache" || arg == "--no-refresh-cache") {
+        params.mtsidon_refresh_cache = false;
     } else if (arg == "--cache-dir") {
         params.cache_dir = ARGV_NEXT;
     } else if (arg == "--alt") {
@@ -1868,6 +1870,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --mtsidon-match-input-level [%-7s] MT-Sidon: scale tracks to sum to the raw "
             "input RMS (alias --match-input-level; env CRISPASR_MTSIDON_MATCH_INPUT_LEVEL=1)\n",
             params.mtsidon_match_input_level ? "on" : "off");
+    fprintf(out,
+            "             --mtsidon-no-refresh-cache [%-7s] MT-Sidon: use the previous long-recording "
+            "speaker-cache ranking (alias --no-refresh-cache; env CRISPASR_MTSIDON_REFRESH_CACHE=0)\n",
+            params.mtsidon_refresh_cache ? "false" : "true");
     fprintf(out,
             "             --tts-steps N            [%-7d] diffusion/ODE steps (vibevoice 10-20; irodori 40; "
             "chatterbox/f5/tada)\n",
@@ -3213,7 +3219,7 @@ int main(int argc, char** argv) {
         // is the dispatch's segment translation; the legacy path has none.
         const bool translate_requested = !params.translate_model.empty() || !params.translate_backend.empty();
         if (explicit_backend || model_is_auto || auto_detected_non_whisper || params.stream ||
-            crispasr_vad_is_euphon(params) || !params.tts_text.empty() || !params.vad_import_file.empty() ||
+            !crispasr_vad_is_silero(params) || !params.tts_text.empty() || !params.vad_import_file.empty() ||
             strict_requested || translate_requested) {
             // params.backend is resolved by this point (auto-detection above
             // has run), so "empty or whisper" now genuinely means whisper and
@@ -3503,20 +3509,10 @@ int main(int argc, char** argv) {
             // use — matches the auto-cache UX of every non-whisper
             // backend (#33). Path must outlive whisper_full(); kept on
             // this stack frame.
-            // FireRedVAD (GGUF) is not compatible with whisper's internal
-            // Silero-only VAD loader (#34). Detect and warn.
-            const bool firered_vad = crispasr_vad_is_firered(params);
-            const bool webrtc_vad = crispasr_vad_is_webrtc(params);
-            const bool external_vad = firered_vad || webrtc_vad;
-            const std::string resolved_vad_path = external_vad ? "" : crispasr_resolve_vad_model(params);
-            wparams.vad = external_vad ? false : params.vad;
+            // Any other VAD went through the dispatch above (#34).
+            const std::string resolved_vad_path = crispasr_resolve_vad_model(params);
+            wparams.vad = params.vad;
             wparams.vad_model_path = resolved_vad_path.c_str();
-            if (firered_vad) {
-                fprintf(stderr, "crispasr: warning: FireRedVAD is not supported in the legacy whisper path.\n"
-                                "  Use --backend whisper (unified dispatch) or a non-whisper backend:\n"
-                                "  crispasr --backend whisper --vad --vad-model firered-vad.gguf ...\n"
-                                "  crispasr -m parakeet.gguf --vad --vad-model firered-vad.gguf ...\n");
-            }
 
             wparams.vad_params.threshold = params.vad_threshold;
             wparams.vad_params.min_speech_duration_ms = params.vad_min_speech_duration_ms;

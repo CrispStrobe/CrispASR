@@ -2,6 +2,8 @@
 
 #include "phonemizer.h"
 #include "espeak_dlopen.h"
+#include "core/env_gate.h"
+#include "core/espeak_clauses.h"
 #include "core/written_quantities.h"
 #include "core/subprocess.h"
 #include "core/g2p_en.h"
@@ -26,6 +28,8 @@ struct g2p_dict_urls {
     const char* olaph_url;
     const char* opendict_file;
     const char* opendict_url;
+    const char* more_file = nullptr; // words that olaph_file lacks
+    const char* more_url = nullptr;
 };
 
 // Dict URLs: espeak-generated dicts (piper-compatible IPA, primary) +
@@ -37,6 +41,9 @@ static const g2p_dict_urls G2P_URLS_DE = {
     "https://huggingface.co/datasets/cstr/g2p-dicts/resolve/main/espeak_de.tsv",
     "olaph_de.txt",
     "https://huggingface.co/datasets/cstr/g2p-dicts/resolve/main/olaph_de.txt",
+    // The first file stops at "winternd".
+    "espeak_de_more.tsv",
+    "https://huggingface.co/datasets/cstr/g2p-dicts/resolve/main/espeak_de_more.tsv",
 };
 static const g2p_dict_urls G2P_URLS_FR = {
     "espeak_fr.tsv",
@@ -100,8 +107,10 @@ static const g2p_dict_urls G2P_URLS_PT = {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 
 // Global dict source override (set by CLI --g2p-dict or env var)
 static std::string g_dict_source_override;
@@ -120,6 +129,30 @@ static bool prefer_opendict() {
 
 // Try loading a dict from cache, with auto-download fallback.
 // Returns number of entries loaded (0 = not found).
+// Words that a dictionary lacks, from a second file. Without a connection it is asked for again after a week, so that
+// not every start waits for it.
+template <typename Dict>
+static int load_more(Dict& dict, const std::string& base, const g2p_dict_urls& urls,
+                     int (*loader)(Dict&, const std::string&)) {
+    if (!urls.more_file)
+        return 0;
+    std::string path = base + urls.more_file;
+    if (const int n = loader(dict, path))
+        return n;
+#ifdef CRISPASR_HAS_CACHE
+    const std::string failed = path + ".failed";
+    struct stat st;
+    if (stat(failed.c_str(), &st) == 0 && std::time(nullptr) - st.st_mtime < 7 * 24 * 3600)
+        return 0;
+    path = crispasr_cache::ensure_cached_file(urls.more_file, urls.more_url, /*quiet=*/true, "crispasr", "");
+    if (!path.empty())
+        return loader(dict, path);
+    if (FILE* f = fopen(failed.c_str(), "w"))
+        fclose(f);
+#endif
+    return 0;
+}
+
 template <typename Dict>
 static int try_load_dict(Dict& dict, const char* env_var, const g2p_dict_urls& urls,
                          int (*loader)(Dict&, const std::string&)) {
@@ -139,7 +172,7 @@ static int try_load_dict(Dict& dict, const char* env_var, const g2p_dict_urls& u
         if (urls.olaph_file) {
             int n = loader(dict, base + urls.olaph_file);
             if (n > 0)
-                return n;
+                return n + load_more(dict, base, urls, loader);
         }
         if (urls.opendict_file) {
             int n = loader(dict, base + urls.opendict_file);
@@ -164,8 +197,12 @@ static int try_load_dict(Dict& dict, const char* env_var, const g2p_dict_urls& u
     }
     if (file && url) {
         std::string path = crispasr_cache::ensure_cached_file(file, url, /*quiet=*/true, "crispasr", "");
-        if (!path.empty())
-            return loader(dict, path);
+        if (!path.empty()) {
+            const int n = loader(dict, path);
+            return n > 0 && file == urls.olaph_file && home
+                       ? n + load_more(dict, std::string(home) + "/.cache/crispasr/", urls, loader)
+                       : n;
+        }
     }
 #endif
     return 0;
@@ -400,6 +437,13 @@ bool phonemize_misaki_en(const std::string& lang, const std::string& text, std::
     return !out.empty();
 }
 
+// Frequent words as espeak-ng reads them inside a sentence. CRISPASR_G2P_SENTENCE=0 reads every word as if alone.
+static thread_local bool g_g2p_single_words = false; // phonemize_builtin_tts(sentence = false)
+static bool g2p_sentence_forms() {
+    static const bool on = !core_env::explicitly_off("CRISPASR_G2P_SENTENCE");
+    return on && !g_g2p_single_words;
+}
+
 // Shared body for both public English entry points. `st` is already resolved to
 // the consumer's conventions by the time it gets here.
 static bool builtin_en_with_style(const std::string& lang, const std::string& text, std::string& out,
@@ -429,6 +473,7 @@ bool phonemize_builtin_en(const std::string& lang, const std::string& text, std:
     st.context_words = style.context_words;
     st.emit_punctuation = style.emit_punctuation;
     st.join_hyphenated = style.join_hyphenated;
+    st.sentence_forms = style.sentence_forms;
     return builtin_en_with_style(lang, text, out, st);
 }
 
@@ -463,7 +508,8 @@ bool phonemize_builtin_de(const std::string& lang, const std::string& text, std:
         const char* v = std::getenv("CRISPASR_G2P_DE_UNSTRESS");
         return !(v && *v && std::strcmp(v, "0") == 0);
     }();
-    g_g2p_de_ctx.unstress_function_words = de_unstress;
+    g_g2p_de_ctx.unstress_function_words = de_unstress && !g_g2p_single_words;
+    g_g2p_de_ctx.sentence_forms = de_unstress && g2p_sentence_forms();
     out = g2p_de::text_to_ipa(g_g2p_de_ctx, core_quantities::read(text, "de"));
     return !out.empty();
 }
@@ -491,6 +537,7 @@ bool phonemize_builtin_fr(const std::string& lang, const std::string& text, std:
         ensure_fr_dict_loaded();
     }
     g_g2p_fr_ctx.emit_punctuation = tts_punctuation;
+    g_g2p_fr_ctx.sentence_forms = g2p_sentence_forms();
     out = g2p_fr::text_to_ipa(g_g2p_fr_ctx, core_quantities::read(text, "fr"));
     return !out.empty();
 }
@@ -518,6 +565,7 @@ bool phonemize_builtin_es(const std::string& lang, const std::string& text, std:
         ensure_es_dict_loaded();
     }
     g_g2p_es_ctx.emit_punctuation = tts_punctuation;
+    g_g2p_es_ctx.sentence_forms = g2p_sentence_forms();
     out = g2p_es::text_to_ipa(g_g2p_es_ctx, core_quantities::read(text, "es"));
     return !out.empty();
 }
@@ -601,10 +649,15 @@ const char* builtin_g2p_language(const std::string& lang) {
     return nullptr;
 }
 
-bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out) {
+bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out, bool sentence) {
     const char* fam = builtin_g2p_language(lang);
     if (!fam)
         return false;
+    struct single_words {
+        const bool before = g_g2p_single_words;
+        explicit single_words(bool on) { g_g2p_single_words = on; }
+        ~single_words() { g_g2p_single_words = before; }
+    } scope(!sentence);
     // Punctuation ON for every language here: a phoneme-conditioned TTS model
     // has `,.;:!?` in its symbol table and uses them for prosody. Contextual
     // function words and hyphen-joining stay OFF — those are misaki/Kokoro
@@ -613,6 +666,7 @@ bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std
     if (std::strcmp(fam, "en") == 0) {
         g2p_style st;
         st.emit_punctuation = true;
+        st.sentence_forms = g2p_sentence_forms();
         return phonemize_builtin_en(lang, text, out, st);
     }
     if (std::strcmp(fam, "de") == 0)
@@ -666,14 +720,14 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
             out += chunk;
         }
     }
-    strip_espeak_lang_markers(out);
+    clean_espeak_ipa(out, lang);
     return !out.empty();
 }
 
 // ── espeak-ng via popen ──────────────────────────────────────────────
 
 // Without a shell: text and language can come from a server request.
-bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out) {
+bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out, bool punctuation) {
     out.clear();
     core_subprocess::ReadPipe p;
     if (lang.empty() || !p.open({"espeak-ng", "-q", "--ipa=3", "-v", lang, "--", text}))
@@ -684,10 +738,26 @@ bool phonemize_espeak_popen(const std::string& lang, const std::string& text, st
     p.close();
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
         out.pop_back();
+    if (punctuation) {
+        // One line for each clause. If espeak divided the text in another way, only the end is certain.
+        std::vector<std::string> lines(1);
+        for (char c : out) {
+            if (c == '\n')
+                lines.emplace_back();
+            else if (c != '\r')
+                lines.back() += c;
+        }
+        const std::vector<char> marks = core_espeak::clause_marks(text);
+        const char end = core_espeak::clause_mark(text.data(), text.data() + text.size(), true);
+        const bool same = lines.size() == marks.size() + (end ? 0 : 1);
+        out.clear();
+        for (size_t i = 0; i < lines.size(); ++i)
+            core_espeak::add_clause(out, lines[i], i + 1 == lines.size() ? end : same ? marks[i] : 0);
+    }
     for (char& c : out)
         if (c == '\n' || c == '\r')
             c = ' ';
-    strip_espeak_lang_markers(out);
+    clean_espeak_ipa(out, lang);
     return !out.empty();
 }
 

@@ -1,0 +1,882 @@
+{
+  "schema": 1,
+  "tokenizer_proto_sha256": "83f81686b4839ef7003ea98edb642ab2ca01b7213f1e961ee010a47c5799b5fa",
+  "python_sentencepiece": "0.2.3",
+  "python_unicode": "14.0.0",
+  "blank": 23862,
+  "cases": {
+    "english": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          1252,
+          4249,
+          2231,
+          1490
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            4
+          ]
+        ],
+        "first_content": [
+          0,
+          2
+        ],
+        "cleaned": [
+          "Hello",
+          "world"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          1252,
+          4249,
+          2231,
+          1490
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            4
+          ]
+        ],
+        "first_content": [
+          0,
+          2
+        ],
+        "cleaned": [
+          "Hello",
+          "world"
+        ]
+      }
+    },
+    "curly-apostrophe": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          4914,
+          19010,
+          18265
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "don't"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          4914,
+          19010,
+          18265
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "don't"
+        ]
+      }
+    },
+    "hyphen": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          132,
+          1462,
+          18309,
+          17472,
+          6568
+        ],
+        "word_spans": [
+          [
+            0,
+            5
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "well-known"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          132,
+          1462,
+          18309,
+          17472,
+          6568
+        ],
+        "word_spans": [
+          [
+            0,
+            5
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "well-known"
+        ]
+      }
+    },
+    "accent-composed": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          1004,
+          3775,
+          18747
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "Café"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          1004,
+          3775,
+          18747
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "Café"
+        ]
+      }
+    },
+    "accent-decomposed": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          1004,
+          3775,
+          18747
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "Café"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          1004,
+          3775,
+          18747
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "Café"
+        ]
+      }
+    },
+    "fullwidth": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          832,
+          19567,
+          19295,
+          19603,
+          19579,
+          20024
+        ],
+        "word_spans": [
+          [
+            0,
+            6
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "ABC123"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          832,
+          19567,
+          19295,
+          19603,
+          19579,
+          20024
+        ],
+        "word_spans": [
+          [
+            0,
+            6
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "ABC123"
+        ]
+      }
+    },
+    "halfwidth-katakana": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          18183,
+          18404,
+          18563,
+          18318,
+          19330
+        ],
+        "word_spans": [
+          [
+            0,
+            5
+          ]
+        ],
+        "first_content": [
+          1
+        ],
+        "cleaned": [
+          "ラテン語"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          18183,
+          18404,
+          18563,
+          18318,
+          19330
+        ],
+        "word_spans": [
+          [
+            0,
+            5
+          ]
+        ],
+        "first_content": [
+          1
+        ],
+        "cleaned": [
+          "ラテン語"
+        ]
+      }
+    },
+    "japanese": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          18183,
+          18356,
+          18244,
+          18666,
+          20286,
+          18450,
+          18183,
+          18351,
+          18183,
+          21726,
+          18438,
+          18450
+        ],
+        "word_spans": [
+          [
+            0,
+            6
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "first_content": [
+          1,
+          7,
+          9
+        ],
+        "cleaned": [
+          "自然主義者",
+          "や",
+          "哲学者"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          18183,
+          18356,
+          18244,
+          18666,
+          20286,
+          18450,
+          18183,
+          18351,
+          18183,
+          21726,
+          18438,
+          18450
+        ],
+        "word_spans": [
+          [
+            0,
+            6
+          ],
+          [
+            6,
+            8
+          ],
+          [
+            8,
+            12
+          ]
+        ],
+        "first_content": [
+          1,
+          7,
+          9
+        ],
+        "cleaned": [
+          "自然主義者",
+          "や",
+          "哲学者"
+        ]
+      }
+    },
+    "ligature": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          201,
+          3864
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "ffi"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          201,
+          3864
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "ffi"
+        ]
+      }
+    },
+    "roman-numeral": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          434,
+          19131,
+          19131
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "III"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          434,
+          19131,
+          19131
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "III"
+        ]
+      }
+    },
+    "number-category": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          18183,
+          19603,
+          19579
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          1
+        ],
+        "cleaned": [
+          "12"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          18183,
+          19603,
+          19579
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          1
+        ],
+        "cleaned": [
+          "12"
+        ]
+      }
+    },
+    "emoji-filter": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          2719
+        ],
+        "word_spans": [
+          [
+            0,
+            1
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "ab"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          2719
+        ],
+        "word_spans": [
+          [
+            0,
+            1
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "ab"
+        ]
+      }
+    },
+    "arabic": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          989,
+          10012
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "العربية"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          989,
+          10012
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "العربية"
+        ]
+      }
+    },
+    "devanagari": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          259,
+          18670,
+          1983,
+          1794
+        ],
+        "word_spans": [
+          [
+            0,
+            4
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "नमस्ते"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          259,
+          18670,
+          1983,
+          1794
+        ],
+        "word_spans": [
+          [
+            0,
+            4
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "नमस्ते"
+        ]
+      }
+    },
+    "korean": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          2758,
+          18892,
+          18295
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "한국어"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          2758,
+          18892,
+          18295
+        ],
+        "word_spans": [
+          [
+            0,
+            3
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "한국어"
+        ]
+      }
+    },
+    "repeat": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          2862,
+          2862
+        ],
+        "word_spans": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            2
+          ]
+        ],
+        "first_content": [
+          0,
+          1
+        ],
+        "cleaned": [
+          "one",
+          "one"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          2862,
+          2862
+        ],
+        "word_spans": [
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            2
+          ]
+        ],
+        "first_content": [
+          0,
+          1
+        ],
+        "cleaned": [
+          "one",
+          "one"
+        ]
+      }
+    },
+    "boundary-punctuation": {
+      "accepted": true,
+      "matches": true,
+      "expected": {
+        "blank": 23862,
+        "ids": [
+          132,
+          228
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "wow"
+        ]
+      },
+      "native": {
+        "blank": 23862,
+        "ids": [
+          132,
+          228
+        ],
+        "word_spans": [
+          [
+            0,
+            2
+          ]
+        ],
+        "first_content": [
+          0
+        ],
+        "cleaned": [
+          "wow"
+        ]
+      }
+    },
+    "empty": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "punctuation-only": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "raw-space": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "raw-nbsp": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "raw-control-space": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "raw-newline": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "nfkc-multiple-words": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "unknown-or-filtered": {
+      "accepted": false,
+      "matches": true,
+      "expected": null,
+      "native": null
+    },
+    "invalid-utf8": {
+      "accepted": false,
+      "matches": true
+    }
+  },
+  "native_unicode": "17.0"
+}

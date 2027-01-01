@@ -231,7 +231,7 @@ document (issue #228).
 | Flag | Meaning |
 |---|---|
 | `--vad` | Enable Silero VAD. Auto-downloads Silero v6.3 `ggml-silero-v6.3.0.bin` (~885 KB) to `~/.cache/crispasr/` on first use. `-vm silero-v6.2` selects the previous default |
-| `-vm FNAME`, `--vad-model FNAME` | Override the VAD model: a path, or one of `auto`, `silero`, `silero-v6.3`, `silero-v6.2`, `firered`, `marblenet`, `euphon`, `silero+euphon`, `webrtc`, `whisper-vad` (default: auto) |
+| `-vm FNAME`, `--vad-model FNAME` | Override the VAD model: a path, or one of `auto`, `silero`, `silero-v6.3`, `silero-v6.2`, `firered`, `marblenet`, `euphon`, `silero+euphon`, `webrtc`, `whisper-vad` (default: auto). If the model cannot be used, the audio is cut into fixed chunks with a warning; `--strict-pipeline` makes it an error |
 | `-vt F` | VAD threshold (default 0.5) |
 | `-vspd N` | VAD min speech duration (ms, default 250) |
 | `-vsd N` | VAD min silence duration (ms, default 100) |
@@ -2021,7 +2021,7 @@ default quantized model for the selected backend into
 | chatterbox-nano | `cstr/chatterbox-nano-GGUF` (Q8_0 T3) + Turbo S3Gen companion | ~345 MB + ~627 MB | GPT2-small T3 on the Turbo S3Gen (#382); English |
 | raon | `cstr/raon-opentts-0.3b-GGUF` (F16, single GGUF) | ~959 MB | KRAFTON Raon-OpenTTS 0.3B on the F5 runtime; EN zero-shot cloning; **CC-BY-NC-4.0** (non-commercial, license gate) |
 | chatterbox-finnish-nano | `JJarvinen/chatterbox-finnish-nano-GGUF` (Q8_0 T3) + Turbo S3Gen companion | ~329 MB + ~627 MB | Finnish-only Nano v0.1.3; MIT |
-| piper | `cstr/piper-en_US-lessac-medium-GGUF` (F16) | ~30 MB | Lightweight, many voices via `--voice` |
+| piper | `cstr/piper-voices-GGUF` (reviewed Cori F16) | ~30 MB | Lightweight, many voices via `--voice` |
 | tada-1b | `cstr/tada-tts-1b-GGUF` (Q4_K + F16 codec) | ~1.7 GB + ~250 MB | English-only; `--voice tada-ref.gguf` |
 | tada / tada-3b-ml | `cstr/tada-tts-3b-ml-GGUF` (F16 + F16 codec) | ~6.6 GB + ~250 MB | 9 languages; `-l fr` auto-downloads `tada-ref-fr.gguf` — see [tts.md §TADA](tts.md#tada--multilingual-and-voice-cloning) |
 | arktts | `cstr/Audio8-TTS-Realistic-0.6b-GGUF` (Q4_K) | ~1.2 GB | Audio8-TTS 44.1 kHz dual transformer; Q8_0 (~1.4 GB) supported |

@@ -1,0 +1,148 @@
+{
+  "books": {
+    "60835807": "ceb4333e9d36f6c37411c992232dfaa192e4eebc94060a94d9bc0186f1107abe",
+    "47360402": "7c818524a9b7bcd1eaed43922eea1b5a4beb2d3f49c4498d8a9e0066e638ec72",
+    "72647050": "88a47187444a865ee099a26d8b9578e149f2d601165cbdaabc922e176d15a4ef",
+    "18528352": "a0326c38ba07c5fb91dc1938349b1dabbc48fd4744d5a03fa5f0aac2f1e1a5c6",
+    "48246418": "c40cc852c69360e25cba8dd3845ea61b7de3c5ca4d68fc47ad045499e9d26127",
+    "83091497": "706c5ac258369473a6e1e3a545e97e378ebc40ac4eb77786e25586145953c7e7"
+  },
+  "pilot_sha256": "9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae",
+  "torch": "2.11.0+cpu",
+  "inputs": {
+    "arabic-q8_0.gguf": "9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae",
+    "embed-candidate.bin": "41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4",
+    "ggml-cpu-source.bin": "c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169",
+    "ichkil-q8_0.gguf": "58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd",
+    "nahw.jsonl": "eb03d8c4be104aa807205b25083b1e06c9e71c2c01ca6ca523439fd07737f0bb",
+    "qatr.csv": "f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f"
+  },
+  "rows": {
+    "83091497": 815,
+    "48246418": 850,
+    "18528352": 750,
+    "72647050": 1015,
+    "47360402": 937,
+    "60835807": 899
+  },
+  "dev_total": 50795,
+  "replay": {
+    "train": 813,
+    "dev": 331,
+    "sources": {
+      "nahj-al-balagha.csv": "5ab6eace4f79fd72a499777b869ccb5273793e0861ceb8e8a1b3d667ccece6b1",
+      "sifat-al-shia.csv": "8b5599e8d226ccb9d528bc318ccd81895c0f5336ad79102422ea1e23154c82bb",
+      "test.csv": "091e880635a4331909ed94a1dede6f65056d6c10aa7e793db318299c02f84fcd",
+      "al-kafi-vol-1-book-3.csv": "893a8f63befd78ee8002677c4b837153159beae7db00d766edd482caaef5ffe4",
+      "al-kafi.csv": "2dc4f5ae2b362af8c93ec03a4302c5b707c20534b5926f84d6c0d2cc82fd4af6"
+    }
+  },
+  "comparison": {
+    "control": {
+      "weight": 0.0,
+      "history": [
+        {
+          "modern": 42900,
+          "marks": 50795,
+          "classical": 5721,
+          "words": 7258
+        },
+        {
+          "modern": 43804,
+          "marks": 50795,
+          "classical": 5679,
+          "words": 7258
+        }
+      ],
+      "sampling": {
+        "modern_pool": 3601,
+        "epochs": [
+          {
+            "modern": 2207,
+            "classical": 2207,
+            "modern_range": [
+              0,
+              1
+            ],
+            "classical_range": [
+              2,
+              3
+            ]
+          }
+        ]
+      },
+      "tanwin": [
+        {
+          "pairs": 863,
+          "duplicate": 6,
+          "single": 109,
+          "reference_single": 135,
+          "reference_single_duplicate": 6,
+          "reference_single_retained": 107
+        },
+        {
+          "pairs": 863,
+          "duplicate": 26,
+          "single": 96,
+          "reference_single": 135,
+          "reference_single_duplicate": 26,
+          "reference_single_retained": 93
+        }
+      ],
+      "selected": 0
+    },
+    "penalty": {
+      "weight": 0.6,
+      "history": [
+        {
+          "modern": 42900,
+          "marks": 50795,
+          "classical": 5721,
+          "words": 7258
+        },
+        {
+          "modern": 43570,
+          "marks": 50795,
+          "classical": 5692,
+          "words": 7258
+        }
+      ],
+      "sampling": {
+        "modern_pool": 3601,
+        "epochs": [
+          {
+            "modern": 2207,
+            "classical": 2207,
+            "modern_range": [
+              0,
+              1
+            ],
+            "classical_range": [
+              2,
+              3
+            ]
+          }
+        ]
+      },
+      "tanwin": [
+        {
+          "pairs": 863,
+          "duplicate": 6,
+          "single": 109,
+          "reference_single": 135,
+          "reference_single_duplicate": 6,
+          "reference_single_retained": 107
+        },
+        {
+          "pairs": 863,
+          "duplicate": 2,
+          "single": 105,
+          "reference_single": 135,
+          "reference_single_duplicate": 2,
+          "reference_single_retained": 104
+        }
+      ],
+      "selected": 0
+    }
+  }
+}

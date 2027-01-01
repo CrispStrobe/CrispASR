@@ -5,6 +5,7 @@ blocks. Detector results, ASR callbacks and the socket sink are the injected
 boundaries; no model, microphone, listener or hosted job is needed. Set
 CRISPASR_TEST_REF to a Git revision to run the same runtime probes on old code.
 """
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -145,6 +146,22 @@ int main(int argc, char** argv) {
         require(false, "baseline server starts after unresolved required VAD; no startup guard");
 #endif
     }
+#ifdef HAVE_CLI_STARTUP
+    if (which == "cli_startup") {
+        std::string path = resolved;
+        fail_full = true;
+        require(probe_cli_startup(p, path) == CRISPASR_STRICT_RC_VAD, "unusable required VAD accepted");
+        p.require_vad = false;
+        require(probe_cli_startup(p, path) == 0 && path.empty(), "permissive startup lost no-VAD fallback");
+        require(full_calls == 2, "unusable startup path was not probed in both modes");
+        fail_full = speech = false;
+        path = resolved;
+        require(probe_cli_startup(p, path) == 0 && path == resolved, "startup treated silence as a failure");
+        path = "webrtc";
+        require(probe_cli_startup(p, path) == 0 && full_calls == 3, "WebRTC startup was unnecessarily probed");
+        return 0;
+    }
+#endif
     if (which == "cli_tail" || which == "cli_full" || which == "cli_incremental" ||
         which == "cli_unsupported" || which == "cli_permissive") {
         fail_full = which != "cli_incremental" && which != "cli_unsupported";
@@ -261,6 +278,22 @@ class StreamVadFailureTest(unittest.TestCase):
         cls.has_prepare = marker in server
         if cls.has_prepare:
             code += '#define HAVE_REALTIME_PREPARE\n' + definition(server, marker) + '\n'
+        startup_marker = 'if (stream_vad_path.empty() ? params.vad || !params.vad_model.empty()'
+        report_marker = 'auto report_stream_vad_failure = [&]()'
+        cls.has_cli_startup = startup_marker in run and report_marker in run
+        if cls.has_cli_startup:
+            code += definition(run, 'enum crispasr_strict_rc {') + ';\n'
+            code += r'''
+#define HAVE_CLI_STARTUP
+static int probe_cli_startup(const whisper_params& params, std::string& stream_vad_path) {
+    constexpr int SR = 16000;
+    const crispasr_vad_options stream_vad_opts;
+    const bool require_stream_vad = crispasr_compute_strict_reqs(params).vad;
+    std::unique_ptr<int> live_tr;
+    const bool stream_json_events = true;
+'''
+            code += definition(run, report_marker) + ';\n'
+            code += definition(run, startup_marker) + '\nreturn 0;\n}\n'
         # Compile the actual caller blocks inside a one-step driver. The only
         # surrounding substitutes are stream state and detector/ASR boundaries.
         tail_marker = 'if (rt_session && !stream_vad_path.empty() && (live_tr || require_stream_vad))'
@@ -304,6 +337,7 @@ static bool probe_cli_vad(bool tail, bool require_stream_vad) {
     def check_case(self, case):
         run = subprocess.run([str(self.binary), case], text=True, capture_output=True, timeout=15)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
 
     def test_strict_server_resolution(self):
         if not self.has_prepare:
@@ -330,6 +364,11 @@ static bool probe_cli_vad(bool tail, bool require_stream_vad) {
     def test_cli_incremental_failure(self): self.check_case('cli_incremental')
     def test_cli_unsupported_incremental_fallback(self): self.check_case('cli_unsupported')
     def test_cli_permissive_fallback_remains(self): self.check_case('cli_permissive')
+    def test_cli_startup_keeps_permissive_fallback_and_valid_silence(self):
+        if not self.has_cli_startup:
+            self.skipTest('baseline has no startup probe for unusable streaming VAD')
+        event = json.loads(self.check_case('cli_startup').stdout)
+        self.assertEqual((event['type'], event['stage']), ('error', 'vad'))
 
 
 if __name__ == '__main__':

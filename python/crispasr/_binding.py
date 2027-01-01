@@ -2467,7 +2467,7 @@ class Session(SessionExtras):
             raise RuntimeError(f"set_speaker_name failed (rc={rc}) for backend {self.backend!r}")
 
     def set_speaker_id(self, speaker_id: int) -> None:
-        """Select a speaker by integer index (melotts, piper, fastpitch).
+        """Select a speaker by integer index (melotts, piper, fastpitch, tiny-voca).
 
         Multi-speaker TTS backends use 0-based integer speaker IDs.
         For melotts: 0=EN-US, 1=EN-BR, etc. Valid range is
@@ -3465,7 +3465,7 @@ class Session(SessionExtras):
 
         Works with any TTS-capable backend — ``vibevoice``, ``qwen3-tts``,
         ``kokoro``, ``orpheus``, ``chatterbox``, ``indextts``, ``voxcpm2-tts``,
-        ``csm``, ``dia``, ``fastpitch``, ``bananamind-tts``, ``speecht5``,
+        ``csm``, ``dia``, ``fastpitch``, ``tiny-voca``, ``bananamind-tts``, ``speecht5``,
         ``melotts``, ``piper``, ``parler-tts``, ``outetts``, ``cosyvoice3-tts``,
         ``pocket-tts``, ``pokka-tts``, ``f5-tts``, ``irodori-tts``, ``supertonic``, ``bark``, ``kugelaudio``, ``tada``,
         ``lfm2-audio``, ``voxtral-tts``, ``dots-tts``, ``fireredtts3``, ``omnivoice``, ``miotts``, ``zonos3``, ``arktts``.

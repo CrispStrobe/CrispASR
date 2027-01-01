@@ -11,6 +11,8 @@
 #include "crispasr_cache.h"
 #include "whisper_params.h"
 
+#include <cstring>
+#include <fstream>
 #include <string>
 
 // Default VAD models. Auto-downloaded on first use to ~/.cache/crispasr.
@@ -33,26 +35,14 @@ constexpr const char* kVadWhisperUrl =
     "https://huggingface.co/cstr/whisper-vad-encdec-asmr-GGUF/resolve/main/whisper-vad-asmr-q4_k.gguf";
 constexpr const char* kVadWhisperFile = "whisper-vad-asmr-q4_k.gguf";
 constexpr const char* kVadMarblenetUrl =
-    "https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/marblenet-vad.gguf";
-constexpr const char* kVadMarblenetFile = "marblenet-vad.gguf";
+    "https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/marblenet-vad-r2.gguf";
+constexpr const char* kVadMarblenetFile = "marblenet-vad-r2.gguf";
 // The authors' own GGUF, pinned to the commit (sha256 0564bab3...8a59).
 constexpr const char* kVadEuphonUrl =
     "https://huggingface.co/tetiai/euphon-vad-r-GGUF/resolve/b5aae6f9348292cd5b737601e8eedbc9fb87d5cc/"
     "euphon-vad-r-q8_0.gguf";
 constexpr const char* kVadEuphonFile = "euphon-vad-r-q8_0.gguf";
 } // namespace
-
-// Check if a path refers to a FireRedVAD model (by filename pattern).
-static bool is_firered_vad_path(const std::string& path) {
-    auto pos = path.find_last_of("/\\");
-    std::string basename = (pos != std::string::npos) ? path.substr(pos + 1) : path;
-    // Case-insensitive check for "firered" + "vad"
-    std::string lo;
-    lo.reserve(basename.size());
-    for (char c : basename)
-        lo += (char)std::tolower((unsigned char)c);
-    return lo.find("firered") != std::string::npos && lo.find("vad") != std::string::npos;
-}
 
 std::string crispasr_resolve_vad_model(const whisper_params& p) {
     const std::string& v = p.vad_model;
@@ -101,17 +91,23 @@ std::string crispasr_resolve_vad_model(const whisper_params& p) {
                                               p.cache_dir);
 }
 
-bool crispasr_vad_is_firered(const whisper_params& p) {
-    std::string path = crispasr_resolve_vad_model(p);
-    return !path.empty() && is_firered_vad_path(path);
+bool crispasr_vad_is_silero(const whisper_params& p) {
+    const std::string& v = p.vad_model;
+    if (v.empty() || v == "auto" || v == "default" || v == "silero" || v == "silero-v6.2" || v == "silero-v6.3")
+        return true;
+    // Every other keyword, and every model in a GGUF file, is another VAD: Silero comes in whisper.cpp's own format.
+    for (const char* other : {"firered", "marblenet", "webrtc", "whisper-vad"})
+        if (v == other)
+            return false;
+    if (crispasr_vad_is_euphon(p))
+        return false;
+    char magic[4] = {};
+    std::ifstream(v, std::ios::binary).read(magic, sizeof(magic));
+    return v.find(".gguf") == std::string::npos && std::memcmp(magic, "GGUF", sizeof(magic)) != 0;
 }
 
 bool crispasr_vad_is_euphon(const whisper_params& p) {
     return crispasr_vad_model_is_euphon(p.vad_model);
-}
-
-bool crispasr_vad_is_webrtc(const whisper_params& p) {
-    return p.vad_model == "webrtc";
 }
 
 std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* samples, int n_samples, int sample_rate,
@@ -159,7 +155,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* sam
         // file does not prove that loading or inference succeeded; use the
         // dispatcher status for the documented permissive fallback. Strict
         // callers inspect out_vad_load_failed before using these chunks.
-        fprintf(stderr, "crispasr: VAD model '%s' failed to load or run, falling back to fixed chunking\n",
+        fprintf(stderr, "crispasr: warning: VAD model '%s' failed to load or run, falling back to fixed chunking\n",
                 vad_path.c_str());
     }
 

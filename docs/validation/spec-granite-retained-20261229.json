@@ -1,0 +1,519 @@
+{
+  "complete": true,
+  "scope": "CPU same-shape post-timing retained-stage regression; no new model-level qualification",
+  "source": "e374ceec0828c4527651c2b9cc087393c92a6452",
+  "ggml": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "model_sha256": "fc34cbe71f979a6aeb8bea08bfac88d5c62c1736c0bc845827e37c90f28e336c",
+  "library_sha256": "cb4a2f97e1db957e2ff00a2dae3f5bc50b5576cd2e423dfec6f5cac0bc1e5aef",
+  "threads": 4,
+  "rows": {
+    "0": {
+      "level_detector_and_probe_exit": 0,
+      "result": {
+        "samples": 40640,
+        "pcm_sha256": "204ce7f55d23c5940ca0bf85208798c3f9ba0b937af6d869c96eaa74fa8cf78d",
+        "text_sha256": "d8cd0b5a1defa69c34b24c0332fff93f8a338f69958ebfd21cc2fccddb3e9281",
+        "stages": {
+          "mel.in": {
+            "shape": [
+              127,
+              320
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.input_linear.out": {
+            "shape": [
+              127,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.0.out": {
+            "shape": [
+              63,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.1.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.2.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.3.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.4.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.5.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.6.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0006928389079878545,
+            "frame_median": 0.0,
+            "frame_p90": 0.0013774000850739466,
+            "max_abs": 0.0382232666015625
+          },
+          "enc.block.7.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006340248746382794,
+            "frame_median": 0.006069726013742589,
+            "frame_p90": 0.007745371730308432,
+            "max_abs": 0.03819417953491211
+          },
+          "enc.ctc.mid_logits": {
+            "shape": [
+              31,
+              16384
+            ],
+            "relative_rms": 0.0014166792886141156,
+            "frame_median": 0.001383493597188145,
+            "frame_p90": 0.00219022952358184,
+            "max_abs": 0.11871147155761719
+          },
+          "enc.ctc.mid_injection": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0005247863343376222,
+            "frame_median": 6.281040538607855e-06,
+            "frame_p90": 0.0006066227277595547,
+            "max_abs": 0.0022917985916137695
+          },
+          "enc.block.8.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006388054249825069,
+            "frame_median": 0.006379581600303666,
+            "frame_p90": 0.007427901109475711,
+            "max_abs": 0.13131332397460938
+          },
+          "enc.block.9.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006492427467010062,
+            "frame_median": 0.006738024427588742,
+            "frame_p90": 0.007562495846000525,
+            "max_abs": 0.10924530029296875
+          },
+          "enc.block.10.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006307814519088347,
+            "frame_median": 0.007229052954431584,
+            "frame_p90": 0.007973021697981055,
+            "max_abs": 0.12983918190002441
+          },
+          "enc.block.11.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0054394212326719215,
+            "frame_median": 0.007800567076859662,
+            "frame_p90": 0.008288322113561213,
+            "max_abs": 0.136444091796875
+          },
+          "enc.block.12.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.007025887619313969,
+            "frame_median": 0.008066661979510982,
+            "frame_p90": 0.008879566917019945,
+            "max_abs": 0.1249837875366211
+          },
+          "enc.block.13.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.007595589434551579,
+            "frame_median": 0.008289653014547175,
+            "frame_p90": 0.009228989185787262,
+            "max_abs": 0.20494461059570312
+          },
+          "enc.block.14.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.007509387737652188,
+            "frame_median": 0.00789320542613645,
+            "frame_p90": 0.008917093710671037,
+            "max_abs": 0.18519973754882812
+          },
+          "enc.block.15.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.013444861232390751,
+            "frame_median": 0.013189789099784814,
+            "frame_p90": 0.015428622445186497,
+            "max_abs": 0.09818220138549805
+          },
+          "dec.ctc_logits": {
+            "shape": [
+              31,
+              16384
+            ],
+            "relative_rms": 0.0026931823201577832,
+            "frame_median": 0.0024595441319123015,
+            "frame_p90": 0.00451907820057499,
+            "max_abs": 0.1802206039428711,
+            "frame_differences": 0,
+            "ids": [
+              13385,
+              2137,
+              2249,
+              8927,
+              13468,
+              2069,
+              2242,
+              952
+            ]
+          }
+        },
+        "timings_ms": [
+          [
+            288.8430499988317,
+            208.56474599713692
+          ],
+          [
+            245.65257900030701,
+            195.2919089999341
+          ]
+        ],
+        "post_timing_retained": [
+          {
+            "layout": "padded",
+            "exact_stages": 21
+          },
+          {
+            "layout": "ragged",
+            "exact_stages": 21
+          }
+        ],
+        "padded_ms": 267.24781449956936,
+        "ragged_ms": 201.9283274985355,
+        "paired_speedup": 1.3213910637194048
+      }
+    },
+    "2": {
+      "level_detector_and_probe_exit": 0,
+      "result": {
+        "samples": 40640,
+        "pcm_sha256": "204ce7f55d23c5940ca0bf85208798c3f9ba0b937af6d869c96eaa74fa8cf78d",
+        "text_sha256": "d8cd0b5a1defa69c34b24c0332fff93f8a338f69958ebfd21cc2fccddb3e9281",
+        "stages": {
+          "mel.in": {
+            "shape": [
+              127,
+              320
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.input_linear.out": {
+            "shape": [
+              127,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.0.out": {
+            "shape": [
+              63,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.1.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.2.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.3.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.4.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.5.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0,
+            "frame_median": 0.0,
+            "frame_p90": 0.0,
+            "max_abs": 0.0
+          },
+          "enc.block.6.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0006928389079878545,
+            "frame_median": 0.0,
+            "frame_p90": 0.0013774000850739466,
+            "max_abs": 0.0382232666015625
+          },
+          "enc.block.7.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006340248746382794,
+            "frame_median": 0.006069726013742589,
+            "frame_p90": 0.007745371730308432,
+            "max_abs": 0.03819417953491211
+          },
+          "enc.ctc.mid_logits": {
+            "shape": [
+              31,
+              16384
+            ],
+            "relative_rms": 0.0014166792886141156,
+            "frame_median": 0.001383493597188145,
+            "frame_p90": 0.00219022952358184,
+            "max_abs": 0.11871147155761719
+          },
+          "enc.ctc.mid_injection": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0005247863343376222,
+            "frame_median": 6.281040538607855e-06,
+            "frame_p90": 0.0006066227277595547,
+            "max_abs": 0.0022917985916137695
+          },
+          "enc.block.8.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006388054249825069,
+            "frame_median": 0.006379581600303666,
+            "frame_p90": 0.007427901109475711,
+            "max_abs": 0.13131332397460938
+          },
+          "enc.block.9.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006492427467010062,
+            "frame_median": 0.006738024427588742,
+            "frame_p90": 0.007562495846000525,
+            "max_abs": 0.10924530029296875
+          },
+          "enc.block.10.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.006307814519088347,
+            "frame_median": 0.007229052954431584,
+            "frame_p90": 0.007973021697981055,
+            "max_abs": 0.12983918190002441
+          },
+          "enc.block.11.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.0054394212326719215,
+            "frame_median": 0.007800567076859662,
+            "frame_p90": 0.008288322113561213,
+            "max_abs": 0.136444091796875
+          },
+          "enc.block.12.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.007025887619313969,
+            "frame_median": 0.008066661979510982,
+            "frame_p90": 0.008879566917019945,
+            "max_abs": 0.1249837875366211
+          },
+          "enc.block.13.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.007595589434551579,
+            "frame_median": 0.008289653014547175,
+            "frame_p90": 0.009228989185787262,
+            "max_abs": 0.20494461059570312
+          },
+          "enc.block.14.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.007509387737652188,
+            "frame_median": 0.00789320542613645,
+            "frame_p90": 0.008917093710671037,
+            "max_abs": 0.18519973754882812
+          },
+          "enc.block.15.out": {
+            "shape": [
+              31,
+              1024
+            ],
+            "relative_rms": 0.013444861232390751,
+            "frame_median": 0.013189789099784814,
+            "frame_p90": 0.015428622445186497,
+            "max_abs": 0.09818220138549805
+          },
+          "dec.ctc_logits": {
+            "shape": [
+              31,
+              16384
+            ],
+            "relative_rms": 0.0026931823201577832,
+            "frame_median": 0.0024595441319123015,
+            "frame_p90": 0.00451907820057499,
+            "max_abs": 0.1802206039428711,
+            "frame_differences": 0,
+            "ids": [
+              13385,
+              2137,
+              2249,
+              8927,
+              13468,
+              2069,
+              2242,
+              952
+            ]
+          }
+        },
+        "timings_ms": [
+          [
+            186.4456010007416,
+            136.13097699999344
+          ],
+          [
+            177.46770400117384,
+            127.90779799979646
+          ]
+        ],
+        "post_timing_retained": [
+          {
+            "layout": "padded",
+            "exact_stages": 21
+          },
+          {
+            "layout": "ragged",
+            "exact_stages": 21
+          }
+        ],
+        "padded_ms": 181.95665250095772,
+        "ragged_ms": 132.01938749989495,
+        "paired_speedup": 1.3785351925917468
+      }
+    }
+  }
+}

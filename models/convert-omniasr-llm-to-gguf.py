@@ -86,13 +86,6 @@ def main():
     sp.Load(tok_path)
     vocab = [sp.IdToPiece(i) for i in range(sp.GetPieceSize())]
 
-    # Language codes
-    lang_codes = []
-    if "lang_embeddings.weight" in sd:
-        # fairseq2 stores language codes in the tokenizer's control symbols
-        # For now, just use numeric indices
-        lang_codes = [f"lang_{i}" for i in range(n_langs)]
-
     # Pre-compute pos_conv weight normalization
     # fairseq2 weight_norm dim=2: norm over dims [0,1], gain per K position
     if "encoder_frontend.pos_encoder.conv.weight_v" in sd:
@@ -138,8 +131,8 @@ def main():
         writer.add_uint32("omniasr.n_special_tokens", 3)
         print(f"  Streaming variant detected (tok_emb={vocab_size+3} = vocab+3)")
 
-    if lang_codes:
-        writer.add_array("omniasr.lang_codes", lang_codes)
+    # The languages of the rows of lang_embeddings are in src/core/omniasr_langs.h. A model with others needs their codes in
+    # "omniasr.lang_codes", row 1 first.
 
     def f16(t):
         return t.astype(np.float16) if t.dtype == np.float32 else t

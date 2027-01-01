@@ -432,7 +432,7 @@ struct context {
 
     // Carry `,.;:!?` through into the phoneme string. Same split as the other
     // languages: a phoneme-conditioned TTS model has them in its symbol table
-    // and uses them to pause; piper's espeak inventory has never been fed them.
+    // and uses them to pause.
     bool emit_punctuation = false;
 
     // Print one line per input word that the upstream project flagged as

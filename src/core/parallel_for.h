@@ -107,18 +107,19 @@ inline bool team_enabled() {
     return on;
 }
 
+struct TeamOwner {
+    std::unique_ptr<ThreadTeam> team;
+    int size = 0;
+    pid_t pid = 0;
+    ~TeamOwner() { forget_after_fork(); }
+    void forget_after_fork() {
+        if (team && pid != getpid())
+            (void)team.release(); // its threads do not exist in this process
+    }
+};
+
 inline ThreadTeam& team_of_this_thread(int n_threads) {
-    struct Owner {
-        std::unique_ptr<ThreadTeam> team;
-        int size = 0;
-        pid_t pid = 0;
-        ~Owner() { forget_after_fork(); }
-        void forget_after_fork() {
-            if (team && pid != getpid())
-                (void)team.release(); // its threads do not exist in this process
-        }
-    };
-    static thread_local Owner owner;
+    static thread_local TeamOwner owner;
     owner.forget_after_fork();
     if (!owner.team || owner.size < n_threads) {
         owner.team = std::make_unique<ThreadTeam>(n_threads);

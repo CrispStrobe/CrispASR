@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+  "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+  "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+  "scope": "native Original START/END heads and repair using captured upstream CTC path and acoustic states",
+  "measurements": {
+    "start_offsets": {
+      "shape": [
+        22,
+        33
+      ],
+      "mae": 4.7097367442343845e-06,
+      "max_abs": 0.0006237030029296875,
+      "mae_limit": 0.01,
+      "max_limit": 0.08,
+      "passes": true
+    },
+    "start_activity": {
+      "shape": [
+        22,
+        49
+      ],
+      "mae": 1.1821006163816505e-05,
+      "max_abs": 0.0008525848388671875,
+      "mae_limit": 0.01,
+      "max_limit": 0.08,
+      "passes": true
+    },
+    "start_refined_seconds": {
+      "shape": [
+        22
+      ],
+      "mae": 2.324073146052864e-08,
+      "max_abs": 1.9371509552001953e-07,
+      "mae_limit": 0.0005,
+      "max_limit": 0.002,
+      "passes": true
+    },
+    "end_conditioned_logits": {
+      "shape": [
+        22,
+        61
+      ],
+      "mae": 1.8295339251772657e-06,
+      "max_abs": 0.0001201629638671875,
+      "mae_limit": 0.01,
+      "max_limit": 0.08,
+      "passes": true
+    },
+    "end_conditioned_seconds": {
+      "shape": [
+        22
+      ],
+      "mae": 3.190474084419586e-08,
+      "max_abs": 1.220703129689582e-07,
+      "mae_limit": 0.0005,
+      "max_limit": 0.002,
+      "passes": true
+    },
+    "native_head_intervals_seconds": {
+      "shape": [
+        22,
+        2
+      ],
+      "mae": 4.707971077382906e-08,
+      "max_abs": 8.850097650281441e-07,
+      "mae_limit": 0.0005,
+      "max_limit": 0.002,
+      "passes": true
+    }
+  },
+  "positive_nonoverlapping_bounded_intervals": true
+}

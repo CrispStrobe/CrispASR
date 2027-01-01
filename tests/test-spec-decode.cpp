@@ -1,4 +1,5 @@
 #include "../src/core/spec_decode.h"
+#include "../src/core/spec_batch.h"
 #include "../src/core/spec_external.h"
 
 #include <cstdio>
@@ -78,8 +79,93 @@ static void check_external_spaces() {
     CHECK(rejected());
 }
 
+static void check_batch() {
+    // Distinct prompts, cache lengths, draft errors and early EOS. The
+    // simulated backend writes rejected rows to KV and returns in reverse
+    // order, so stale positions or accidental cross-lane routing fail.
+    std::mt19937 rng(7925);
+    for (int attempt = 0; attempt < 1200; ++attempt) {
+        std::vector<BatchLane> lanes;
+        std::vector<Tokens> targets, kv;
+        for (size_t i = 0, count = 1 + rng() % 6; i < count; ++i) {
+            Tokens target(rng() % 35), draft(rng() % 35);
+            for (auto& t : target) t = 1 + rng() % 4;
+            for (auto& t : draft) t = rng() % 5;
+            if (i % 3 == 0) draft = target;
+            const size_t prompt = 1 + i * 3, limit = rng() % 40, k = 1 + rng() % 16;
+            lanes.push_back({target.empty() ? 0 : target[0], 0, prompt, limit, k, draft});
+            targets.push_back(target);
+            kv.emplace_back(prompt + limit, -1);
+        }
+        auto verify = [&](const std::vector<BatchRequest>& requests, std::vector<BatchReply>& replies) {
+            for (auto it = requests.rbegin(); it != requests.rend(); ++it) {
+                const auto& req = *it;
+                const auto i = req.lane;
+                const auto& lane = lanes[i];
+                const auto& target = targets[i];
+                CHECK(req.past >= lane.prompt && req.past + req.ids.size() <= kv[i].size());
+                CHECK(!req.ids.empty() && req.ids.size() <= lane.k);
+                BatchReply reply{i, true, {}};
+                for (size_t j = 0; j < req.ids.size(); ++j) {
+                    kv[i][req.past + j] = req.ids[j];
+                    const size_t pos = req.past + j + 1 - lane.prompt;
+                    const bool valid = pos <= target.size() &&
+                        std::equal(kv[i].begin() + lane.prompt, kv[i].begin() + req.past + j + 1, target.begin());
+                    reply.predictions.push_back(!valid ? 99 : pos == target.size() ? 0 : target[pos]);
+                }
+                replies.push_back(reply);
+            }
+            return true;
+        };
+        const auto results = run_batch(lanes, verify);
+        CHECK(results.size() == lanes.size());
+        for (size_t i = 0; i < lanes.size(); ++i) {
+            const auto& target = targets[i];
+            const auto& lane = lanes[i];
+            const auto& result = results[i];
+            const auto scalar = check(target, lane.draft, lane.k, lane.limit);
+            CHECK(result.status == LaneStatus::complete && !result.reset_required);
+            CHECK(result.tokens == Tokens(target.begin(), target.begin() + std::min(target.size(), lane.limit)));
+            CHECK(result.stats.eos == scalar.eos && result.stats.passes == scalar.passes &&
+                  result.stats.proposed == scalar.proposed && result.stats.accepted == scalar.accepted &&
+                  result.stats.corrections == scalar.corrections);
+        }
+    }
+    const std::vector<BatchLane> lanes = {{1, 0, 3, 5, 1, {}}, {2, 0, 9, 5, 1, {}}, {0, 0, 6, 8, 3, {}}};
+    // Lane 0 fails after one good verification; lane 1 finishes; lane 2 is
+    // already EOS and must never be submitted. Cancellation is polled after
+    // an in-flight call, so a dirty cancelled lane never exposes tokens.
+    int rounds = 0;
+    auto verify = [&](const std::vector<BatchRequest>& requests, std::vector<BatchReply>& replies) {
+        ++rounds;
+        for (const auto& req : requests) {
+            CHECK(req.lane < 2);
+            replies.push_back({req.lane, req.lane != 0 || rounds == 1, {rounds == 1 ? 3 : 0}});
+        }
+        return true;
+    };
+    auto results = run_batch(lanes, verify);
+    CHECK(results[0].status == LaneStatus::failed && results[0].reset_required && results[0].tokens.empty());
+    CHECK(results[1].status == LaneStatus::complete && results[1].stats.eos);
+    CHECK(results[2].status == LaneStatus::complete && results[2].stats.eos && results[2].stats.passes == 0);
+    rounds = 0;
+    results = run_batch(lanes, verify, [&](size_t i) { return i == 0 && rounds > 0; });
+    CHECK(results[0].status == LaneStatus::cancelled && results[0].reset_required && results[0].tokens.empty());
+    CHECK(results[1].status == LaneStatus::complete);
+    for (int mode = 0; mode < 3; ++mode) {
+        results = run_batch(lanes, [&](const std::vector<BatchRequest>&, std::vector<BatchReply>& replies) {
+            replies = {{0, true, {0}}, {mode == 0 ? 0u : mode == 1 ? 2u : 999u, true, {0}}};
+            return true;
+        });
+        for (int i = 0; i < 2; ++i)
+            CHECK(results[i].status == LaneStatus::failed && results[i].reset_required && results[i].tokens.empty());
+        CHECK(results[2].status == LaneStatus::complete);
+    }
+}
+
 int main() {
     check_external_spaces();
+    check_batch();
     const Tokens ref = {1, 2, 3, 4, 5, 6, 7, 8, 9};
     CHECK(check(ref, ref, 4, 12).passes == 3);
     const auto early_eos = check({1, 2}, ref, 8, 12); // EOS before the draft ends

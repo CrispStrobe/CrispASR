@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -74,6 +75,16 @@ int fseek(FILE* stream, long offset, int whence) {
     if (stream == output && fail("metadata-seek"))
         return -1;
     return real_seek(stream, offset, whence);
+}
+
+int pthread_create(pthread_t* thread, const pthread_attr_t* attr, void* (*start)(void*), void* arg) {
+    int (*real_create)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*) =
+        (int (*)(pthread_t*, const pthread_attr_t*, void* (*)(void*), void*))dlsym(RTLD_NEXT, "pthread_create");
+    // Libraries start threads of their own while they are loaded.
+    static int created;
+    if (output && ++created > 1 && fail("thread"))
+        return EAGAIN;
+    return real_create(thread, attr, start, arg);
 }
 
 int fclose(FILE* stream) {

@@ -1,0 +1,1005 @@
+{
+  "schema": 1,
+  "source": "GitHub Actions decoded job log; artifact listed but download failed; patch was recovered exactly and verified against Git blob prefixes.",
+  "run_id": 52944741671,
+  "job_id": 163919412808,
+  "head_sha": "777d456d3380e7bda1811d2a260bb85fb2d3630e",
+  "artifact_id": 18322537407,
+  "reported_artifact_sha256": "b2a96739d671c99795bad9b910990f25e5b1353132cf1d7f3a29e71c48279852",
+  "scope": "F32 CPU diagnostic against pinned Python real weights and Hybrid functions. Not CUDA BF16, not ground-truth alignment accuracy.",
+  "converter": "32-tensor lossless F32 conversion and roundtrip hosted step passed",
+  "english": {
+    "joined": {
+      "exact": {
+        "ctc_frames": true,
+        "original_text": true,
+        "blank_and_ids": true,
+        "word_cuts": true,
+        "initial_path": true,
+        "boundary_path": true,
+        "path_changed": true,
+        "repaired_flags": true
+      },
+      "physical": true,
+      "measurements": {
+        "final_seconds": {
+          "shape": [
+            22,
+            2
+          ],
+          "mae": 0.0000010548179799240265,
+          "max_abs": 0.0000043945312500071054,
+          "atol": 0.002,
+          "rtol": 0,
+          "passes": true,
+          "mae_limit": 0.0005
+        },
+        "refined_start_seconds": {
+          "shape": [
+            22
+          ],
+          "mae": 0.0000010491067712589421,
+          "max_abs": 0.0000032653808599292233,
+          "atol": 0.002,
+          "rtol": 0,
+          "passes": true,
+          "mae_limit": 0.0005
+        },
+        "coarse_seconds": {
+          "shape": [
+            22,
+            2
+          ],
+          "mae": 5.551115123125783e-17,
+          "max_abs": 8.881784197001252e-16,
+          "atol": 1e-12,
+          "rtol": 0,
+          "passes": true
+        }
+      }
+    },
+    "dense_fusion": {
+      "raw_mel": {
+        "shape": [
+          1181,
+          80
+        ],
+        "mae": 6.605012853043178e-8,
+        "max_abs": 9.5367431640625e-7,
+        "atol": 0.0002,
+        "rtol": 0.00002,
+        "passes": true
+      },
+      "same_input_mel": {
+        "shape": [
+          1100,
+          80
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "source_mel": {
+        "shape": [
+          1100,
+          80
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0.005,
+        "rtol": 0.008,
+        "passes": true
+      },
+      "same_input_hidden": {
+        "shape": [
+          275,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "source_hidden": {
+        "shape": [
+          275,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "same_input_context": {
+        "shape": [
+          22,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0.00001,
+        "rtol": 0.008,
+        "passes": true
+      },
+      "source_context": {
+        "shape": [
+          22,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0.00001,
+        "rtol": 0.008,
+        "passes": true
+      },
+      "same_input_mask": {
+        "shape": [
+          1100
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "source_mask": {
+        "shape": [
+          1100
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "dense_global_f32": {
+        "shape": [
+          1100,
+          2
+        ],
+        "mae": 9.192032369107685e-7,
+        "max_abs": 0.00000667572021484375,
+        "atol": 0.0002,
+        "rtol": 0.00002,
+        "passes": true
+      },
+      "dense_word_f32": {
+        "shape": [
+          22,
+          2,
+          1100
+        ],
+        "mae": 6.95946941847099e-7,
+        "max_abs": 0.000005364418029785156,
+        "atol": 0.0002,
+        "rtol": 0.00002,
+        "passes": true
+      },
+      "start_interpolated.f64": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 1e-12,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_features.f32": {
+        "shape": [
+          22,
+          15
+        ],
+        "mae": 1.3264291214220451e-8,
+        "max_abs": 1.7881393432617188e-7,
+        "atol": 0.000003,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_adaptive.f32": {
+        "shape": [
+          22,
+          4
+        ],
+        "mae": 9.076161818070845e-8,
+        "max_abs": 4.76837158203125e-7,
+        "atol": 0.00002,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_predicted.f32": {
+        "shape": [
+          22
+        ],
+        "mae": 0.0006783225319602273,
+        "max_abs": 0.0029296875,
+        "atol": 0.01,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_probabilities.f32": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 2.336960300564397e-9,
+        "max_abs": 8.940696716308594e-8,
+        "atol": 0.00001,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_interpolated.f64": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 1e-12,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_features.f32": {
+        "shape": [
+          22,
+          15
+        ],
+        "mae": 1.2479722499847412e-8,
+        "max_abs": 3.5762786865234375e-7,
+        "atol": 0.000003,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_adaptive.f32": {
+        "shape": [
+          22,
+          4
+        ],
+        "mae": 1.1463734236630527e-7,
+        "max_abs": 9.5367431640625e-7,
+        "atol": 0.00002,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_predicted.f32": {
+        "shape": [
+          22
+        ],
+        "mae": 0.0002413662997159091,
+        "max_abs": 0.0009765625,
+        "atol": 0.01,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_probabilities.f32": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 8.543906936912665e-10,
+        "max_abs": 1.7881393432617188e-7,
+        "atol": 0.00001,
+        "rtol": 0,
+        "passes": true
+      }
+    },
+    "math": {
+      "START interpolated.f64": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 1e-12,
+        "passes": true
+      },
+      "START norm_local.f32": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "START norm_dense.f32": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "START features.f32": {
+        "shape": [
+          22,
+          15
+        ],
+        "mae": 1.2816974159443017e-8,
+        "max_abs": 2.384185791015625e-7,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "START mask.u8": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "START bad.u8": {
+        "shape": [
+          22
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "START mean.f32": {
+        "shape": [
+          22
+        ],
+        "mae": 0.00045915083451704544,
+        "max_abs": 0.001953125,
+        "limit": 0.01,
+        "passes": true
+      },
+      "START median.f32": {
+        "shape": [
+          22
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.01,
+        "passes": true
+      },
+      "START probabilities.f32": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 2.2588125382994314e-9,
+        "max_abs": 2.9802322387695312e-8,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "START median_probabilities.f32": {
+        "shape": [
+          22,
+          33
+        ],
+        "mae": 2.2588125382994314e-9,
+        "max_abs": 2.9802322387695312e-8,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "START boundary.f64": {
+        "shape": [
+          22,
+          277
+        ],
+        "mae": 1.3704685244280118e-10,
+        "max_abs": 5.960464477539063e-8,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "START path.i32": {
+        "shape": [
+          35,
+          2
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "END interpolated.f64": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 1e-12,
+        "passes": true
+      },
+      "END norm_local.f32": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "END norm_dense.f32": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "END features.f32": {
+        "shape": [
+          22,
+          15
+        ],
+        "mae": 1.650980927727439e-8,
+        "max_abs": 2.384185791015625e-7,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "END mask.u8": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "END bad.u8": {
+        "shape": [
+          22
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "END mean.f32": {
+        "shape": [
+          22
+        ],
+        "mae": 0.0004771839488636364,
+        "max_abs": 0.0029296875,
+        "limit": 0.01,
+        "passes": true
+      },
+      "END median.f32": {
+        "shape": [
+          22
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.01,
+        "passes": true
+      },
+      "END probabilities.f32": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 1.0836578433240485e-9,
+        "max_abs": 1.1920928955078125e-7,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "END median_probabilities.f32": {
+        "shape": [
+          22,
+          61
+        ],
+        "mae": 1.0836578433240485e-9,
+        "max_abs": 1.1920928955078125e-7,
+        "limit": 0.000003,
+        "passes": true
+      }
+    }
+  },
+  "japanese": {
+    "joined": {
+      "exact": {
+        "ctc_frames": true,
+        "original_text": true,
+        "blank_and_ids": true,
+        "word_cuts": true,
+        "initial_path": true,
+        "boundary_path": true,
+        "path_changed": true,
+        "repaired_flags": true
+      },
+      "physical": true,
+      "measurements": {
+        "final_seconds": {
+          "shape": [
+            14,
+            2
+          ],
+          "mae": 0.0000010285718100894975,
+          "max_abs": 0.000004882812500106581,
+          "atol": 0.002,
+          "rtol": 0,
+          "passes": true,
+          "mae_limit": 0.0005
+        },
+        "refined_start_seconds": {
+          "shape": [
+            14
+          ],
+          "mae": 9.322166443226365e-7,
+          "max_abs": 0.0000027694702149361206,
+          "atol": 0.002,
+          "rtol": 0,
+          "passes": true,
+          "mae_limit": 0.0005
+        },
+        "coarse_seconds": {
+          "shape": [
+            14,
+            2
+          ],
+          "mae": 3.172065784643304e-17,
+          "max_abs": 8.881784197001252e-16,
+          "atol": 1e-12,
+          "rtol": 0,
+          "passes": true
+        }
+      }
+    },
+    "dense_fusion": {
+      "raw_mel": {
+        "shape": [
+          1041,
+          80
+        ],
+        "mae": 6.688063017240932e-8,
+        "max_abs": 9.5367431640625e-7,
+        "atol": 0.0002,
+        "rtol": 0.00002,
+        "passes": true
+      },
+      "same_input_mel": {
+        "shape": [
+          960,
+          80
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "source_mel": {
+        "shape": [
+          960,
+          80
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0.005,
+        "rtol": 0.008,
+        "passes": true
+      },
+      "same_input_hidden": {
+        "shape": [
+          240,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "source_hidden": {
+        "shape": [
+          240,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "same_input_context": {
+        "shape": [
+          14,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0.00001,
+        "rtol": 0.008,
+        "passes": true
+      },
+      "source_context": {
+        "shape": [
+          14,
+          1280
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0.00001,
+        "rtol": 0.008,
+        "passes": true
+      },
+      "same_input_mask": {
+        "shape": [
+          960
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "source_mask": {
+        "shape": [
+          960
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 0,
+        "rtol": 0,
+        "passes": true
+      },
+      "dense_global_f32": {
+        "shape": [
+          960,
+          2
+        ],
+        "mae": 8.699796580913244e-7,
+        "max_abs": 0.00000667572021484375,
+        "atol": 0.0002,
+        "rtol": 0.00002,
+        "passes": true
+      },
+      "dense_word_f32": {
+        "shape": [
+          14,
+          2,
+          960
+        ],
+        "mae": 6.663967957094774e-7,
+        "max_abs": 0.0000057220458984375,
+        "atol": 0.0002,
+        "rtol": 0.00002,
+        "passes": true
+      },
+      "start_interpolated.f64": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 1e-12,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_features.f32": {
+        "shape": [
+          14,
+          15
+        ],
+        "mae": 1.0315506231217157e-8,
+        "max_abs": 1.1920928955078125e-7,
+        "atol": 0.000003,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_adaptive.f32": {
+        "shape": [
+          14,
+          4
+        ],
+        "mae": 8.142420223781041e-8,
+        "max_abs": 4.76837158203125e-7,
+        "atol": 0.00002,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_predicted.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.00042724609375,
+        "max_abs": 0.00146484375,
+        "atol": 0.01,
+        "rtol": 0,
+        "passes": true
+      },
+      "start_probabilities.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 2.24289006726653e-9,
+        "max_abs": 8.940696716308594e-8,
+        "atol": 0.00001,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_interpolated.f64": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "atol": 1e-12,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_features.f32": {
+        "shape": [
+          14,
+          15
+        ],
+        "mae": 1.4298018955049061e-8,
+        "max_abs": 2.384185791015625e-7,
+        "atol": 0.000003,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_adaptive.f32": {
+        "shape": [
+          14,
+          4
+        ],
+        "mae": 8.647995335715158e-8,
+        "max_abs": 9.5367431640625e-7,
+        "atol": 0.00002,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_predicted.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.00005231584821428571,
+        "max_abs": 0.00048828125,
+        "atol": 0.01,
+        "rtol": 0,
+        "passes": true
+      },
+      "end_probabilities.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 8.525812381923157e-10,
+        "max_abs": 1.1920928955078125e-7,
+        "atol": 0.00001,
+        "rtol": 0,
+        "passes": true
+      }
+    },
+    "math": {
+      "START interpolated.f64": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 1e-12,
+        "passes": true
+      },
+      "START norm_local.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "START norm_dense.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "START features.f32": {
+        "shape": [
+          14,
+          15
+        ],
+        "mae": 1.1779013134184337e-8,
+        "max_abs": 1.7881393432617188e-7,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "START mask.u8": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "START bad.u8": {
+        "shape": [
+          14
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "START mean.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.0005318777901785714,
+        "max_abs": 0.00146484375,
+        "limit": 0.01,
+        "passes": true
+      },
+      "START median.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.01,
+        "passes": true
+      },
+      "START probabilities.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 2.4013894770148523e-9,
+        "max_abs": 5.960464477539063e-8,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "START median_probabilities.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 2.4013894770148523e-9,
+        "max_abs": 5.960464477539063e-8,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "START boundary.f64": {
+        "shape": [
+          14,
+          241
+        ],
+        "mae": 2.3316705426080875e-10,
+        "max_abs": 5.960464477539063e-8,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "START path.i32": {
+        "shape": [
+          46,
+          2
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "END interpolated.f64": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 1e-12,
+        "passes": true
+      },
+      "END norm_local.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "END norm_dense.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.000002,
+        "passes": true
+      },
+      "END features.f32": {
+        "shape": [
+          14,
+          15
+        ],
+        "mae": 1.2665987014770507e-8,
+        "max_abs": 2.384185791015625e-7,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "END mask.u8": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "END bad.u8": {
+        "shape": [
+          14
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0,
+        "passes": true
+      },
+      "END mean.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.00017438616071428572,
+        "max_abs": 0.0009765625,
+        "limit": 0.01,
+        "passes": true
+      },
+      "END median.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0,
+        "max_abs": 0,
+        "limit": 0.01,
+        "passes": true
+      },
+      "END probabilities.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 7.680374766556932e-10,
+        "max_abs": 1.1920928955078125e-7,
+        "limit": 0.000003,
+        "passes": true
+      },
+      "END median_probabilities.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 7.680374766556932e-10,
+        "max_abs": 1.1920928955078125e-7,
+        "limit": 0.000003,
+        "passes": true
+      }
+    }
+  }
+}

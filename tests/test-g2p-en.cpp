@@ -436,6 +436,18 @@ TEST_CASE("strip espeak language markers", "[phonemizer][espeak]") {
     }
 }
 
+TEST_CASE("clean espeak IPA: the German vowel that version 1.51 cannot write", "[phonemizer][espeak]") {
+    std::string s = "(en)vˌ??də dˈ??ç, mˈɔɾɡən?";
+    crispasr::clean_espeak_ipa(s, "de");
+    CHECK(s == "vˌʊɐdə dˈʊɐç, mˈɔɾɡən?");
+    s = "k??ts";
+    crispasr::clean_espeak_ipa(s, "de-AT");
+    CHECK(s == "kʊɐts");
+    s = "mˈ?ɑma ??";
+    crispasr::clean_espeak_ipa(s, "da"); // a glottal stop
+    CHECK(s == "mˈ?ɑma ??");
+}
+
 // ── Technical token normalization (#216) ─────────────────────────────
 
 TEST_CASE("Technical token normalization", "[g2p][normalize]") {
@@ -572,6 +584,16 @@ TEST_CASE("phonemize_builtin_tts carries punctuation through", "[unit][g2p][phon
         REQUIRE(crispasr::phonemize_builtin_en("en-us", "Hello, world. Is it?", plain));
         CHECK(plain.find(',') == std::string::npos);
         CHECK(plain.find('?') == std::string::npos);
+    }
+
+    SECTION("sentence = false reads every word alone, for this call only (Zonos)") {
+        // "aber" has a weak stress in a sentence: a strong one alone with the dictionary, none with the rules
+        std::string in_sentence, alone, again;
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "aber die Katze", in_sentence));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "aber die Katze", alone, /*sentence=*/false));
+        REQUIRE(crispasr::phonemize_builtin_tts("de", "aber die Katze", again));
+        CHECK(in_sentence != alone);
+        CHECK(in_sentence == again);
     }
 
     SECTION("an uncovered language is refused, not silently mis-phonemised") {

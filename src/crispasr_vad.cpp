@@ -286,8 +286,7 @@ static std::vector<crispasr_audio_slice> slices_from_probs(const float* probs, i
 
 static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float* samples, int n_samples,
                                                                     int sample_rate, const char* vad_model_path,
-                                                                    const crispasr_vad_options& opts,
-                                                                    bool* out_failed) {
+                                                                    const crispasr_vad_options& opts, bool* failed) {
     // With Silero, that part's context is worth keeping, as it is for Silero alone.
     // Euphon by itself has no costly one, and then requests need not wait for each other.
     std::unique_ptr<whisper_vad_context, void (*)(whisper_vad_context*)> own{nullptr, whisper_vad_free};
@@ -305,11 +304,9 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
     std::vector<crispasr_audio_slice> slices;
     if (ctx && whisper_vad_detect_speech(ctx, samples, n_samples)) {
         slices = slices_from_probs(whisper_vad_probs(ctx), whisper_vad_n_probs(ctx), EUPHON_VADR_HOP, 0, n_samples,
-                                   sample_rate, opts, out_failed);
+                                   sample_rate, opts, failed);
     } else {
-        fprintf(stderr, "crispasr: warning: failed to run Euphon VAD-R model '%s'\n", vad_model_path);
-        if (out_failed)
-            *out_failed = true;
+        *failed = true;
     }
     return slices;
 }
@@ -317,18 +314,13 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
 // FireRedVAD path: uses the DFSMN-based VAD model
 static std::vector<crispasr_audio_slice> compute_firered_vad_slices(const float* samples, int n_samples,
                                                                     int sample_rate, const char* vad_model_path,
-                                                                    const crispasr_vad_options& opts,
-                                                                    bool* out_failed) {
+                                                                    const crispasr_vad_options& opts, bool* failed) {
     std::vector<crispasr_audio_slice> slices;
-    if (out_failed)
-        *out_failed = false;
 
     std::unique_lock<std::mutex> lock(g_firered_cache_mtx);
     firered_vad_context* vctx = firered_vad_get_cached_locked(vad_model_path);
     if (!vctx) {
-        fprintf(stderr, "crispasr: warning: failed to load FireRedVAD model '%s'\n", vad_model_path);
-        if (out_failed)
-            *out_failed = true;
+        *failed = true;
         return slices;
     }
 
@@ -340,8 +332,7 @@ static std::vector<crispasr_audio_slice> compute_firered_vad_slices(const float*
         firered_vad_detect(vctx, samples, n_samples, &segs, &n_segs, opts.threshold, min_speech_sec, min_silence_sec);
     if (rc != 0) {
         free(segs);
-        if (out_failed)
-            *out_failed = true;
+        *failed = true;
         return slices;
     }
     if (segs && n_segs > 0) {
@@ -445,23 +436,12 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         std::lock_guard<std::mutex> vad_lock(g_marblenet_cache_mtx);
         marblenet_vad_context* vctx = marblenet_vad_get_cached_locked(vad_model_path);
         if (vctx) {
-            marblenet_vad_segment* segs = nullptr;
-            int n_segs = 0;
-            float min_speech_sec = opts.min_speech_duration_ms / 1000.0f;
-            float min_silence_sec = opts.min_silence_duration_ms / 1000.0f;
-            const int rc = marblenet_vad_detect(vctx, samples, n_samples, &segs, &n_segs, opts.threshold,
-                                                min_speech_sec, min_silence_sec);
-            failed = rc != 0;
-            for (int i = 0; !failed && i < n_segs; i++) {
-                int64_t t0_cs = (int64_t)(segs[i].start_sec * 100.0f);
-                int64_t t1_cs = (int64_t)(segs[i].end_sec * 100.0f);
-                int s = std::max(0, (int)(segs[i].start_sec * sample_rate));
-                int e = std::min(n_samples, (int)(segs[i].end_sec * sample_rate));
-                if (e > s)
-                    slices.push_back({s, e, t0_cs, t1_cs});
-            }
-            if (segs)
-                free(segs);
+            const float* probs = nullptr;
+            const int n_probs = marblenet_vad_probs(vctx, samples, n_samples, &probs);
+            if (n_probs > 0)
+                slices = slices_from_probs(probs, n_probs, 320, 0, n_samples, sample_rate, opts, &failed);
+            else
+                failed = n_probs < 0;
             // Do NOT free vctx — it's cached.
         } else {
             failed = true;
@@ -550,12 +530,6 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         // model_mutex, so concurrent requests would otherwise race here).
         std::lock_guard<std::mutex> vad_lock(g_silero_cache_mtx);
         whisper_vad_context* vctx = silero_vad_get_cached_locked(vad_model_path, opts.n_threads);
-        if (!vctx) {
-            fprintf(stderr, "crispasr: warning: failed to load VAD model '%s'\n", vad_model_path);
-            if (out_load_failed)
-                *out_load_failed = true;
-            return slices;
-        }
 
         whisper_vad_params vp = whisper_vad_default_params();
         vp.threshold = opts.threshold;
@@ -563,7 +537,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         vp.min_silence_duration_ms = opts.min_silence_duration_ms;
         vp.speech_pad_ms = (float)opts.speech_pad_ms;
 
-        whisper_vad_segments* vseg = whisper_vad_segments_from_samples(vctx, vp, samples, n_samples);
+        whisper_vad_segments* vseg = vctx ? whisper_vad_segments_from_samples(vctx, vp, samples, n_samples) : nullptr;
         failed = vseg == nullptr;
         const int nv = vseg ? whisper_vad_segments_n_segments(vseg) : 0;
         for (int i = 0; i < nv; i++) {

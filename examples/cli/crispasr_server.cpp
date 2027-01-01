@@ -843,6 +843,10 @@ static transcription_result do_transcribe(const form_part& audio_file, CrispasrB
                         fprintf(stderr, "crispasr-server: LID input = %.2fs speech from %zu VAD slice(s)\n",
                                 (double)lid_n_samples / 16000.0, slices.size());
                 }
+            } else if (rp.language == "auto" && backend->language_optional()) {
+                if (!rp.no_prints)
+                    fprintf(stderr, "crispasr-server: LID failed and no -l was set — %s goes by the audio alone\n",
+                            backend->name());
             } else if (rp.language == "auto") {
                 if (!rp.no_prints) {
                     fprintf(stderr, "crispasr-server: LID failed and no -l was set — "
@@ -1821,6 +1825,7 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             mp.diarizer_path = diarizer.c_str();
             mp.batch_speakers = params.mtsidon_batch_speakers;
             mp.match_input_level = params.mtsidon_match_input_level;
+            mp.refresh_cache = params.mtsidon_refresh_cache;
             sep_ctx->mts_ctx = mt_sidon_init_from_file(sep_resolved.c_str(), mp);
             if (!sep_ctx->mts_ctx) {
                 fprintf(stderr, "crispasr-server: failed to load mtsidon from '%s'\n", sep_resolved.c_str());

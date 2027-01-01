@@ -8,6 +8,7 @@
 
 #include "piper_tts.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -82,8 +83,8 @@ public:
             piper_tts_set_noise_scale(ctx_, p.tts_noise_scale);
         if (p.tts_noise_w >= 0.0f)
             piper_tts_set_noise_w(ctx_, p.tts_noise_w);
-        if (p.tts_speaker_id >= 0)
-            piper_tts_set_speaker_id(ctx_, p.tts_speaker_id);
+        if (!select_speaker(p))
+            return {};
 
         float* pcm = nullptr;
         int sr = 0;
@@ -144,6 +145,29 @@ public:
     }
 
 private:
+    // A voice with several speakers: --voice with a number (0 is the first one) or a name, or the server's speaker_id.
+    // Without either the first one, also after a request that chose another.
+    bool select_speaker(const whisper_params& p) {
+        const int n = piper_tts_num_speakers(ctx_);
+        piper_tts_set_speaker_id(ctx_, std::max(p.tts_speaker_id, 0));
+        const std::string& voice = p.tts_voice;
+        if (n <= 1 || voice.empty() || voice == "default")
+            return true;
+        const bool number = voice.size() < 9 && voice.find_first_not_of("0123456789") == std::string::npos;
+        if (number && std::stoi(voice) < n) { // before the names, which are numbers as well in some voices
+            piper_tts_set_speaker_id(ctx_, std::stoi(voice));
+            return true;
+        }
+        if (piper_tts_set_speaker_by_name(ctx_, voice.c_str()) == 0)
+            return true;
+        std::string names;
+        for (int i = 0; i < std::min(n, 20) && piper_tts_get_speaker_name(ctx_, i); i++)
+            names += std::string(i ? ", " : ": ") + piper_tts_get_speaker_name(ctx_, i);
+        fprintf(stderr, "piper: no speaker '%s'; there are 0 to %d%s%s\n", voice.c_str(), n - 1, names.c_str(),
+                n > 20 && !names.empty() ? ", ..." : "");
+        return false;
+    }
+
     piper_tts_context* ctx_ = nullptr;
 };
 

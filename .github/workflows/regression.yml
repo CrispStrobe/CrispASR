@@ -43,6 +43,10 @@ on:
         description: 'Run the complete published Granite5 acceptance regression only'
         type: boolean
         default: false
+      granite5_isa_pair:
+        description: 'With granite5_only, compare AVX2 and AVX512-VNNI fixed-input gates on the same worker'
+        type: boolean
+        default: false
       diagnostic_backend:
         description: 'Single-backend diagnostics; none keeps normal selection'
         type: choice
@@ -215,8 +219,13 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           GH_TOKEN: ${{ github.token }}
           GRANITE5_ONLY: ${{ inputs.granite5_only }}
+          GRANITE5_ISA_PAIR: ${{ inputs.granite5_isa_pair }}
           DIAGNOSTIC_BACKEND: ${{ inputs.diagnostic_backend }}
         run: |
+          if [ "$GRANITE5_ISA_PAIR" = true ] && [ "$GRANITE5_ONLY" != true ]; then
+            echo '::error::granite5_isa_pair requires granite5_only'
+            exit 1
+          fi
           case "$DIAGNOSTIC_BACKEND" in
             ''|none) ;;
             csm-1b|data2vec-base)
@@ -307,7 +316,7 @@ jobs:
     needs: checks
     if: "${{ (needs.checks.outputs.granite5 == 'true') && github.event.pull_request.draft != true && github.event.action != 'closed' }}"
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.granite5_isa_pair == true && 75 || 45 }}
     env:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       HF_HUB_DOWNLOAD_TIMEOUT: '120'
@@ -341,11 +350,15 @@ jobs:
             -DGGML_NATIVE=OFF -DGGML_BLAS=OFF
           cmake --build build-granite5 --target crispasr-cli crispasr-lib granite5-stage-probe -j2
       - name: Replay all accepted CPU gates for published profiles
+        env:
+          GRANITE5_ISA_PAIR: ${{ inputs.granite5_isa_pair }}
         run: |
+          args=()
+          if [ "$GRANITE5_ISA_PAIR" = true ]; then args+=(--isa-pair); fi
           export HF_HOME="$RUNNER_TEMP/granite5-hf"
           python tools/ci-heavy/granite5_regression.py \
             --pins tests/regression/granite5.json --build-root build-granite5 \
-            --scratch "${{ runner.temp }}/granite5-inputs" --out granite5-regression-out
+            --scratch "${{ runner.temp }}/granite5-inputs" --out granite5-regression-out "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -9,6 +9,25 @@ propagation and caller policy, so this repair adds no model, weights or dependen
 The report did not supply a command or recording. The reproductions below
 inject detector outcomes into the actual production functions.
 
+## January 1 merge qualification
+
+Reconciled the published PR head `c1abbd9b924fdb23274ee624debc367808c439c4`
+with main `2fb0e7cb86327a9e10ed964f7f27a7a3dda7471a`. The dispatcher retains
+main's MarbleNet frame-probability path and its 320-sample segmentation hop.
+A zero-frame result stays valid silence. Failed inference or failed conversion
+from frame probabilities to segments returns a detector error. CLI streaming
+keeps main's startup probe and permissive fallback. If VAD is required, the
+startup error exits with code 30 and emits an error event in JSON stream mode.
+
+On the reconciled source, 49 fault-injection methods passed under UBSan. The
+new controls cover zero-frame MarbleNet results, MarbleNet segmentation failure,
+and the strict and permissive startup paths. The 15 Session metadata and four
+Session UTF-8 methods passed. `src/crispasr_vad.cpp` and
+`examples/cli/crispasr_vad_cli.cpp` passed standalone C++ syntax checks against
+ggml headers at `fa1daac09eb206e3d92a34c4c5711f28cd33951c`. These are Linux CPU
+checks with injected outcomes. Full CLI and server links, real weights, sockets,
+microphones and hosted CI remain outside this qualification.
+
 ## Corrected behavior
 
 | Surface | Failure behavior | Successful controls preserved |

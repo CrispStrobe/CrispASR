@@ -21,6 +21,8 @@ public:
 
     const char* name() const override { return "ark-asr"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         // CAP_UNBOUNDED_INPUT: the reference (modeling_arkasr.py) encodes the
         // whole clip in one RoPE encoder pass + one decode — no 30 s windowing.

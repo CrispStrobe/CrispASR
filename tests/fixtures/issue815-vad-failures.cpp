@@ -119,6 +119,17 @@ extern "C" int marblenet_vad_detect(marblenet_vad_context*, const float*, int, m
                                     float, float, float) {
     return infer_segments(out, count);
 }
+extern "C" int marblenet_vad_probs(marblenet_vad_context*, const float*, int, const float** out) {
+    ++detected;
+    *out = nullptr;
+    if (fault == "detect")
+        return -1;
+    if (fault == "no-frames")
+        return 0;
+    static const float probability = 0.5f;
+    *out = &probability;
+    return 1;
+}
 extern "C" int whisper_vad_encdec_detect(whisper_vad_encdec_context*, const float*, int,
                                          whisper_vad_encdec_segment** out, int* count, float, float, float, float**,
                                          int*, float**, int*) {

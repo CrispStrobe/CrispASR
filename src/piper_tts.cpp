@@ -7,7 +7,7 @@
 //      layers with rational quadratic spline transforms → log-durations
 //   3. ResidualCouplingFlow (inverse): 4 affine coupling blocks with
 //      WaveNet conditioning (4 dilated layers per block) → latent z
-//   4. HiFi-GAN decoder: conv_pre + 3 upsample stages + 9 resblocks
+//   4. HiFi-GAN decoder: conv_pre + 3 upsample stages + 9 resblocks (high quality: 4 + 12)
 //      + conv_post + tanh → 22.05 kHz mono PCM
 //
 // The implementation uses per-module ggml sub-graphs. Each module builds
@@ -22,13 +22,13 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 
+#include "core/rq_spline.h"
 #include "core/conv.h"
 #include "core/cpu_ops.h" // core_cpu::to_f32 (quantized-safe weight read)
 #include "core/cpu_packed_conv1d.h"
-#include "core/g2p_de.h"
+#include "core/env_gate.h"
+#include "core/espeak_clauses.h"
 #include "core/g2p_en.h"
-#include "core/g2p_es.h"
-#include "core/g2p_fr.h"
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h" // crispasr_init_gpu_backend (#214)
 #include "core/crispasr_env.h"
@@ -188,11 +188,28 @@ static bool parse_phoneme_id_map(const std::string& json, std::vector<phoneme_ma
 
 // ── Phoneme encoding ───────────────────────────────────────────────
 
-static std::vector<int64_t> encode_phonemes(const std::string& ipa_text, const std::vector<phoneme_map_entry>& pmap) {
+// Piper decomposes the phonemes: "ç" is "c" and a cedilla. Its map has an id for "ç" as well, which no voice saw in
+// training.
+static std::string decomposed(const std::string& ipa) {
+    static const struct {
+        const char* one;
+        const char* two;
+    } pairs[] = {{"ç", "c\u0327"}, {"ã", "a\u0303"}, {"ẽ", "e\u0303"}, {"ĩ", "i\u0303"},
+                 {"õ", "o\u0303"}, {"ũ", "u\u0303"}, {"ỹ", "y\u0303"}, {"ñ", "n\u0303"}};
+    std::string out = ipa;
+    for (const auto& p : pairs)
+        for (size_t at = 0; (at = out.find(p.one, at)) != std::string::npos; at += strlen(p.two))
+            out.replace(at, strlen(p.one), p.two);
+    return out;
+}
+
+static std::vector<int64_t> encode_phonemes(const std::string& ipa, const std::vector<phoneme_map_entry>& pmap) {
+    const std::string ipa_text = decomposed(ipa);
     // Build a lookup from phoneme string to id list
     // Try longest match first (some phonemes are multi-byte UTF-8)
     std::vector<int64_t> ids;
     ids.push_back(1); // BOS = ^
+    ids.push_back(0); // PAD, also after the start
 
     size_t pos = 0;
     while (pos < ipa_text.size()) {
@@ -251,6 +268,12 @@ static bool g_piper_espeak_init_failed = false;
 #define piper_pclose pclose
 #endif
 
+// The voices were trained with the marks that end clauses. CRISPASR_PIPER_PUNCT=0 leaves them out.
+static bool with_punctuation() {
+    static const bool on = !core_env::explicitly_off("CRISPASR_PIPER_PUNCT");
+    return on;
+}
+
 // Try in-process phonemization via linked or dlopen'd libespeak-ng.
 // Returns true if successful, false to fall through to popen.
 static bool phonemize_espeak_lib(const std::string& voice, const std::string& text, std::string& out) {
@@ -277,12 +300,11 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
     out.clear();
     const char* tp = text.c_str();
     while (tp && *tp) {
+        const char* const clause = tp;
         const char* phon = espeak_TextToPhonemes((const void**)&tp, espeakCHARS_UTF8, 0x02);
-        if (phon && *phon) {
-            if (!out.empty())
-                out += ' ';
-            out += phon;
-        }
+        const char* const end = tp ? tp : text.c_str() + text.size();
+        if (phon)
+            core_espeak::add_clause(out, phon, with_punctuation() ? core_espeak::clause_mark(clause, end, !*end) : 0);
     }
     return !out.empty();
 #elif defined(CRISPASR_ESPEAK_DLOPEN)
@@ -315,12 +337,11 @@ static bool phonemize_espeak_lib(const std::string& voice, const std::string& te
     out.clear();
     const char* tp = text.c_str();
     while (tp && *tp) {
+        const char* const clause = tp;
         const char* phon = dl.TextToPhonemes((const void**)&tp, CRISPASR_ESPEAK_CHARS_UTF8, 0x02);
-        if (phon && *phon) {
-            if (!out.empty())
-                out += ' ';
-            out += phon;
-        }
+        const char* const end = tp ? tp : text.c_str() + text.size();
+        if (phon)
+            core_espeak::add_clause(out, phon, with_punctuation() ? core_espeak::clause_mark(clause, end, !*end) : 0);
     }
     return !out.empty();
 #else
@@ -396,36 +417,53 @@ static void g2p_ensure_cmudict() {
         g2p_en::load_cmudict_file(g_g2p_ctx.dict, path);
 }
 
-// Per-language G2P contexts (lazy-loaded, same pattern as kokoro.cpp).
-static g2p_de::context g_g2p_de_ctx;
-static g2p_fr::context g_g2p_fr_ctx;
-static g2p_es::context g_g2p_es_ctx;
+// The built-in phonemizers keep more marks than espeak: quotes and brackets go, and "?!" is "?".
+static void as_espeak_marks(std::string& ipa) {
+    static const char* const quotes[] = {"“", "”", "„", "«", "»", "\"", "(", ")", "[", "]"};
+    for (const char* q : quotes)
+        for (size_t at = 0; (at = ipa.find(q, at)) != std::string::npos;)
+            ipa.erase(at, strlen(q));
+    std::string kept;
+    for (const char c : ipa) {
+        const bool mark = strchr(".,;:!?", c) && c;
+        const char before = kept.empty() ? ' ' : kept.back();
+        if ((c == ' ' && before == ' ') || (mark && (kept.empty() || strchr(".,;:!?", before))))
+            continue;
+        if (mark && before == ' ')
+            kept.pop_back();
+        kept += c;
+    }
+    while (!kept.empty() && kept.back() == ' ')
+        kept.pop_back();
+    ipa = std::move(kept);
+}
 
-static bool phonemize_builtin(const std::string& voice, const std::string& text, std::string& out) {
-    // Language-specific built-in G2P based on espeak voice string
-    if (voice.find("de") != std::string::npos) {
-        out = g2p_de::text_to_ipa(g_g2p_de_ctx, text);
-        return !out.empty();
+static bool phonemize_builtin(const std::string& voice, const std::string& input, std::string& out) {
+    std::string text = input; // a dash separates like a semicolon
+    for (const char* dash : {" – ", " — ", " - "})
+        for (size_t at = 0; (at = text.find(dash, at)) != std::string::npos;)
+            text.replace(at, strlen(dash), "; ");
+    // This whole function is the tier BELOW espeak (see phonemize_espeak). German, French, Spanish and Russian go
+    // through crispasr-core's phonemizers, because those own the dictionaries and their auto-download. A local
+    // context would give the letter-to-sound rules only: no stress, and wrong vowels.
+    const char* const language = crispasr::builtin_g2p_language(voice);
+    if (language && strcmp(language, "en") != 0) {
+        const std::string l = language;
+        const bool punct = with_punctuation();
+        const bool ok = l == "de"   ? crispasr::phonemize_builtin_de(l, text, out, punct)
+                        : l == "fr" ? crispasr::phonemize_builtin_fr(l, text, out, punct)
+                        : l == "es" ? crispasr::phonemize_builtin_es(l, text, out, punct)
+                                    : crispasr::phonemize_builtin_ru(l, text, out, punct);
+        as_espeak_marks(out);
+        return ok && !out.empty();
     }
-    if (voice.find("fr") != std::string::npos) {
-        out = g2p_fr::text_to_ipa(g_g2p_fr_ctx, text);
-        return !out.empty();
+    if (!language) {
+        static std::once_flag once;
+        std::call_once(once, [&] {
+            fprintf(stderr, "piper_tts: without espeak-ng this voice (%s) is read by the rules of English\n",
+                    voice.c_str());
+        });
     }
-    if (voice.find("es") != std::string::npos) {
-        out = g2p_es::text_to_ipa(g_g2p_es_ctx, text);
-        return !out.empty();
-    }
-    // Russian goes through crispasr-core's phonemizer rather than a bare
-    // g2p_ru::context, because that is what owns the 813K-entry dictionary and
-    // its auto-download. A local context would give the letter-to-sound rules
-    // only, which is a different and much worse thing wearing the same name.
-    //
-    // This whole function is the tier BELOW espeak (see phonemize_espeak), so
-    // this changes nothing on a machine that has espeak-ng — it is the
-    // difference between Russian speech and no Russian at all on one that does
-    // not.
-    if (voice.find("ru") != std::string::npos)
-        return crispasr::phonemize_builtin_ru(voice, text, out, /*tts_punctuation=*/false);
     // English: LTS + CMUdict (always available)
     {
         std::lock_guard<std::mutex> g(g_g2p_mu);
@@ -435,7 +473,11 @@ static bool phonemize_builtin(const std::string& voice, const std::string& text,
             g2p_ensure_cmudict();
         }
     }
-    out = g2p_en::text_to_ipa(g_g2p_ctx, text);
+    g2p_en::style style;
+    style.emit_punctuation = with_punctuation();
+    style.sentence_forms = !core_env::explicitly_off("CRISPASR_G2P_SENTENCE");
+    out = g2p_en::text_to_ipa(g_g2p_ctx, core_quantities::read(text, voice), style);
+    as_espeak_marks(out);
     return !out.empty();
 }
 
@@ -443,12 +485,12 @@ static bool phonemize_espeak(const std::string& voice, const std::string& input,
     const std::string text = core_symbols::without_markup(input); // espeak says "asterisk"
     // Try in-process espeak first, then popen, then built-in G2P.
     if (phonemize_espeak_lib(voice, text, out)) {
-        crispasr::strip_espeak_lang_markers(out); // #169
+        crispasr::clean_espeak_ipa(out, voice); // #169
         return true;
     }
-    if (crispasr::phonemize_espeak_popen(voice, text, out))
+    if (crispasr::phonemize_espeak_popen(voice, text, out, with_punctuation()))
         return true;
-    return phonemize_builtin(voice, core_quantities::read(text, voice), out);
+    return phonemize_builtin(voice, text, out);
 }
 
 // ── Hparams ────────────────────────────────────────────────────────
@@ -467,6 +509,7 @@ struct piper_hparams {
     uint32_t upsample_initial_channel = 256;
     uint32_t num_symbols = 256;
     uint32_t num_speakers = 1;
+    std::vector<std::string> speaker_names; // empty, or one for each speaker
     uint32_t sample_rate = 22050;
     uint32_t n_sdp_flows = 3;
     uint32_t sdp_num_bins = 10;
@@ -482,7 +525,7 @@ struct piper_hparams {
 
     std::vector<uint32_t> upsample_rates;   // e.g. {8, 8, 4}
     std::vector<uint32_t> upsample_kernels; // e.g. {16, 16, 8}
-    std::vector<uint32_t> resblock_kernels; // e.g. {3, 5, 7}
+    std::vector<uint32_t> resblock_kernels; // e.g. {3, 5, 7}, read from the weights
 };
 
 // ── Weight struct ──────────────────────────────────────────────────
@@ -544,14 +587,18 @@ struct piper_flow_block {
         ggml_tensor* res_b; // 1x1 res/skip
     };
     std::vector<wn_layer> wn;
+    ggml_tensor *cond_w, *cond_b; // from the speaker, for all layers together; nullptr for single-speaker
 };
 
+// Steps with a residual each. Voices up to medium quality have two steps of one convolution (HiFi-GAN's ResBlock2),
+// those of high quality three of two (ResBlock1).
 struct piper_resblock {
-    // 2 conv layers per resblock
-    ggml_tensor* conv0_w;
-    ggml_tensor* conv0_b;
-    ggml_tensor* conv1_w;
-    ggml_tensor* conv1_b;
+    struct step {
+        ggml_tensor *conv1_w, *conv1_b;
+        ggml_tensor *conv2_w, *conv2_b; // null in ResBlock2
+        int dilation;                   // of conv1; conv2 has none
+    };
+    std::vector<step> steps;
 };
 
 struct piper_weights {
@@ -587,7 +634,9 @@ struct piper_weights {
     ggml_tensor* dec_conv_post_w;
 
     // Speaker embedding (multi-speaker models only)
-    ggml_tensor* spk_emb; // nullptr for single-speaker
+    ggml_tensor* spk_emb; // (512, speakers), nullptr for single-speaker
+    ggml_tensor *dp_cond_w, *dp_cond_b;
+    ggml_tensor *dec_cond_w, *dec_cond_b;
 };
 
 // ── Context ────────────────────────────────────────────────────────
@@ -1097,160 +1146,6 @@ static void text_encoder_forward(piper_tts_context* ctx, const std::vector<int64
 // This is the most complex module due to the rational quadratic spline
 // transforms in the ConvFlow layers.
 
-// Rational quadratic spline transform (forward or inverse).
-// References: Neural Spline Flows (Durkan et al. 2019)
-// Input/output: single scalar value, conditioned by bin params.
-static float rqs_forward(float x_in, const float* w_bins, const float* h_bins, const float* d_knots, int num_bins,
-                         float range_min, float range_max, float* log_det) {
-    // Softmax over bin widths and heights
-    std::vector<float> widths(num_bins), heights(num_bins), derivatives(num_bins + 1);
-
-    // Softmax for widths
-    float max_w = *std::max_element(w_bins, w_bins + num_bins);
-    float sum_w = 0;
-    for (int i = 0; i < num_bins; i++) {
-        widths[i] = expf(w_bins[i] - max_w);
-        sum_w += widths[i];
-    }
-    for (int i = 0; i < num_bins; i++) {
-        widths[i] = widths[i] / sum_w * (range_max - range_min) + 1e-5f;
-    }
-
-    // Softmax for heights
-    float max_h = *std::max_element(h_bins, h_bins + num_bins);
-    float sum_h = 0;
-    for (int i = 0; i < num_bins; i++) {
-        heights[i] = expf(h_bins[i] - max_h);
-        sum_h += heights[i];
-    }
-    for (int i = 0; i < num_bins; i++) {
-        heights[i] = heights[i] / sum_h * (range_max - range_min) + 1e-5f;
-    }
-
-    // Softplus for derivatives (ensure > 0)
-    derivatives[0] = 1.0f;
-    derivatives[num_bins] = 1.0f;
-    for (int i = 0; i < num_bins - 1; i++) {
-        derivatives[i + 1] = logf(1.0f + expf(d_knots[i])) + 1e-5f;
-    }
-
-    // Cumulative sums for knot positions
-    std::vector<float> cum_w(num_bins + 1), cum_h(num_bins + 1);
-    cum_w[0] = range_min;
-    cum_h[0] = range_min;
-    for (int i = 0; i < num_bins; i++) {
-        cum_w[i + 1] = cum_w[i] + widths[i];
-        cum_h[i + 1] = cum_h[i] + heights[i];
-    }
-
-    // Find which bin x_in falls into
-    int bin_idx = num_bins - 1;
-    for (int i = 0; i < num_bins; i++) {
-        if (x_in < cum_w[i + 1]) {
-            bin_idx = i;
-            break;
-        }
-    }
-
-    // Compute the rational quadratic transform within the bin
-    float w_k = widths[bin_idx];
-    float h_k = heights[bin_idx];
-    float d_k = derivatives[bin_idx];
-    float d_k1 = derivatives[bin_idx + 1];
-    float xi = (x_in - cum_w[bin_idx]) / w_k; // normalized position in bin
-
-    float num = h_k * (d_k * xi * xi + 2.0f * xi * (1.0f - xi));
-    float den = d_k + (d_k1 + d_k - 2.0f) * xi * (1.0f - xi);
-    float y = cum_h[bin_idx] + num / den;
-
-    if (log_det) {
-        float dnum = 2.0f * d_k * xi + 2.0f * (1.0f - 2.0f * xi);
-        float dden = (d_k1 + d_k - 2.0f) * (1.0f - 2.0f * xi);
-        float dy_dxi = h_k * (dnum * den - num * dden) / (den * den);
-        float dy_dx = dy_dxi / w_k;
-        *log_det = logf(fabsf(dy_dx) + 1e-10f);
-    }
-
-    return y;
-}
-
-static float rqs_inverse(float y_in, const float* w_bins, const float* h_bins, const float* d_knots, int num_bins,
-                         float range_min, float range_max) {
-    // Same setup as forward, but solve for x given y
-    std::vector<float> widths(num_bins), heights(num_bins), derivatives(num_bins + 1);
-
-    float max_w = *std::max_element(w_bins, w_bins + num_bins);
-    float sum_w = 0;
-    for (int i = 0; i < num_bins; i++) {
-        widths[i] = expf(w_bins[i] - max_w);
-        sum_w += widths[i];
-    }
-    for (int i = 0; i < num_bins; i++) {
-        widths[i] = widths[i] / sum_w * (range_max - range_min) + 1e-5f;
-    }
-
-    float max_h = *std::max_element(h_bins, h_bins + num_bins);
-    float sum_h = 0;
-    for (int i = 0; i < num_bins; i++) {
-        heights[i] = expf(h_bins[i] - max_h);
-        sum_h += heights[i];
-    }
-    for (int i = 0; i < num_bins; i++) {
-        heights[i] = heights[i] / sum_h * (range_max - range_min) + 1e-5f;
-    }
-
-    derivatives[0] = 1.0f;
-    derivatives[num_bins] = 1.0f;
-    for (int i = 0; i < num_bins - 1; i++) {
-        derivatives[i + 1] = logf(1.0f + expf(d_knots[i])) + 1e-5f;
-    }
-
-    std::vector<float> cum_w(num_bins + 1), cum_h(num_bins + 1);
-    cum_w[0] = range_min;
-    cum_h[0] = range_min;
-    for (int i = 0; i < num_bins; i++) {
-        cum_w[i + 1] = cum_w[i] + widths[i];
-        cum_h[i + 1] = cum_h[i] + heights[i];
-    }
-
-    // Find which bin y_in falls into (using heights cumsum)
-    int bin_idx = num_bins - 1;
-    for (int i = 0; i < num_bins; i++) {
-        if (y_in < cum_h[i + 1]) {
-            bin_idx = i;
-            break;
-        }
-    }
-
-    float w_k = widths[bin_idx];
-    float h_k = heights[bin_idx];
-    float d_k = derivatives[bin_idx];
-    float d_k1 = derivatives[bin_idx + 1];
-
-    // Analytical quadratic inverse from Neural Spline Flows (Durkan 2019).
-    // The VITS/piper code uses: a = h_k(s_k - d_k) + (y-y_k)(d_k1+d_k-2s_k)
-    //                           b = h_k*d_k - (y-y_k)(d_k1+d_k-2s_k)
-    //                           c = -s_k*(y-y_k)
-    // with s_k = (d_k1+d_k-2) + 2  ... no, s_k is the slope of the
-    // secant: s_k = h_k / w_k.
-    float s_k = h_k / (w_k + 1e-10f);
-    float y_yk = y_in - cum_h[bin_idx];
-    float t2 = d_k1 + d_k - 2.0f * s_k;
-
-    float a = h_k * (s_k - d_k) + y_yk * t2;
-    float b = h_k * d_k - y_yk * t2;
-    float c = -s_k * y_yk;
-
-    float disc = b * b - 4.0f * a * c;
-    if (disc < 0)
-        disc = 0;
-
-    float xi = (2.0f * c) / (-b - sqrtf(disc + 1e-10f));
-    xi = std::clamp(xi, 0.0f, 1.0f);
-
-    return xi * w_k + cum_w[bin_idx];
-}
-
 // DDSConv forward: n_layers of depthwise separable conv + norms
 static void dds_conv_forward(piper_tts_context* /*pctx*/, const piper_dds_conv& dds,
                              const std::vector<float>& x_in, // (C, T)
@@ -1441,8 +1336,26 @@ static void sdp_convflow_inverse(piper_tts_context* pctx, const piper_sdp_convfl
         const float* w_bins = p;
         const float* h_bins = p + num_bins;
         const float* d_knots = p + 2 * num_bins;
-        z[t * 2 + 1] = rqs_inverse(z1, w_bins, h_bins, d_knots, num_bins, range_min, range_max);
+        z[t * 2 + 1] = core_rq_spline::inverse(z1, w_bins, h_bins, d_knots, num_bins, range_min, range_max);
     }
+}
+
+// What a speaker adds to every frame somewhere: weight * embedding + bias, or nothing in models with one speaker.
+static std::vector<float> speaker_cond(piper_tts_context* ctx, ggml_tensor* weight, ggml_tensor* bias) {
+    std::vector<float> out;
+    if (!weight)
+        return out;
+    std::vector<float> emb, wt;
+    read_tensor_f32(ctx->w.spk_emb, emb);
+    read_tensor_f32(weight, wt);
+    read_tensor_f32(bias, out);
+    const size_t n = (size_t)ctx->w.spk_emb->ne[0];
+    const float* g = emb.data() + n * (size_t)ctx->speaker_id;
+    for (size_t c = 0; c < out.size(); c++) {
+        for (size_t i = 0; i < n; i++)
+            out[c] += wt[c * n + i] * g[i];
+    }
+    return out;
 }
 
 static void sdp_forward(piper_tts_context* ctx,
@@ -1465,6 +1378,12 @@ static void sdp_forward(piper_tts_context* ctx,
     std::vector<float> h((size_t)C * T);
     core_cpu_conv1d::conv1d_same(h_enc.data(), h.data(), T, w_pre2.data(), b_pre2.data(), 1, C, C, 1, ctx->n_threads);
     dump_stage(ctx, "sdp_pre", h.data(), h.size());
+    const std::vector<float> speaker = speaker_cond(ctx, w.dp_cond_w, w.dp_cond_b);
+    if (!speaker.empty()) {
+        for (int t = 0; t < T; t++)
+            for (int c = 0; c < C; c++)
+                h[(size_t)t * C + c] += speaker[c];
+    }
 
     // 2. DDSConv conditioning
     std::vector<float> h_dds;
@@ -1592,7 +1511,7 @@ static void duration_align(const std::vector<float>& enc_out, // (C, T_text) mea
 
 // ── WaveNet forward (in coupling flow) ─────────────────────────────
 // WaveNet conditioning network used in ResidualCouplingBlock.
-// Input: x (half, T), speaker_cond ignored for single-speaker.
+// Input: x (half, T); the speaker is added before the gates.
 // Output: (half, T) — mean and log_std of the affine transform.
 
 static void wavenet_forward(piper_tts_context* pctx, const piper_flow_block& fb,
@@ -1609,6 +1528,7 @@ static void wavenet_forward(piper_tts_context* pctx, const piper_flow_block& fb,
     int n_layers = (int)fb.wn.size();
     std::vector<float> x = x_in;
     std::vector<float> skip_sum(hidden * T, 0.0f);
+    const std::vector<float> speaker = speaker_cond(pctx, fb.cond_w, fb.cond_b); // (n_layers * 2 * hidden)
 
     for (int il = 0; il < n_layers; il++) {
         const auto& wn = fb.wn[il];
@@ -1625,6 +1545,12 @@ static void wavenet_forward(piper_tts_context* pctx, const piper_flow_block& fb,
         std::vector<float> conv_out((size_t)out_ch * T);
         core_cpu_conv1d::conv1d_same(x.data(), conv_out.data(), T, w_in.data(), b_in.data(), K, in_ch, out_ch, dilation,
                                      pctx->n_threads);
+        if (!speaker.empty()) {
+            const float* add = speaker.data() + (size_t)il * out_ch;
+            for (int t = 0; t < T; t++)
+                for (int c = 0; c < out_ch; c++)
+                    conv_out[(size_t)t * out_ch + c] += add[c];
+        }
 
         // Gated activation: tanh(first half) * sigmoid(second half)
         std::vector<float> gated(hidden * T);
@@ -1793,6 +1719,13 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
     // conv_pre: (inter → upsample_initial_channel, k=7, pad=3)
     ggml_tensor* x = pctx->convs.conv1d(gc, x_input, w.dec_conv_pre_w, w.dec_conv_pre_b, 3, 1);
+    const std::vector<float> speaker = speaker_cond(pctx, w.dec_cond_w, w.dec_cond_b);
+    ggml_tensor* speaker_input = nullptr;
+    if (!speaker.empty()) {
+        speaker_input = ggml_new_tensor_1d(gc, GGML_TYPE_F32, (int64_t)speaker.size()); // x is (channels, T)
+        ggml_set_input(speaker_input);
+        x = ggml_add(gc, x, speaker_input);
+    }
 
     // Probe: conv_pre output
     ggml_tensor* probe_conv_pre = ggml_cont(gc, x);
@@ -1827,20 +1760,16 @@ static bool hifigan_decode(piper_tts_context* pctx,
             const auto& rb = w.dec_resblocks[rb_idx + ri];
             int rk = (int)hp.resblock_kernels[ri];
 
-            // Piper resblock dilations: conv0 dilation = (k-1)/2, conv1 = d0*(d0+1)
-            int d0 = (rk - 1) / 2;
-            int d1 = d0 * (d0 + 1);
-            int pad0 = (rk - 1) * d0 / 2;
-            int pad1 = (rk - 1) * d1 / 2;
-
-            // ResBlock: two sub-blocks, each with LeakyReLU → dilated conv → residual
-            ggml_tensor* y1 = core_cpu_leaky_relu::leaky_relu(gc, x, 0.1f, pctx->convs.on_cpu);
-            y1 = pctx->convs.conv1d(gc, y1, rb.conv0_w, rb.conv0_b, pad0, d0);
-            y1 = ggml_add(gc, y1, x); // residual after conv0
-
-            ggml_tensor* xr = core_cpu_leaky_relu::leaky_relu(gc, y1, 0.1f, pctx->convs.on_cpu);
-            xr = pctx->convs.conv1d(gc, xr, rb.conv1_w, rb.conv1_b, pad1, d1);
-            xr = ggml_add(gc, xr, y1); // residual after conv1
+            ggml_tensor* xr = x;
+            for (const auto& st : rb.steps) {
+                ggml_tensor* y = core_cpu_leaky_relu::leaky_relu(gc, xr, 0.1f, pctx->convs.on_cpu);
+                y = pctx->convs.conv1d(gc, y, st.conv1_w, st.conv1_b, (rk - 1) * st.dilation / 2, st.dilation);
+                if (st.conv2_w) {
+                    y = core_cpu_leaky_relu::leaky_relu(gc, y, 0.1f, pctx->convs.on_cpu);
+                    y = pctx->convs.conv1d(gc, y, st.conv2_w, st.conv2_b, (rk - 1) / 2, 1);
+                }
+                xr = ggml_add(gc, y, xr);
+            }
 
             if (sum_rb == nullptr) {
                 sum_rb = xr;
@@ -1877,6 +1806,8 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
     // Set input
     ggml_backend_tensor_set(x_input, z.data(), 0, z.size() * sizeof(float));
+    if (speaker_input)
+        ggml_backend_tensor_set(speaker_input, speaker.data(), 0, speaker.size() * sizeof(float));
 
     core_sched_prof::compute(mg.sched, gf, "piper vocoder");
 
@@ -1905,10 +1836,13 @@ static bool hifigan_decode(piper_tts_context* pctx,
 
 // ── Weight loading ─────────────────────────────────────────────────
 
+static thread_local int tl_missing_tensors = 0; // in the file that this thread loads
+
 static ggml_tensor* require_tensor(const std::map<std::string, ggml_tensor*>& tensors, const std::string& name) {
     auto it = tensors.find(name);
     if (it == tensors.end()) {
-        fprintf(stderr, "piper_tts: missing tensor '%s'\n", name.c_str());
+        if (tl_missing_tensors++ < 5)
+            fprintf(stderr, "piper_tts: missing tensor '%s'\n", name.c_str());
         return nullptr;
     }
     return it->second;
@@ -1948,6 +1882,7 @@ static bool load_dds_conv(const std::map<std::string, ggml_tensor*>& tensors, co
 static bool load_weights(piper_tts_context* ctx, const char* path) {
     auto& hp = ctx->hp;
     auto& w = ctx->w;
+    tl_missing_tensors = 0;
 
     // Pass 1: metadata
     gguf_context* meta = core_gguf::open_metadata(path);
@@ -1968,6 +1903,9 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
         core_gguf::kv_u32(meta, "piper.upsample_initial_channel", hp.upsample_initial_channel);
     hp.num_symbols = core_gguf::kv_u32(meta, "piper.num_symbols", hp.num_symbols);
     hp.num_speakers = core_gguf::kv_u32(meta, "piper.num_speakers", hp.num_speakers);
+    hp.speaker_names = core_gguf::kv_str_array(meta, "piper.speaker_names");
+    if (hp.speaker_names.size() != hp.num_speakers)
+        hp.speaker_names.clear();
     hp.sample_rate = core_gguf::kv_u32(meta, "piper.sample_rate", hp.sample_rate);
     hp.n_sdp_flows = core_gguf::kv_u32(meta, "piper.n_sdp_flows", hp.n_sdp_flows);
     hp.sdp_num_bins = core_gguf::kv_u32(meta, "piper.sdp_num_bins", hp.sdp_num_bins);
@@ -1988,20 +1926,6 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
         hp.upsample_rates[i] = core_gguf::kv_u32(meta, key, 8);
         snprintf(key, sizeof(key), "piper.upsample_kernel.%u", i);
         hp.upsample_kernels[i] = core_gguf::kv_u32(meta, key, 16);
-    }
-
-    // Read resblock kernels
-    hp.resblock_kernels.clear();
-    for (int i = 0; i < 10; i++) {
-        char key[64];
-        snprintf(key, sizeof(key), "piper.resblock_kernel.%d", i);
-        uint32_t k = core_gguf::kv_u32(meta, key, 0);
-        if (k == 0)
-            break;
-        hp.resblock_kernels.push_back(k);
-    }
-    if (hp.resblock_kernels.empty()) {
-        hp.resblock_kernels = {3, 5, 7}; // default
     }
 
     core_gguf::free_metadata(meta);
@@ -2066,6 +1990,9 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
     w.dp_proj_b = require_tensor(tensors, "dp.proj.bias");
     w.dp_flow0_m = require_tensor(tensors, "dp.flows.0.m");
     w.dp_flow0_logs = try_tensor(tensors, "dp.flows.0.logs");
+    if (!w.dp_flow0_logs)
+        fprintf(stderr, "piper_tts: this file lacks a scale of the durations and speaks at a wrong speed; convert the "
+                        "voice again with models/convert-piper-to-gguf.py\n");
 
     // SDP main DDSConv
     load_dds_conv(tensors, "dp.convs.convs_sep", hp.n_sdp_main_dds_layers, w.dp_convs);
@@ -2110,6 +2037,12 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
         fb.post_w = require_tensor(tensors, p + ".post.weight");
         fb.post_b = require_tensor(tensors, p + ".post.bias");
 
+        fb.cond_w = fb.cond_b = nullptr;
+        if (hp.num_speakers > 1) {
+            fb.cond_w = require_tensor(tensors, p + ".enc.cond_layer.weight");
+            fb.cond_b = require_tensor(tensors, p + ".enc.cond_layer.bias");
+        }
+
         fb.wn.resize(hp.n_wn_layers);
         for (uint32_t wi = 0; wi < hp.n_wn_layers; wi++) {
             auto& wn = fb.wn[wi];
@@ -2119,6 +2052,16 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
             wn.res_w = require_tensor(tensors, ep + ".res_skip_layers." + std::to_string(wi) + ".weight");
             wn.res_b = require_tensor(tensors, ep + ".res_skip_layers." + std::to_string(wi) + ".bias");
         }
+    }
+
+    // ── Speakers ──
+    w.spk_emb = w.dp_cond_w = w.dp_cond_b = w.dec_cond_w = w.dec_cond_b = nullptr;
+    if (hp.num_speakers > 1) {
+        w.spk_emb = require_tensor(tensors, "emb_g.weight");
+        w.dp_cond_w = require_tensor(tensors, "dp.cond.weight");
+        w.dp_cond_b = require_tensor(tensors, "dp.cond.bias");
+        w.dec_cond_w = require_tensor(tensors, "dec.cond.weight");
+        w.dec_cond_b = require_tensor(tensors, "dec.cond.bias");
     }
 
     // ── HiFi-GAN Decoder ──
@@ -2133,16 +2076,45 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
         w.dec_ups[i].b = require_tensor(tensors, p + ".bias");
     }
 
-    int n_resblocks = (int)hp.n_upsample_stages * (int)hp.resblock_kernels.size();
+    // Kind, number and kernels of the residual blocks as the weights say: older files of high-quality voices have no
+    // `piper.resblock_kernel.*`.
+    const bool two_convs = tensors.count("dec.resblocks.0.convs1.0.weight") != 0;
+    const std::string first = two_convs ? ".convs1." : ".convs.";
+    int n_resblocks = 0;
+    while (tensors.count("dec.resblocks." + std::to_string(n_resblocks) + first + "0.weight"))
+        n_resblocks++;
+    if (n_resblocks == 0 || hp.n_upsample_stages == 0 || n_resblocks % (int)hp.n_upsample_stages != 0) {
+        fprintf(stderr, "piper_tts: %d residual blocks for %u upsampling stages\n", n_resblocks, hp.n_upsample_stages);
+        return false;
+    }
+    hp.resblock_kernels.clear();
     w.dec_resblocks.resize(n_resblocks);
     for (int i = 0; i < n_resblocks; i++) {
-        std::string p = "dec.resblocks." + std::to_string(i);
-        w.dec_resblocks[i].conv0_w = require_tensor(tensors, p + ".convs.0.weight");
-        w.dec_resblocks[i].conv0_b = require_tensor(tensors, p + ".convs.0.bias");
-        w.dec_resblocks[i].conv1_w = require_tensor(tensors, p + ".convs.1.weight");
-        w.dec_resblocks[i].conv1_b = require_tensor(tensors, p + ".convs.1.bias");
+        const std::string p = "dec.resblocks." + std::to_string(i);
+        for (int j = 0; j < (two_convs ? 3 : 2); j++) {
+            const std::string n = std::to_string(j);
+            piper_resblock::step st = {};
+            st.conv1_w = require_tensor(tensors, p + first + n + ".weight");
+            st.conv1_b = require_tensor(tensors, p + first + n + ".bias");
+            if (two_convs) {
+                st.conv2_w = require_tensor(tensors, p + ".convs2." + n + ".weight");
+                st.conv2_b = require_tensor(tensors, p + ".convs2." + n + ".bias");
+            }
+            w.dec_resblocks[i].steps.push_back(st);
+        }
+        const int k = (int)w.dec_resblocks[i].steps[0].conv1_w->ne[0];
+        if (i < n_resblocks / (int)hp.n_upsample_stages)
+            hp.resblock_kernels.push_back((uint32_t)k);
+        // Dilations of piper's configurations: 1, 3, 5 with two convolutions, else 1, 2 / 2, 6 / 3, 12 for kernels 3 / 5 / 7
+        const int d = (k - 1) / 2;
+        for (int j = 0; j < (int)w.dec_resblocks[i].steps.size(); j++)
+            w.dec_resblocks[i].steps[j].dilation = two_convs ? 2 * j + 1 : j == 0 ? d : d * (d + 1);
     }
 
+    if (tl_missing_tensors > 0) {
+        fprintf(stderr, "piper_tts: %d tensors are missing, this file cannot speak\n", tl_missing_tensors);
+        return false;
+    }
     return true;
 }
 
@@ -2306,6 +2278,11 @@ int piper_tts_synthesize_phonemes(struct piper_tts_context* ctx, const char* ipa
                                   int* sample_rate_out) {
     if (!ctx || !ipa_phonemes || !pcm_out)
         return 0;
+    if (ctx->w.spk_emb && (ctx->speaker_id < 0 || ctx->speaker_id >= (int)ctx->w.spk_emb->ne[1])) {
+        fprintf(stderr, "piper_tts: no speaker %d, this voice has 0 to %d\n", ctx->speaker_id,
+                (int)ctx->w.spk_emb->ne[1] - 1);
+        return 0;
+    }
 
     // Set module-level context for read_tensor_f32 cache lookup.
     g_piper_ctx = ctx;
@@ -2464,6 +2441,24 @@ int piper_tts_sample_rate(const struct piper_tts_context* ctx) {
 
 int piper_tts_num_speakers(const struct piper_tts_context* ctx) {
     return ctx ? (int)ctx->hp.num_speakers : 1;
+}
+
+const char* piper_tts_get_speaker_name(const struct piper_tts_context* ctx, int speaker_id) {
+    if (!ctx || speaker_id < 0 || speaker_id >= (int)ctx->hp.speaker_names.size())
+        return nullptr;
+    return ctx->hp.speaker_names[speaker_id].c_str();
+}
+
+int piper_tts_set_speaker_by_name(struct piper_tts_context* ctx, const char* name) {
+    if (!ctx || !name)
+        return -2;
+    for (size_t i = 0; i < ctx->hp.speaker_names.size(); i++) {
+        if (ctx->hp.speaker_names[i] == name) {
+            ctx->speaker_id = (int)i;
+            return 0;
+        }
+    }
+    return -2;
 }
 
 const char* piper_tts_espeak_voice(const struct piper_tts_context* ctx) {

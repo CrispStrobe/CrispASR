@@ -41,18 +41,13 @@ inline const char* crispasr_vad_model_keywords() {
     return "auto, silero, silero-v6.3, silero-v6.2, firered, marblenet, euphon, silero+euphon, webrtc, whisper-vad";
 }
 
-// Returns true if the resolved VAD model is a FireRedVAD model (not Silero).
-// The whisper backend needs this to avoid passing FireRed GGUF to whisper's
-// Silero-only VAD loader.
-bool crispasr_vad_is_firered(const whisper_params& p);
+// Returns true if the VAD the user picked is Silero, or none was picked. It is
+// the only one the legacy whisper path can run, so cli.cpp sends runs with any
+// other through the dispatch.
+bool crispasr_vad_is_silero(const whisper_params& p);
 
-// Returns true if the user picked Euphon VAD-R, by keyword or path. The legacy
-// whisper path cannot run it, so cli.cpp sends such runs through the dispatch.
+// Returns true if the user picked Euphon VAD-R, by keyword or path.
 bool crispasr_vad_is_euphon(const whisper_params& p);
-
-// Returns true if the user selected WebRTC VAD (no model file, pure algorithmic).
-// Like FireRed, this cannot be passed to whisper's internal Silero VAD loader.
-bool crispasr_vad_is_webrtc(const whisper_params& p);
 
 // Build the list of audio slices for a CLI invocation.
 //

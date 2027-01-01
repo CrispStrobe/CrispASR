@@ -824,7 +824,13 @@ int AacDecoder::decode_frame(const uint8_t* data, int len, float* pcm,
         } else if (id == 6) {  // FIL (fill) - skip
             int cnt = static_cast<int>(br.get(4));
             if (cnt == 15) cnt += static_cast<int>(br.get(8)) - 1;
-            for (int i = 0; i < cnt; i++) br.get(8);
+            // Reject explicit SBR and SBR+CRC rather than silently playing
+            // an HE-AAC stream at the core rate. No extension decoding.
+            if (cnt > 0) {
+                unsigned type = br.get(8) >> 4;
+                if (type == 13 || type == 14) return -2;
+                for (int i = 1; i < cnt; i++) br.get(8);
+            }
         } else {
             // LFE(3)/DSE(4)/PCE(5)/CCE(2): not emitted by glint.
             return -2;

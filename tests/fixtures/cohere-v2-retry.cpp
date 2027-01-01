@@ -12,6 +12,8 @@
 #include "core/beam_decode.h"
 #include "core/utf8.h"
 
+constexpr const char* kTag = "cohere_v2";
+
 struct tensor {
     int64_t ne[4] = {1, 64, 1, 1};
 };
@@ -38,6 +40,7 @@ struct cohere_v2_context {
         tensor* kv_k = nullptr;
     } bt;
     int fail_at = 2, failures = 0, calls = 0;
+    bool loop = false;
 };
 
 struct decode_scratch {
@@ -76,6 +79,12 @@ static bool controlled_decoder(cohere_v2_context* c, int n_past, size_t count, s
     for (size_t row = 0; row < count; ++row) {
         for (int tok = 0; tok < v; ++tok)
             logits[row * v + tok] = 5.f - tok;
+        if (c->loop) {
+            // Five distinct seeds, then only token 0. All five loop by step 33.
+            if (n_past)
+                logits[row * v] = 100.f;
+            continue;
+        }
         // Prefill cannot finish. The next step puts EOS in the top five,
         // leaving a nonempty finished hypothesis while other beams continue.
         logits[row * v + c->m.hp.eos] = n_past == 0 ? -100.f : (n_past >= 4 ? 20.f : 4.5f);
@@ -105,22 +114,32 @@ int main(int argc, char** argv) {
     require(argc == 3, "expected beam route and failure stage");
     const std::string route = argv[1], stage = argv[2];
     require(route == "batched" || route == "snapshot", "unknown beam route");
-    require(stage == "prefill" || stage == "first" || stage == "late" || stage == "success", "unknown stage");
+    require(stage == "prefill" || stage == "first" || stage == "late" || stage == "success" ||
+                stage == "loop" || stage == "aborted", "unknown stage");
     cohere_v2_context c;
     c.batch_beam = route == "batched";
     c.fail_at = stage == "prefill" ? 0 : stage == "first" ? 1 : stage == "late" ? 2 : 100;
-    std::vector<int32_t> ids(32, 0);
+    c.loop = stage == "loop";
+    if (c.loop)
+        c.params.max_new_tokens = 60;
+    int stopped = stage == "aborted" ? 33 : 0;
+    std::vector<int32_t> ids(stopped ? 0 : 32, 0);
     std::vector<float> lp(ids.size());
     for (size_t i = 0; i < lp.size(); ++i)
         lp[i] = -.1f - (float)i * .01f;
     const auto original_ids = ids;
     const auto original_lp = lp;
     const auto original_text = detok(c.m, ids);
-    const bool recovered = retry_repetitive_decode(&c, nullptr, 1, {1}, ids, lp);
+    const bool recovered = retry_repetitive_decode(&c, nullptr, 1, {1}, ids, lp, &stopped);
     std::printf("route=%s stage=%s failed_expansions=%d decoder_calls=%d retry_accepted=%d output_tokens=%zu\n",
                 route.c_str(), stage.c_str(), c.failures, c.calls, recovered, ids.size());
     require(c.params.beam_size == 1, "retry did not restore requested beam size");
-    if (stage == "success") {
+    if (c.loop) {
+        require(!recovered && !c.failures && !stopped, "looping retry changed the original status");
+        require(ids == original_ids && lp == original_lp, "looping retry replaced the original");
+        require(c.calls == (c.batch_beam ? 33 : 1 + 32 * 5), "unexpected expansion after a loop");
+    } else if (stage == "success" || stage == "aborted") {
+        require(!stopped, "successful retry left the result marked incomplete");
         require(c.failures == 0 && recovered, "successful retry was rejected");
         require(ids == std::vector<int32_t>(4, 0) && detok(c.m, ids) == "aaaa", "unexpected successful output");
         require(lp.size() == ids.size(), "successful retry lost token probabilities");

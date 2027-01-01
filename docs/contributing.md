@@ -120,7 +120,7 @@ does nothing — this was #292, found in **10 backends at once**. Instead:
   explicitly**:
   `yourmodel_set_max_new_tokens(ctx_, p.max_new_tokens_explicit ? p.max_new_tokens : 0);`
   The `max_new_tokens_explicit` flag exists precisely so the CLI's global 512
-  default never SHRINKS a backend whose own default is higher (diarize is 1024).
+  default never SHRINKS a backend whose own default is higher (diarize follows the length of the recording).
   Pass `<= 0` to keep the backend default.
 - forward it on the session path too (`src/crispasr_c_api.cpp`, next to where the
   backend's other setters are called): `yourmodel_set_max_new_tokens(s->yourmodel_ctx, s->max_new_tokens);`

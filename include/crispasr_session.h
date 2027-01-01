@@ -353,6 +353,11 @@ CRISPASR_SESSION_API int crispasr_enhance_audio_rnnoise(const float* in_pcm, int
 CRISPASR_SESSION_API int crispasr_text_detect_language(const char* text, const char* model_path, int32_t n_threads,
                                                        char* out_label_buf, int32_t out_label_cap,
                                                        float* out_confidence);
+// Nemotron Original CPU reference GGUF is selected by architecture and
+// requires CRISPASR_NEMOTRON_FA_TOKENIZER=ON. Explicit ASCII-whitespace
+// units are preserved (presegment CJK); mono 16 kHz, 0.01–120 s.
+// Word times use the existing bounded centisecond ABI. The Hybrid companion
+// and intervals that cannot be represented on this grid return null.
 CRISPASR_SESSION_API crispasr_align_result* crispasr_align_words_abi(const char* aligner_model, const char* transcript,
                                                                      const float* samples, int32_t n_samples,
                                                                      int64_t t_offset_cs, int32_t n_threads);

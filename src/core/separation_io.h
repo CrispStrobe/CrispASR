@@ -14,10 +14,12 @@
 
 #pragma once
 
+#include "crispasr_wav_format.h"
 #include "crispasr_wav_writer.h" // crispasr_make_wav_int16_interleaved
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -88,11 +90,30 @@ inline bool crispasr_stem_selected(const std::string& selection_csv, const std::
     return false;
 }
 
-// Serialize stem `s` of a result to a WAV blob (interleaved int16 PCM, no
-// AI-provenance tag — see crispasr_make_wav_int16_interleaved). Returns empty
-// on an out-of-range index.
-inline std::string crispasr_stem_to_wav(const crispasr_separation_view& v, int s) {
-    if (s < 0 || s >= v.n_sources || !v.sources || !v.sources[s])
+// Serialize stem `s` in the requested sample format. PCM16 keeps the existing
+// serializer (and exact output); PCM24 and IEEE float32 use the shared WAV
+// format encoder. These stems are user audio, so like the PCM16 writer they
+// carry no AI-provenance metadata. Invalid or empty views return an empty blob.
+inline std::string crispasr_stem_to_wav(const crispasr_separation_view& v, int s, core_wav_fmt::WavSampleFormat fmt) {
+    if (s < 0 || s >= v.n_sources || !v.sources || !v.sources[s] || v.n_frames <= 0 || v.sample_rate <= 0 ||
+        v.n_channels <= 0 || v.n_channels > std::numeric_limits<uint16_t>::max())
         return {};
-    return crispasr_make_wav_int16_interleaved(v.sources[s], v.n_frames, v.n_channels, v.sample_rate);
+    // Validate before narrowing signed dimensions or entering the legacy PCM16
+    // writer, whose header fields are also limited by the RIFF format.
+    const uint32_t frame_bytes = (uint32_t)v.n_channels * (core_wav_fmt::wav_bits_per_sample(fmt) / 8);
+    if (frame_bytes > std::numeric_limits<uint16_t>::max() ||
+        (uint32_t)v.sample_rate > std::numeric_limits<uint32_t>::max() / frame_bytes ||
+        core_wav_fmt::estimate_wav_bytes((uint64_t)v.n_frames, (uint16_t)v.n_channels, fmt) > 0xFFFFFFFFull)
+        return {};
+    if (fmt == core_wav_fmt::WavSampleFormat::Pcm16)
+        return crispasr_make_wav_int16_interleaved(v.sources[s], v.n_frames, v.n_channels, v.sample_rate);
+    const auto bytes = core_wav_fmt::encode_wav_bytes(v.sources[s], (size_t)v.n_frames, (uint32_t)v.sample_rate,
+                                                      (uint16_t)v.n_channels, fmt);
+    return std::string(bytes.begin(), bytes.end());
+}
+
+// Default stem output remains byte-identical to the legacy PCM16 serializer
+// for valid views, with the same validation as the explicit-format overload.
+inline std::string crispasr_stem_to_wav(const crispasr_separation_view& v, int s) {
+    return crispasr_stem_to_wav(v, s, core_wav_fmt::WavSampleFormat::Pcm16);
 }

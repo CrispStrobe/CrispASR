@@ -24,6 +24,7 @@
 #include <functional>
 #include <vector>
 
+#include "core/g2p_sentence_forms.h"
 #include "core/g2p_ctxwords.h"
 #include "core/num2words_en.h"
 #include "core/g2p_alnum.h"
@@ -995,6 +996,8 @@ struct style {
     bool emit_punctuation = false;
     // Keep a hyphenated compound as one word.
     bool join_hyphenated = false;
+    // Read frequent words as espeak-ng does inside a sentence, see core/g2p_sentence_forms.h.
+    bool sentence_forms = false;
 };
 
 // What Kokoro needs: misaki's own conventions, whichever dictionary fed it.
@@ -1036,8 +1039,7 @@ struct context {
     // #316 follow-up: carry punctuation through into the phoneme string.
     // Kokoro's vocabulary contains `,.;:!?…—"«»“”` and misaki emits them, so
     // dropping them takes every pause out of a paragraph and delivers it in one
-    // breath. Off by default: piper's phoneme inventory is espeak's, and that
-    // consumer has never been fed punctuation.
+    // breath. Off by default, the caller sets it.
     bool emit_punctuation = false;
 
     // #316 follow-up: treat a hyphenated compound as one word (see
@@ -1663,6 +1665,13 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text, cons
                 parts[i] = core_g2p_ctxwords::apply_caps_stress(words[i], parts[i]);
             }
         }
+    }
+    if (st.sentence_forms) {
+        std::vector<std::string> lower = words;
+        for (auto& w : lower)
+            for (auto& c : w)
+                c = (char)tolower((unsigned char)c);
+        core_g2p_sentence::apply(core_g2p_sentence::en(), lower, is_punct, parts);
     }
     // Reassemble. misaki emits `''.join(phonemes + whitespace)`, so a mark sits
     // flush against the word it follows and the space that separated the words
