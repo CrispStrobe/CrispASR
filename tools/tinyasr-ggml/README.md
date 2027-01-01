@@ -137,6 +137,29 @@ These results isolate a precision difference on two short samples. Both
 clips use language slot zero. They do not establish full native recognition,
 nonzero language selection, a shipping quantization policy or GPU parity.
 
+### WAV input and convolution weight precision
+
+Kaggle CPU version 2 reused the pinned two clips and checked 88 stage
+comparisons. All stages were finite and shape-matched. The [receipt](cpu-frontends-20270101.json)
+includes the packed and F32 reference arms, along with the exact weight and
+tensor digests. The table compares each native arm with the F32 reference.
+
+| Pack | Native WAV fbank min cosine | WAV arm encoder input | F16 weight arm weakest stage | F16 weight arm encoder input |
+|---|---:|---:|---|---:|
+| English | 0.99999946 | 0.99999982 | `conv1` 0.99981147 | 0.99999923 |
+| Korean | 1.0 | 1.0 | `conv2` 0.99757695 | 0.99999976 |
+
+The Korean F32-weight `conv2` control was 0.99999338. Keep the three
+Korean subsampling kernels in F32 while checking the weight roundtrip one
+kernel at a time. The depthwise kernel is applied after `conv2`. This
+grouped arm gives no decision on any individual kernel or integer format.
+It also gives no decoded-text comparison for the independently built graph.
+
+The first-layer Rust precision comparison independently held each input
+byte-identical. Packed versus F32-layer output minimum cosine was 0.99992630
+for English and 0.99996864 for Korean. These comparisons are references for
+the native first-layer graph.
+
 ## Optional first-layer trace
 
 Build `tinyasr-zipformer-layer0-diff` to compare the native full-context
