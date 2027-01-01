@@ -132,6 +132,30 @@ class Trace(unittest.TestCase):
                 self.assertNotIn("l0_pos_t", data)
                 self.assertNotIn("layer0", REFERENCE["DEFAULT_STAGES"])
 
+    def test_encoder_precision_scope(self):
+        expand = REFERENCE["_expanded_prefixes"]
+        self.assertEqual(expand("packed", "packed", "packed"), [])
+        self.assertEqual(expand("packed", "f32", "packed"), ["encoder.encoders.0.layers.0."])
+        self.assertEqual(expand("f32", "packed", "packed"), ["encoder_embed."])
+        prefixes = tuple(expand("packed", "packed", "f32"))
+        for name in ("encoder.encoders.0.layers.0.norm.bias", "encoder.encoders.5.encoder.layers.1.norm.bias",
+                     "encoder.downsample_output.bias"):
+            self.assertTrue(name.startswith(prefixes))
+        for name in ("encoder_embed.out.weight", "lang_embed.weight", "decoder.embed.weight", "joiner.enc.weight"):
+            self.assertFalse(name.startswith(prefixes))
+        for options in (("packed", "packed", "f16"), ("f32", "packed", "f32"), ("packed", "f32", "f32")):
+            with self.assertRaisesRegex(ValueError, "ENCODER"):
+                expand(*options)
+
+    def test_encoder_only_without_transcript(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name in ("encoder_input", "encoder_layer_0", "encoder_layer_1", "encoder_output"):
+                (work / f"{name}.bin").write_bytes(struct.pack("<Qff", 1, 0.125, -0.5))
+            result = REFERENCE["read_trace"](work, np.zeros(80),
+                                             {"encoder_input", "encoder_layers", "encoder_output"})
+            self.assertEqual(list(result), ["encoder_input", "encoder_layer_0", "encoder_layer_1", "encoder_output"])
+
     def test_unpinned_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

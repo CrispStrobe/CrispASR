@@ -92,8 +92,26 @@ _LAYER0_HOOKS = {
 }
 
 
+def _expanded_prefixes(frontend: str, layer0: str, encoder: str) -> list[str]:
+    """The encoder-wide control keeps the packed frontend and language input fixed."""
+    if encoder == "f32" and (frontend != "packed" or layer0 != "packed"):
+        raise ValueError("TINYASR_REFERENCE_ENCODER=f32 requires default frontend and layer0 controls")
+    prefixes = []
+    for mode, option, prefix in [
+        (frontend, "FRONTEND", "encoder_embed."),
+        (layer0, "LAYER0", "encoder.encoders.0.layers.0."),
+        (encoder, "ENCODER", "encoder."),
+    ]:
+        if mode == "f32":
+            prefixes.append(prefix)
+        elif mode != "packed":
+            raise ValueError(f"TINYASR_REFERENCE_{option} must be packed or f32")
+    return prefixes
+
+
 def prepare_source(source: Path, work: Path, frontend: str = "packed", *,
-                   layer0: bool = False, layer0_precision: str = "packed") -> Path:
+                   layer0: bool = False, layer0_precision: str = "packed",
+                   encoder: str = "packed") -> Path:
     """Hash and compile exactly the same bytes, even for an exported source tree."""
     digest = hashlib.sha256()
     for path in sorted((source / "src").rglob("*.rs")):
@@ -115,17 +133,7 @@ def prepare_source(source: Path, work: Path, frontend: str = "packed", *,
                 raise ValueError(f"{name}: ambiguous or missing hook for {hook}")
             code = code.replace(after, f"{after}\n        crate::{hook}")
         path.write_text(code, encoding="utf-8")
-    # Select the two precision controls independently. In particular a
-    # layer0-only run leaves the incoming activation byte-for-byte unchanged.
-    conditions = []
-    for mode, option, prefix in [
-        (frontend, "FRONTEND", "encoder_embed."),
-        (layer0_precision, "LAYER0", "encoder.encoders.0.layers.0."),
-    ]:
-        if mode == "f32":
-            conditions.append(f'k.starts_with("{prefix}")')
-        elif mode != "packed":
-            raise ValueError(f"TINYASR_REFERENCE_{option} must be packed or f32")
+    conditions = [f'k.starts_with("{p}")' for p in _expanded_prefixes(frontend, layer0_precision, encoder)]
     if conditions:
         path = work / "src/model.rs"
         code = path.read_text(encoding="utf-8")
@@ -175,7 +183,6 @@ def read_trace(work: Path, audio: np.ndarray, stages: set[str]) -> dict:
         scores = traces["l0_attention"]
         traces["l0_attention"] = scores.reshape(scores.shape[0], t, t)
     traces["raw_audio"] = audio.copy()
-    traces["generated_text"] = (work / "transcript.txt").read_text(encoding="utf-8")
     names = set(stages)
     if "layer0" in names:
         names.remove("layer0")
@@ -187,6 +194,8 @@ def read_trace(work: Path, audio: np.ndarray, stages: set[str]) -> dict:
         names.remove("encoder_layers")
         names.add("encoder_layer_0")
         names.update(k for k in traces if k.startswith("encoder_layer_"))
+    if "generated_text" in names:
+        traces["generated_text"] = (work / "transcript.txt").read_text(encoding="utf-8")
     missing = names - traces.keys()
     if missing:
         raise ValueError(f"missing TinyASR stages: {sorted(missing)}")
@@ -198,15 +207,19 @@ def dump(model_dir: Path, audio: np.ndarray, stages: set[str], **_kwargs) -> dic
     lang = os.environ["TINYASR_LANGUAGE"]
     frontend = os.environ.get("TINYASR_REFERENCE_FRONTEND", "packed")
     precision = os.environ.get("TINYASR_REFERENCE_LAYER0", "packed")
+    encoder = os.environ.get("TINYASR_REFERENCE_ENCODER", "packed")
     layer0 = "layer0" in stages or any(k.startswith("l0_") for k in stages)
     with tempfile.TemporaryDirectory(prefix="tinyasr-") as directory:
         work = Path(directory).resolve()
-        main = prepare_source(source, work, frontend, layer0=layer0, layer0_precision=precision)
+        main = prepare_source(source, work, frontend, layer0=layer0, layer0_precision=precision, encoder=encoder)
         binary = work / ("trace.exe" if os.name == "nt" else "trace")
         subprocess.run([os.environ.get("RUSTC", "rustc"), "--edition=2024", "--cfg", 'feature="std"', "-O",
                         *shlex.split(os.environ.get("RUSTFLAGS", "")), str(main), "-o", str(binary)], check=True)
         audio.astype("<f4").tofile(work / "pcm.f32")
-        subprocess.run([str(binary), str(model_dir.resolve()), lang], cwd=work, check=True)
+        args = [str(binary), str(model_dir.resolve()), lang]
+        if stages.isdisjoint({"generated_text", "layer0"}):
+            args.append("--encoder-only")
+        subprocess.run(args, cwd=work, check=True)
         result = read_trace(work, audio, stages)
     digest = hashlib.sha256()
     with model_dir.open("rb") as pack:
@@ -214,8 +227,10 @@ def dump(model_dir: Path, audio: np.ndarray, stages: set[str], **_kwargs) -> dic
             digest.update(chunk)
     result["tinyasr_source_sha256"] = digest.hexdigest()
     result["tinyasr_frontend"] = frontend
+    if encoder == "f32":
+        result["tinyasr_encoder"] = encoder
     if layer0 or precision != "packed":
-        result["tinyasr_layer0"] = precision
+        result["tinyasr_layer0"] = "f32" if encoder == "f32" else precision
     result["tinyasr_revision"] = REVISION
     result["tinyasr_language"] = lang
     return result

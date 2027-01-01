@@ -17,3 +17,5 @@ add_executable(tinyasr-frontend-diff frontend.cpp "${ROOT}/src/core/kaldi_fbank.
 target_link_libraries(tinyasr-frontend-diff PRIVATE tinyasr-diff-common)
 add_executable(tinyasr-zipformer-layer0-diff zipformer-layer0.cpp)
 target_link_libraries(tinyasr-zipformer-layer0-diff PRIVATE tinyasr-diff-common)
+add_executable(tinyasr-zipformer-encoder-diff zipformer-encoder.cpp)
+target_link_libraries(tinyasr-zipformer-encoder-diff PRIVATE tinyasr-diff-common)
