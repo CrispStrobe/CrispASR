@@ -1972,6 +1972,7 @@ target_link_libraries(test-align-only PRIVATE
 )
 catch_discover_tests(test-align-only
     TEST_SPEC "[unit][align]"
+    TEST_LIST test-align-only_UNIT_TESTS
     PROPERTIES
         LABELS unit
         SKIP_RETURN_CODE 4
@@ -1979,6 +1980,7 @@ catch_discover_tests(test-align-only
 )
 catch_discover_tests(test-align-only
     TEST_SPEC "[live][align]"
+    TEST_LIST test-align-only_LIVE_TESTS
     PROPERTIES
         LABELS live
         SKIP_RETURN_CODE 4
@@ -8640,6 +8642,9 @@ if(Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s tests -p test_tinyasr_decoder_trace.py -v)
     set_tests_properties(tinyasr-decoder-trace-controls PROPERTIES
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME tinyasr-benchmark-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_bench.py -v)
+    set_tests_properties(tinyasr-benchmark-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)

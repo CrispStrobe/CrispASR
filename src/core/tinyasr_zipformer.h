@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/tinyasr_frontend.h"
+#include "core/tinyasr_depthwise.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,7 +56,8 @@ struct ZipformerLayerShape {
 // at the stack's resolution. No streaming cache or mask is used.
 inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* input, ggml_tensor* pe,
                                              const FindWeight& find, const std::string& prefix,
-                                             const ZipformerLayerShape& shape) {
+                                             const ZipformerLayerShape& shape,
+                                             DepthwiseKernel depthwise = DepthwiseKernel::taps) {
     const auto [width, heads, query, position, value, kernel, position_width] = shape;
     if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
         position > 1024 || value < 1 || value > 1024 || kernel < 1 || kernel > 255 || kernel % 2 == 0 ||
@@ -133,15 +135,9 @@ inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* i
                 ggml_nelements(w) != count * width ||
                 !((w->ne[1] == width && w->ne[2] == 1) || (w->ne[1] == 1 && w->ne[2] == width)) || w->ne[3] != 1)
                 throw std::invalid_argument("invalid TinyASR depthwise kernel " + key);
-            auto* taps = ggml_cont(graph, ggml_transpose(graph, ggml_reshape_2d(graph, w, count, width)));
             auto* padded = ggml_pad_ext(graph, gated, 0, 0, pad, right, 0, 0, 0, 0);
-            auto* acc = ggml_repeat(graph, weight(key + ".bias", {width, 1, 1, 1}), gated);
-            for (int tap = 0; tap < count; ++tap) {
-                auto* gain = ggml_view_1d(graph, taps, width, tap * taps->nb[1]);
-                auto* samples = ggml_view_2d(graph, padded, width, frames, padded->nb[1], tap * padded->nb[1]);
-                acc = ggml_add(graph, acc, ggml_mul(graph, samples, gain));
-            }
-            return acc;
+            auto* bias = weight(key + ".bias", {width, 1, 1, 1});
+            return depthwise_valid(graph, padded, ggml_reshape_2d(graph, w, count, width), bias, depthwise);
         };
         auto* causal = convolve("causal_conv", pad + 1, 0);
         auto* chunk = convolve("chunkwise_conv", kernel, pad);
