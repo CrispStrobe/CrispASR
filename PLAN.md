@@ -88,6 +88,12 @@
 - The legacy Whisper `-ojf` writer now shares the #475 UTF-8 carry logic.
   The reported split of 串 passes the model-free JSON tests. Token IDs and
   timings remain on their original entries. No inference run.
+- The model-free legacy fixture invokes the production writer with token IDs
+  940 and 110 and checks strict UTF-8/JSON decoding, the reconstructed Japanese
+  text, and original token timing and scores. The pre-fix writer at `a2deee449`
+  fails both fixture methods with `UnicodeDecodeError`. Both methods pass on
+  the repaired writer. All four entries pass in the focused CTest project,
+  including the three existing Catch2 cases (20 assertions).
 
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 
