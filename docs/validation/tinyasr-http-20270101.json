@@ -1,0 +1,55 @@
+{
+  "kaggle_cpu_version": 19,
+  "surface_commit": "518b0f0567dd7623c13e8b6096194584cba576dc",
+  "submitted_script_sha256": "070f9855197e9e19a9d6e197a1562063ca50a73522ae8a337a0dd0b007ac21ee",
+  "sse_unit_cases_passed": 5,
+  "native_capability_roster_match": true,
+  "source": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+  "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "fixtures": {
+    "en-ru-uk": {
+      "language": "en",
+      "direct_api_match": true,
+      "words": 22,
+      "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "live": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "partials": [
+        20,
+        23
+      ]
+    },
+    "ar": {
+      "language": "ar",
+      "direct_api_match": true,
+      "words": 14,
+      "transcript": "العاصفة شبه الاستوائية جيري. تغادر الحافلات المحطة الداخلية بين المناطق عبر النهر في خلال.",
+      "live": "العاصفة شبه الاستوائية جيري. تغادر الحافلات المحطة الداخلية بين المناطق عبر النهر في خلال.",
+      "partials": [
+        13,
+        14
+      ]
+    },
+    "ko": {
+      "language": "ko",
+      "direct_api_match": true,
+      "words": 15,
+      "transcript": "내일 오전에 회의 자료를 보내주세요.",
+      "live": "내일 오전에 회의 자료를 보내주세요.",
+      "partials": [
+        8,
+        8
+      ]
+    }
+  },
+  "fixtures_reused": true,
+  "surfaces": {
+    "cli": true,
+    "session": true,
+    "http": true,
+    "stream": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+    "partials": 17,
+    "http_stream_chunks": 18
+  },
+  "surface_source": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+  "surface_overlays": {}
+}

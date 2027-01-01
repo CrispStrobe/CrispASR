@@ -127,6 +127,10 @@ If `GGML_VK_VISIBLE_DEVICES=1` already exposes only that GPU, use index zero.
 The CLI leaves this filter and `CUDA_VISIBLE_DEVICES` unchanged.
 `--device` overrides the default from `CRISPASR_ARG_DEVICE`.
 
+### TinyASR packs
+
+Use `--backend tinyasr -m PACK.tzf -l CODE` with the upstream CPU provider. The CLI can also recognize the TZF header automatically. Multilingual packs require one of the model's language codes. [Provider setup and validation](validation/tinyasr-cpu.md)
+
 ### Model resolution flags
 
 | Flag | Meaning |

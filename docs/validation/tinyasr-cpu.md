@@ -1,0 +1,68 @@
+# TinyASR CPU backend
+
+CrispASR loads Telegram TinyASR's upstream C API version 10 at runtime. It reads the published uncompressed TZF packs through the same provider for both Zipformer and Zapformer. It uses TinyASR's recorded-audio decoder, live session decoder, Silero VAD and optional paragraph model. The adapter exposes the original word timings in CrispASR's centisecond units. Use a single pack language code for each recognition. A single-language pack can resolve `auto` to its language. A multilingual pack needs an explicit code.
+
+This integration uses the upstream INT4 CPU runtime. Independent GGUF conversion and device kernels, TinyLID selection, translation and a separate end-of-turn API are outside the current adapter. Host builds and users supply the runtime library and model assets. [Upstream source and API](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) · [Telegram model packs and credits](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
+
+## Build the provider and run a pack
+
+Use Rust with edition 2024 support. In a checkout of the upstream revision above:
+
+```sh
+cargo rustc --release --offline --lib --features c-api --crate-type cdylib
+```
+
+Set `CRISPASR_TINYASR_LIBRARY` to the absolute path of the resulting shared library. Depending on the target, the library is named `libtinyasr.so`, `libtinyasr.dylib` or `tinyasr.dll`. The output directory is `target/release` on native builds.
+
+```sh
+hf download TelegramMessenger/TinyASR --revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239 \
+  models/en-ru-uk.tzf.gz models/silero_vad.onnx.gz --local-dir tinyasr-assets
+gzip -dk tinyasr-assets/models/en-ru-uk.tzf.gz tinyasr-assets/models/silero_vad.onnx.gz
+crispasr --backend tinyasr -m tinyasr-assets/models/en-ru-uk.tzf -l en -f speech.wav -ojf
+```
+
+CrispASR also recognizes an uncompressed TZF pack by its header. Place the uncompressed `silero_vad.onnx` next to the pack, or set `CRISPASR_TINYASR_VAD` to its path. To enable TinyASR paragraph formatting, decompress the pinned `models/tinypar.tpar.gz` and set `CRISPASR_TINYASR_PARAGRAPHS` to the resulting file. TinyASR owns VAD and the decoder's internal chunking. Avoid adding external VAD unless the application needs a separate preprocessing step.
+
+Use `-bs N` to set beam width. The upstream default is four. The CLI prompt supplies text context to TinyASR. The model accepts mono float PCM at 16 kHz. CrispASR's CLI and HTTP audio decoder handle file input and resampling.
+
+## Session and HTTP
+
+A Session can open a TZF path through the existing automatic or explicit backend calls, transcribe PCM with a pack language and read results through the normal segment and word getters. The Session stream opens a TinyASR live decoder and publishes cumulative text with the standard stream feed and flush calls. The provider handles partial replacement and final text.
+
+Use the same model and runtime environment for `crispasr --server`. Send a pack language using the `language` form field in transcription requests, or pass a default language when the server starts. Recorded transcription goes through the same adapter as the CLI. Recorded streaming responses use the upstream live session. Normal SSE chunks append `delta`. A chunk with `"replace":true` supplies the complete revised `text`, including an empty string when the hypothesis is cleared. `[DONE]` ends the stream.
+
+## Qualification
+
+The focused CPU probe builds the upstream library from the pinned source and compares the CrispASR wrapper against direct calls to the TinyASR file API. It checks word timing bounds, live partials and final text, reset behavior and rejection of an unsupported language. The test uses three packs and the existing CrispASR English, Arabic and Korean WAV fixtures. It covers the shared runtime code separately from full CLI, Session or HTTP integration.
+
+The first offline attempt stopped before inference because the staged Rust sysroot lacked its bundled linker. The runner now calls the system C linker. The second probe required identical live partial counts after reset. TinyASR adjusts its partial cadence using measured decode time, so the final probe requires stable final text, one finish and valid partials on each run.
+
+Kaggle CPU version 15 completed the adapter probe. All three packs matched the direct upstream API for recorded transcript and word timings.
+
+| Pack | Encoder | Timed words | Nonempty live partials, first and repeated |
+|---|---|---:|---|
+| en-ru-uk | Zipformer | 22 | 20, 23 |
+| ar | Zipformer | 14 | 13, 14 |
+| ko | Zapformer | 15 | 8, 8 |
+
+Each pack produced the same live final text after reset and rejected an unavailable language. The script SHA-256 was `e442c969fce1b8dbe5a0fbb5cf64d70547a9b8c13cb46601d47a8fc57aa22095`. The two recognition modes can produce different text. These are three clips on one CPU host. [Adapter receipt](tinyasr-cpu-20261231.json)
+
+## Full CLI, Session and HTTP build
+
+Version 16 reproduced the three adapter controls and stopped at configuration. The archive included both pinned submodules, but the normal tar reader stopped before the final C2PA archive. Version 17 unpacked all sections and reached the full C++ build. C++20 returned `std::u8string` from filesystem paths and rejected its use at the C API boundary. Convert paths to explicit UTF-8 bytes before passing them to TinyASR. The repaired translation unit passes C++17 and C++20 syntax checks with deprecated calls treated as errors.
+
+The full integration worker reuses the recorded adapter evidence, builds the stock CrispASR binary and library, and runs an English pack through CLI transcription, Session transcription and streaming, and HTTP transcription with language validation. That is a separate check from the three-pack adapter probe.
+
+
+Version 18 completed a Linux CPU build of the stock CLI and shared library. With `en-ru-uk.tzf` and language `en`, the CLI and Python Session returned the direct upstream transcript. Session returned word timings and 19 live partials before the final transcript. The OpenAI-compatible HTTP endpoint returned the same recorded text and responded with HTTP 400 for an unsupported language. This run used the three-pack adapter results from version 15. The paragraph companion and execution on macOS, Windows and mobile remain to be qualified.
+
+The submitted script SHA-256 was `84fbb5d88aeaa53063056f094a83483e0385f6c18e0a6b43ecf78092b39db98d`. The [full build receipt](tinyasr-surfaces-20261231.json) pins the source archive and each overlay. All four overlay hashes matched the files at draft PR #824 head `6ce0e20c95`. The Linux build used CPU-only Release configuration with optimization disabled for bounded functional validation. [Integration PR](https://github.com/CrispStrobe/CrispASR/pull/824)
+
+
+Version 19 ran the Linux CPU build from `518b0f0567dd7623c13e8b6096194584cba576dc`
+using the pinned submodules without source overlays. The five SSE unit cases
+and native capability-roster comparison passed. The English HTTP stream
+emitted 18 chunks and a single `[DONE]`. Its reconstructed text matched the
+Session stream, which emitted 17 partials. The recorded CLI, Session and
+HTTP checks and the HTTP 400 language rejection also passed. The three-pack
+adapter evidence is reused from version 15. [Version 19 receipt](tinyasr-http-20270101.json)

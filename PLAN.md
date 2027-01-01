@@ -1,3 +1,12 @@
+### TinyASR CPU backend (2027-01-01)
+
+- PR #824 integrates TinyASR Zipformer and Zapformer using the upstream CPU provider.
+  Three packs matched the direct API. The Linux CPU build passed CLI, Session and
+  HTTP tests, including SSE reconstruction, and checked capability declarations
+  against the native roster. [Evidence](docs/validation/tinyasr-cpu.md)
+- Qualify the paragraph companion and other platforms separately. Continue the
+  independent native ggml port with the staged reference traces below.
+
 ### TinyASR native ggml frontend (2027-01-01)
 
 - The [converter and full-context references](tools/tinyasr-ggml/README.md)
