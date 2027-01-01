@@ -13,6 +13,7 @@ on:
       - codex/issue813-nemotron-hybrid-pipeline
       - codex/issue813-nemotron-original-dispatch
       - codex/issue813-nemotron-hybrid-dispatch
+      - codex/issue813-nemotron-encoder-quantization
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
@@ -41,10 +42,16 @@ on:
       - 'models/convert-nemotron-fa-hybrid-reference-to-gguf.py'
       - 'tests/test-nemotron-fa-*'
       - 'tools/ci-heavy/issue813_japanese_fixture.py'
+      - 'tools/ci-heavy/issue813_quantization_probe.py'
+      - 'examples/crispasr-quantize/main.cpp'
   workflow_dispatch:
     inputs:
       capture_original:
         description: 'Run CPU Original on the isolated hosted runner'
+        type: boolean
+        default: false
+      capture_quantization:
+        description: 'Also qualify Q8_0 and Q4_K (requires capture_original)'
         type: boolean
         default: false
 permissions:
@@ -57,6 +64,9 @@ jobs:
       OMP_NUM_THREADS: '4'
       MKL_NUM_THREADS: '4'
     steps:
+      - name: Validate manual quantization capture inputs
+        if: github.event_name == 'workflow_dispatch' && inputs.capture_quantization && !inputs.capture_original
+        run: exit 1
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -218,6 +228,7 @@ jobs:
           python tools/ci-heavy/issue813_hybrid_math_probe.py --wheel "$wheel" \
             --reference reference/japanese --probe "$hybrid" --output reference/japanese-hybrid-math-probe.json
       - name: Complete native Original alignment from matching PCM and text
+        id: original_reference
         if: always() && steps.build_native.outcome == 'success'
         run: |
           original=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-original-reference -print -quit)
@@ -297,6 +308,47 @@ jobs:
             --gguf /tmp/nemotron-fa-reference.gguf --hybrid-gguf /tmp/nemotron-fa-hybrid-reference.gguf \
             --reference reference/japanese --probe "$dispatch" --cli "$cli" \
             --hybrid-reference reference/japanese-hybrid-pipeline-probe.json --output reference/japanese-hybrid-dispatch-probe.json
+      - name: Encoder quantization recipe controls
+        if: always() && (github.ref_name == 'codex/issue813-nemotron-encoder-quantization' || inputs.capture_quantization)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/test-nemotron-fa-quantization.cpp -o /tmp/nemotron-quantization-controls
+          /tmp/nemotron-quantization-controls
+      - name: Build and verify encoder-only Q8_0 / Q4_K candidates
+        id: quant_candidates
+        if: always() && steps.build_native.outcome == 'success' && (github.ref_name == 'codex/issue813-nemotron-encoder-quantization' || inputs.capture_quantization)
+        run: |
+          cmake --build /tmp/nemotron-native-build --target crispasr-quantize -j 4
+          quant=$(find /tmp/nemotron-native-build -type f -name crispasr-quantize -print -quit)
+          test -x "$quant"
+          f32=/tmp/nemotron-fa-reference.gguf
+          q8=/tmp/nemotron-fa-encoder-q8_0.gguf
+          q4=/tmp/nemotron-fa-encoder-q4_k.gguf
+          "$quant" "$f32" "$q8" q8_0 --threads 4 > reference/encoder-q8_0.log
+          "$quant" "$f32" "$q4" q4_k --threads 4 > reference/encoder-q4_k.log
+          reject=/tmp/nemotron-rejected.gguf
+          for type in q4_0 q6_k; do
+            if "$quant" "$f32" "$reject" "$type"; then exit 1; fi
+            test ! -e "$reject"
+          done
+          if "$quant" "$f32" "$reject" q8_0 --tensor-type 'adapter.ctc.weight=q8_0'; then exit 1; fi
+          test ! -e "$reject"
+          if "$quant" "$f32" "$reject" q8_0 --imatrix /tmp/missing-imatrix; then exit 1; fi
+          test ! -e "$reject"
+          if "$quant" "$q8" "$reject" q4_k; then exit 1; fi
+          test ! -e "$reject"
+          if "$quant" /tmp/nemotron-fa-hybrid-reference.gguf "$reject" q8_0; then exit 1; fi
+          test ! -e "$reject"
+      - name: English and Japanese native Original quantization parity gate
+        if: always() && steps.quant_candidates.outcome == 'success' && steps.original_reference.outcome == 'success'
+        run: |
+          original=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-original-reference -print -quit)
+          test -x "$original"
+          python tools/ci-heavy/issue813_quantization_probe.py --probe "$original" \
+            --f32 /tmp/nemotron-fa-reference.gguf --q8-0 /tmp/nemotron-fa-encoder-q8_0.gguf \
+            --q4-k /tmp/nemotron-fa-encoder-q4_k.gguf \
+            --english-audio samples/jfk.wav --english-reference reference/original \
+            --japanese-audio /tmp/ja-fixture/audio.wav --japanese-reference reference/japanese \
+            --output reference/encoder-quantization.json
       - name: Check native formatting and retain exact diff if needed
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         run: |

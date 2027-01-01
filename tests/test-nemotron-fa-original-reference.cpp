@@ -51,7 +51,8 @@ std::string hex(const std::string& text) {
 int main(int argc, char** argv) {
     // Only the pinned model bundle, raw PCM, original explicit units and an
     // output path. No reference CTC/tokenizer/hidden arrays are accepted.
-    if (argc != 5)
+    const bool candidate = argc == 6 && std::string(argv[5]) == "--encoder-candidate";
+    if (argc != 5 && !candidate)
         return 1;
     std::vector<float> audio;
     std::vector<std::string> units;
@@ -71,7 +72,12 @@ int main(int argc, char** argv) {
     if (!in.eof() || units.empty())
         return 5;
     nemotron_fa::gguf_original model;
-    if (!model.load(argv[1], 4, error)) {
+    // Candidate files must not be accepted by the normal F32-only path.
+    if (candidate && model.load(argv[1], 4, error)) {
+        std::cerr << "candidate accepted without explicit opt-in\n";
+        return 10;
+    }
+    if (!model.load(argv[1], 4, error, candidate)) {
         std::cerr << error << '\n';
         return 6;
     }

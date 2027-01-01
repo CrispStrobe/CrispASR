@@ -425,6 +425,10 @@
   boundary differences, path changes, elapsed time and size. No production,
   ground-truth quality, CUDA, paid GPU or registry claim. Hosted qualification
   remains mandatory before enabling a quantized candidate beyond opt-in tests.
+  Implementation includes a native quantizer recipe, strict internal acoustic
+  candidate opt-in, exact protected-byte audit and predeclared two-fixture
+  gates (Q8_0 MAE/max 10/40 ms; Q4_K 20/80 ms versus F32). Public F32 dispatch
+  remains unchanged. [Candidate design and gates](docs/validation/issue813-nemotron-encoder-quantization.md).
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
