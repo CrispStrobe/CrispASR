@@ -37,11 +37,11 @@ std::string value(const gguf_context* file, const char* key) {
 
 int main(int argc, char** argv) {
     try {
-        require(
-            argc >= 3 && argc <= 7,
-            std::string("usage: ") + argv[0] +
-                " model.gguf reference.gguf [--depthwise=ssm] [--allocator=sched] [--benchmark [--verify-repeats]]");
+        require(argc >= 3 && argc <= 8, std::string("usage: ") + argv[0] +
+                                            " model.gguf reference.gguf [--depthwise=ssm] [--allocator=sched] "
+                                            "[--attention=flash] [--benchmark [--verify-repeats]]");
         auto depthwise = core_tinyasr::DepthwiseKernel::taps;
+        auto attention = core_tinyasr::ZapformerAttention::materialized;
         bool scheduled = false;
         bool benchmark = false;
         bool verify_repeats = false;
@@ -51,6 +51,8 @@ int main(int argc, char** argv) {
                 depthwise = core_tinyasr::DepthwiseKernel::ssm;
             else if (flag == "--allocator=sched" && !scheduled)
                 scheduled = true;
+            else if (flag == "--attention=flash" && attention == core_tinyasr::ZapformerAttention::materialized)
+                attention = core_tinyasr::ZapformerAttention::flash;
             else if (flag == "--benchmark" && !benchmark)
                 benchmark = true;
             else if (flag == "--verify-repeats" && !verify_repeats)
@@ -81,6 +83,8 @@ int main(int argc, char** argv) {
         const auto family = value(model.get(), "tinyasr.encoder_type");
         require(family == "zipformer" || family == "zapformer", "unsupported TinyASR encoder");
         const bool zapformer = family == "zapformer";
+        require(attention != core_tinyasr::ZapformerAttention::flash || (zapformer && scheduled),
+                "--attention=flash requires the Zapformer CPU scheduler path");
         ggml_context* reference_context = nullptr;
         std::unique_ptr<gguf_context, decltype(&gguf_free)> file(
             gguf_init_from_file(argv[2], {true, &reference_context}), gguf_free);
@@ -154,7 +158,7 @@ int main(int argc, char** argv) {
             const auto output_ds = has_output_ds ? config(model.get(), "output_downsampling_factor", 16) : 2;
             const auto zap_positions = [&](int64_t frames) { return positions(frames, position_width); };
             auto encoder = core_tinyasr::build_zapformer_encoder(graph.get(), input, find, zap_stacks, output_ds,
-                                                                 zap_positions, depthwise);
+                                                                 zap_positions, depthwise, attention);
             encoder_layers = std::move(encoder.layers);
             encoder_output = encoder.output;
         } else {

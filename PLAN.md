@@ -1,3 +1,9 @@
+### TinyASR Zapformer flash attention diagnostic (2027-01-01)
+
+- Compare a CPU flash-attention arm against the scheduled SSM encoder with
+  materialized attention. Carry query-dependent relative scores as a per-head
+  additive mask and check packed Rust layer outputs before reporting timings.
+
 ### TinyASR CPU encoder lifetime allocation (2027-01-01)
 
 - Compare the fused depthwise encoder with and without a single CPU backend
