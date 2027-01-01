@@ -69,12 +69,14 @@ def check_cli(cli, model, wave_path, lang, expected):
         fresh = Path(output) / result_path.name
         subprocess.run([cli, '-m', model, '-l', lang, '-f', wave_path, '-ng', '-t', '2',
                         '-ojf', '-osrt', '-ovtt', '-of', fresh], check=True, timeout=60, stdout=subprocess.DEVNULL)
+        result = json.loads(fresh.with_suffix('.json').read_text(encoding='utf-8'))
+        segments = result['transcription']
+        text = ' '.join(s['text'].strip() for s in segments)
+        check(text == expected, f'CLI text {text!r}')
+        subtitle_cues = check_subtitles(fresh, segments)
         for ext in ('.json', '.srt', '.vtt'):
             fresh.with_suffix(ext).replace(result_path.with_suffix(ext))
-    result = json.loads(result_path.with_suffix('.json').read_text(encoding='utf-8'))
-    text = ' '.join(s['text'].strip() for s in result['transcription'])
-    check(text == expected, f'CLI text {text!r}')
-    return check_subtitles(result_path, result['transcription'])
+        return subtitle_cues
 
 
 def main():

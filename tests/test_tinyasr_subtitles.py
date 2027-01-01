@@ -32,7 +32,7 @@ class SubtitleChecks(unittest.TestCase):
         def export(args, **kwargs):
             self.assertTrue({'-osrt', '-ovtt', '-ojf'}.issubset(args))
             fresh = args[args.index('-of') + 1]
-            data = json.dumps({'transcription': self.segments})
+            data = json.dumps({'transcription': self.segments, 'complete': write_vtt})
             fresh.with_suffix('.json').write_text(data, encoding='utf-8')
             fresh.with_suffix('.srt').write_text(self.srt, encoding='utf-8')
             if write_vtt:
@@ -45,6 +45,8 @@ class SubtitleChecks(unittest.TestCase):
             write_vtt = False
             with self.assertRaisesRegex(FileNotFoundError, 'tinyasr-cli-out.vtt'):
                 check_cli(*args)
+            retained = self.path.parent / 'tinyasr-cli-out.json'
+            self.assertTrue(json.loads(retained.read_text(encoding='utf-8'))['complete'])
 
     def test_bad_json_offsets(self):
         for start, end in [(-10, 950), (120, 110), (121, 950)]:

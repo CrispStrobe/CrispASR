@@ -17,6 +17,8 @@
 - The TinyASR validator checks unsplit SRT and WebVTT cues against the same
   CLI run's JSON text and millisecond offsets. Five model-free tests passed,
   including malformed exports, a missing file on replay and timing drift.
+  The production writers emitted two unsplit UTF-8 cues that passed the
+  validator in a UBSan output probe.
 - A provider replay with subtitle export and a Subtitle Edit check remain pending.
 
 ### TinyASR encoder depthwise optimization (2027-01-01)
