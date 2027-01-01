@@ -39,6 +39,7 @@
 #include "crispasr_backend.h"
 #include "crispasr_vad.h"
 #include "core/gap_fill_policy.h"
+#include "core/lexical_coverage.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -196,6 +197,29 @@ inline void crispasr_gap_fill_resolve_overlaps(std::vector<crispasr_segment>& se
             // word ending inside cur (boundary tolerance) resolves here too —
             // the interleave branch above already took every case where a whole
             // word of prev would have been stranded on the far side.
+            const auto prev_lexical = core_gap_fill::lexical_mask(prev.tokens);
+            for (size_t wi = 0; wi < prev.words.size(); ++wi) {
+                auto& w = prev.words[wi];
+                if (w.t1 <= cur.t0)
+                    continue;
+                int64_t lexical_end = -1;
+                const auto owned = core_gap_fill::word_tokens(prev, wi);
+                for (size_t ti : owned) {
+                    const auto& t = prev.tokens[ti];
+                    if (prev_lexical[ti] && t.t0 >= 0 && t.t1 >= t.t0)
+                        lexical_end = std::max(lexical_end, t.t1);
+                }
+                if (lexical_end >= w.t0 && lexical_end <= cur.t0) {
+                    w.t1 = lexical_end;
+                    for (size_t ti : owned) {
+                        auto& t = prev.tokens[ti];
+                        if (!prev_lexical[ti] && t.t0 >= 0) {
+                            t.t0 = std::clamp(t.t0, w.t0, w.t1);
+                            t.t1 = std::clamp(t.t1, t.t0, w.t1);
+                        }
+                    }
+                }
+            }
             prev.t1 = std::max(prev.t0, cur.t0);
         }
     }
@@ -206,7 +230,7 @@ inline void crispasr_gap_fill_resolve_overlaps(std::vector<crispasr_segment>& se
 // One predicate for every call site (CLI slice loop, split-pipeline gate,
 // server), so they cannot disagree.
 inline bool crispasr_gap_fill_active(const CrispasrBackend& be) {
-    return be.vad_slice_cap_seconds() > 0 && core_gap_fill::enabled(be.gap_fill_by_default());
+    return !be.handles_gap_fill() && be.vad_slice_cap_seconds() > 0 && core_gap_fill::enabled(be.gap_fill_by_default());
 }
 
 inline void crispasr_gap_fill_slice(CrispasrBackend& be, const whisper_params& params, const float* samples,
@@ -221,18 +245,14 @@ inline void crispasr_gap_fill_slice(CrispasrBackend& be, const whisper_params& p
 
     const int max_rounds = 2;
     for (int round = 0; round < max_rounds; round++) {
-        // Covered intervals from emitted words (fallback: segment spans), and
+        // Lexical token intervals (fallback: words/segments), and
         // the comparison form of every kept word for the #605 seam guard.
         std::vector<std::pair<int64_t, int64_t>> covered;
         std::vector<std::pair<int64_t, std::string>> seam;
         for (const auto& seg : segs) {
-            if (seg.words.empty()) {
-                if (seg.t1 > seg.t0)
-                    covered.push_back({seg.t0, seg.t1});
-                continue;
-            }
+            const auto lexical = core_gap_fill::lexical_coverage(seg);
+            covered.insert(covered.end(), lexical.begin(), lexical.end());
             for (const auto& w : seg.words) {
-                covered.push_back({w.t0, std::max(w.t1, w.t0 + 1)});
                 seam.push_back({w.t0, core_gap_fill::norm_word(w.text)});
             }
         }
@@ -273,37 +293,36 @@ inline void crispasr_gap_fill_slice(CrispasrBackend& be, const whisper_params& p
             // first pass (or an earlier refill) already emitted — refill
             // windows overlap covered speech at their edges and would
             // otherwise duplicate the boundary words.
-            auto mid_is_covered = [&merged](int64_t mid) {
-                for (const auto& iv : merged)
-                    if (mid >= iv.first && mid < iv.second)
-                        return true;
-                return false;
-            };
             for (auto& fseg : fill) {
-                const size_t first_kept = rec.words.size();
-                for (auto& w : fseg.words) {
-                    const int64_t mid = (w.t0 + w.t1) / 2;
-                    if (mid < g.first - kCoverSlopCs || mid >= g.second + kCoverSlopCs || mid_is_covered(mid))
+                const auto lexical = core_gap_fill::lexical_mask(fseg.tokens);
+                for (size_t wi = 0; wi < fseg.words.size(); ++wi) {
+                    auto w = fseg.words[wi];
+                    if (!core_gap_fill::lexical(w.text))
+                        continue;
+                    const auto owned = core_gap_fill::word_tokens(fseg, wi);
+                    bool timed = false;
+                    int64_t t0 = w.t0, t1 = w.t1;
+                    for (size_t ti : owned) {
+                        const auto& t = fseg.tokens[ti];
+                        if (!lexical[ti] || t.t1 < t.t0)
+                            continue;
+                        t0 = timed ? std::min(t0, t.t0) : t.t0;
+                        t1 = timed ? std::max(t1, t.t1) : t.t1;
+                        timed = true;
+                    }
+                    const int64_t mid = (t0 + t1) / 2;
+                    if (mid < g.first - kCoverSlopCs || mid >= g.second + kCoverSlopCs ||
+                        core_gap_fill::overlaps({mid, mid + 1}, merged))
                         continue;
                     // #605: the refill re-heard the first-pass word at the
                     // hole's edge and timed it inside the hole.
                     if (core_gap_fill::is_seam_duplicate(w.t0, core_gap_fill::norm_word(w.text), seam))
                         continue;
+                    w.t0 = t0;
+                    w.t1 = t1;
                     rec.words.push_back(std::move(w));
-                }
-                // The fill's tokens ride along with the kept words — the
-                // token-level outputs (JSON full, karaoke) read seg.tokens and
-                // a recovery with an empty list vanishes from them. A token
-                // joins at most one word, so a shared word boundary doesn't
-                // duplicate it; a token with no timestamp (t0 == -1) has no
-                // word to join and stays out.
-                for (auto& tk : fseg.tokens) {
-                    for (size_t i = first_kept; i < rec.words.size(); i++) {
-                        if (tk.t0 >= rec.words[i].t0 && tk.t0 <= rec.words[i].t1) {
-                            rec.tokens.push_back(std::move(tk));
-                            break;
-                        }
-                    }
+                    for (size_t ti : owned)
+                        rec.tokens.push_back(fseg.tokens[ti]);
                 }
             }
             if (rec.words.empty())
@@ -314,9 +333,10 @@ inline void crispasr_gap_fill_slice(CrispasrBackend& be, const whisper_params& p
             // hesitant token does not discard a confident recovery.
             {
                 std::vector<float> conf;
-                for (const auto& tk : rec.tokens)
-                    if (!core_gap_fill::is_blank(tk.text))
-                        conf.push_back(tk.confidence);
+                const auto lexical = core_gap_fill::lexical_mask(rec.tokens);
+                for (size_t ti = 0; ti < rec.tokens.size(); ++ti)
+                    if (lexical[ti])
+                        conf.push_back(rec.tokens[ti].confidence);
                 if (!core_gap_fill::run_is_confident(conf, min_conf))
                     continue;
             }

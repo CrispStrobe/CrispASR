@@ -412,6 +412,8 @@ public:
     // that defect only gains noise from it (#605). CRISPASR_GAP_FILL overrides
     // the default either way.
     virtual bool gap_fill_by_default() const { return vad_slice_cap_seconds() > 0; }
+    // A shared orchestrator may already own the complete bounded repair pass.
+    virtual bool handles_gap_fill() const { return false; }
 
     // ISO-639-1 code of the ONLY language this backend can produce, or nullptr
     // if it is multilingual / language-agnostic (the default). A monolingual

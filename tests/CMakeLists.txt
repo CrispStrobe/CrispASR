@@ -1,6 +1,12 @@
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# #818: no model, downloads or additional workflow; exercise the real policy.
+add_executable(test-haas-recovery test-haas-recovery.cpp)
+target_include_directories(test-haas-recovery PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME haas-recovery COMMAND test-haas-recovery)
+set_tests_properties(haas-recovery PROPERTIES LABELS "unit;haas;gap-fill")
+
 add_executable(test-spec-decode test-spec-decode.cpp)
 add_test(NAME spec-decode COMMAND test-spec-decode)
 set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")

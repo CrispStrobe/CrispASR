@@ -1,0 +1,182 @@
+[
+  {
+    "case": "A_base",
+    "text": "",
+    "seconds": 1.507557245,
+    "precision": "q8"
+  },
+  {
+    "case": "A_repair",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 4.607062277,
+    "precision": "q8"
+  },
+  {
+    "case": "B_base",
+    "text": "何これ?金井さんこっちに誘導して、こっちに誘導して正面から入ってくるように。",
+    "seconds": 2.679738773,
+    "precision": "q8"
+  },
+  {
+    "case": "B_repair",
+    "text": "何これ?金井さんこっちに誘導して、こっちに誘導して正面から入ってくるように。",
+    "seconds": 3.736881829,
+    "precision": "q8"
+  },
+  {
+    "case": "cut940_base",
+    "text": "",
+    "seconds": 0.941172454,
+    "precision": "q8"
+  },
+  {
+    "case": "cut940_repair",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 4.752199771,
+    "precision": "q8"
+  },
+  {
+    "case": "cut960_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 1.724121398,
+    "precision": "q8"
+  },
+  {
+    "case": "cut960_repair",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 2.680293242,
+    "precision": "q8"
+  },
+  {
+    "case": "pad240_50_base",
+    "text": "金井さん、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 1.939697277,
+    "precision": "q8"
+  },
+  {
+    "case": "pad240_55_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 1.390558512,
+    "precision": "q8"
+  },
+  {
+    "case": "pad240_60_base",
+    "text": "",
+    "seconds": 2.181510858,
+    "precision": "q8"
+  },
+  {
+    "case": "pad240_65_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように話してください。",
+    "seconds": 1.530074533,
+    "precision": "q8"
+  },
+  {
+    "case": "pad240_120_base",
+    "text": "正面から入ってくるように。",
+    "seconds": 1.75878269,
+    "precision": "q8"
+  },
+  {
+    "case": "C_base",
+    "text": "正面から入ってくるように。",
+    "seconds": 3.518400437,
+    "precision": "q8"
+  },
+  {
+    "case": "C_repair",
+    "text": "正面から入ってくるように。",
+    "seconds": 11.695515944,
+    "precision": "q8"
+  },
+  {
+    "case": "A_base",
+    "text": "",
+    "seconds": 5.218681948,
+    "precision": "f16"
+  },
+  {
+    "case": "A_repair",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 6.657085051,
+    "precision": "f16"
+  },
+  {
+    "case": "B_base",
+    "text": "何これ?金井さんこっちに誘導して、こっちに誘導して正面から入ってくるように。",
+    "seconds": 1.970063588,
+    "precision": "f16"
+  },
+  {
+    "case": "B_repair",
+    "text": "何これ?金井さんこっちに誘導して、こっちに誘導して正面から入ってくるように。",
+    "seconds": 4.76594244,
+    "precision": "f16"
+  },
+  {
+    "case": "cut940_base",
+    "text": "",
+    "seconds": 1.942885103,
+    "precision": "f16"
+  },
+  {
+    "case": "cut940_repair",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 7.12781132,
+    "precision": "f16"
+  },
+  {
+    "case": "cut960_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 5.604523348,
+    "precision": "f16"
+  },
+  {
+    "case": "cut960_repair",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 11.40575384,
+    "precision": "f16"
+  },
+  {
+    "case": "pad240_50_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 6.835686913,
+    "precision": "f16"
+  },
+  {
+    "case": "pad240_55_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 6.05211315,
+    "precision": "f16"
+  },
+  {
+    "case": "pad240_60_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように。",
+    "seconds": 7.661357197,
+    "precision": "f16"
+  },
+  {
+    "case": "pad240_65_base",
+    "text": "金井さん、こっちに誘導して、こっちに誘導して、正面から入ってくるように話してください。",
+    "seconds": 3.45260184,
+    "precision": "f16"
+  },
+  {
+    "case": "pad240_120_base",
+    "text": "",
+    "seconds": 3.201565337,
+    "precision": "f16"
+  },
+  {
+    "case": "C_base",
+    "text": "正面から入ってくるように。",
+    "seconds": 4.772116849,
+    "precision": "f16"
+  },
+  {
+    "case": "C_repair",
+    "text": "正面から入ってくるように。",
+    "seconds": 10.107159615,
+    "precision": "f16"
+  }
+]

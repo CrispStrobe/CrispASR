@@ -10,6 +10,7 @@
 #include "core/asr_segment_group.h"
 #include "core/env_gate.h"
 #include "core/gap_fill_policy.h"
+#include "core/haas_recovery.h"
 #include "core/sys_mem.h"
 
 #include <algorithm>
@@ -757,8 +758,8 @@ namespace {
 
 // Issue #605: Haas-ja's own long-form recipe (see parakeet_uses_haas_longform):
 // quiet-point chunks of 30 s (or an explicit --chunk-seconds), one pass each,
-// no repair pass — upstream has none, and the #89 gap-fill only invented words
-// on this model. A chunk whose single-pass encode fails (VRAM) falls back to the
+// no repair by default (#605). Explicit gap-fill uses bounded, agreeing
+// changed-boundary retries (#818). A failed encode (VRAM) falls back to the
 // streamed encoder, like the SINGLE_PASS route.
 // Split one chunk's decode into subtitle-sized segments at pauses
 // (parakeet_cue_starts). Each segment's text is the concatenation of its own
@@ -827,9 +828,27 @@ std::vector<parakeet_seg> transcribe_haas_longform(parakeet_context* ctx, const 
                 out.push_back(std::move(seg));
             parakeet_result_free(r);
         }
-        if (opts.on_progress)
+        if (opts.on_progress && b.second < n_samples)
             opts.on_progress(b.second, n_samples);
     }
+    // One request-wide budget, shared by CLI, HTTP and unified Session. Never
+    // recurse through this dispatcher from a recovery decode.
+    const int recovered = core_haas_recovery::repair(
+        samples, n_samples, t_offset_cs, out, [&](const float* pcm, int count, int64_t origin) {
+            std::vector<parakeet_seg> retry;
+            if (!opts.no_prints && std::getenv("CRISPASR_PARAKEET_DECODE_TIMING"))
+                fprintf(stderr, "crispasr[haas]: retry origin_cs=%lld samples=%d\n", (long long)origin, count);
+            parakeet_result* rr = parakeet_transcribe_ex(ctx, pcm, count, origin);
+            if (rr) {
+                retry.push_back(result_to_seg(rr, origin));
+                parakeet_result_free(rr);
+            }
+            return retry;
+        });
+    if (recovered && !opts.no_prints)
+        fprintf(stderr, "crispasr[haas]: recovered %d agreeing word(s) with changed boundaries\n", recovered);
+    if (opts.on_progress)
+        opts.on_progress(n_samples, n_samples);
     return out;
 }
 

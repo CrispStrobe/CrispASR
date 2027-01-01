@@ -114,6 +114,18 @@
   and streaming startup fallback. The reconciled source passed 49 UBSan methods,
   19 adjacent Session methods, and both dispatcher translation-unit syntax checks.
 
+### Haas boundary recovery — #818 (feature branch, 2026-12-30)
+
+- [x] Preserve #605: opt-in recovery, confidence/seam guards, quiet-point chunks and no implicit VAD.
+- [x] Share changed-boundary recovery in the Haas orchestrator; at most six source windows / twelve extra decodes per call.
+- [x] Use lexical token coverage consistently for gap discovery and candidate admission, including delayed punctuation and byte fallback.
+- [x] Native CPU evaluation: A and cut_940 recover with F16/Q8_0; B and cut_960 retain their text. Final Q8_0 longform gains 35 time-constrained reference characters with zero lost matches or original lexical tokens.
+- [x] #605, three preselected FLEURS recordings, silence and noise gain no extra text. Model-free checks: 48 sanitizer checks, 22 gap-fill cases / 141 assertions, 11 metadata/binding checks.
+- [ ] C remains incomplete; the second reported longform interval is unrecovered. Human review of additions and Windows/CUDA qualification remain open.
+- [x] Completed 60 Linux CPU requests across CLI, HTTP and unified Session on F16 and Q8_0. All 20 comparisons agree after removing whitespace. CLI and HTTP lexical token times agree throughout.
+- [x] New code uses MIT; private fixtures are not redistributed; hosted CI unchanged.
+- [Evidence and qualification limits](docs/validation/issue818-haas-recovery.md). Feature branch push approved. Issue reply and merge remain pending.
+
 ### TinyASR CPU backend (2027-01-01)
 
 - PR #824 integrates TinyASR Zipformer and Zapformer using the upstream CPU provider.

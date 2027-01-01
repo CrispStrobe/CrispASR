@@ -1,0 +1,4 @@
+[0/2] Re-checking globbed directories...
+[1/4] Building CXX object tests/CMakeFiles/test-haas-recovery.dir/test-haas-recovery.cpp.o
+[2/4] Linking CXX static library src/libparakeet.a
+[3/4] Linking CXX executable bin/test-haas-recovery

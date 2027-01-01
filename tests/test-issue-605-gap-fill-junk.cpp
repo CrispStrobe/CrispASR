@@ -32,6 +32,7 @@ struct scripted_word {
     const char* text;
     int64_t t0, t1;
     float p; // token confidence; < 0 = unavailable
+    bool token_has_time = true;
 };
 
 class ScriptedBackend : public CrispasrBackend {
@@ -58,8 +59,10 @@ public:
             seg.words.push_back(w);
             crispasr_token tk;
             tk.text = s.text;
-            tk.t0 = s.t0;
-            tk.t1 = s.t1;
+            if (s.token_has_time) {
+                tk.t0 = s.t0;
+                tk.t1 = s.t1;
+            }
             tk.confidence = s.p;
             seg.tokens.push_back(tk);
         }
@@ -111,6 +114,55 @@ void run_gap_fill(ScriptedBackend& be, std::vector<crispasr_segment>& segs, int6
 }
 
 } // namespace
+
+TEST_CASE("issue #818: delayed punctuation cannot hide or reject a lexical tail", "[unit][gap-fill][issue-605]") {
+    ScriptedBackend be({{"world", 230, 250, .99f}});
+    auto segs = first_pass({{"hello.", 100, 400, .99f}});
+    crispasr_token lexical;
+    lexical.text = "hello";
+    lexical.t0 = 100;
+    lexical.t1 = 120;
+    lexical.confidence = .99f;
+    crispasr_token period;
+    period.text = ".";
+    period.t0 = 390;
+    period.t1 = 400;
+    period.confidence = 1.f;
+    segs[0].tokens = {lexical, period};
+    run_gap_fill(be, segs, 100, 500);
+    REQUIRE(all_text(segs).find("world") != std::string::npos);
+    REQUIRE(segs.front().words[0].t1 == 120);
+    REQUIRE(segs.front().tokens[0].t0 == 100); // lexical evidence survives
+    REQUIRE(segs.front().tokens[1].t0 == 120); // punctuation cannot jump over the recovery
+}
+
+TEST_CASE("issue #818: tied lexical pieces retain unique token ownership", "[unit][gap-fill][issue-605]") {
+    crispasr_segment s;
+    s.words = {{"あ", 100, 100}, {"いう。", 100, 400}};
+    for (const auto& text : {"あ", "いう", "。"}) {
+        crispasr_token t;
+        t.text = text;
+        t.t0 = 100;
+        t.t1 = 100;
+        s.tokens.push_back(t);
+    }
+    s.tokens.back().t0 = 390;
+    s.tokens.back().t1 = 400;
+    REQUIRE(core_gap_fill::word_tokens(s, 0) == std::vector<size_t>{0});
+    REQUIRE(core_gap_fill::word_tokens(s, 1) == std::vector<size_t>{1, 2});
+    REQUIRE(core_gap_fill::lexical_coverage(s).size() == 2);
+}
+
+TEST_CASE("issue #818: untimed retry tokens preserve recovered word bounds", "[unit][gap-fill][issue-605]") {
+    ScriptedBackend be({{"speech", 35, 55, .99f, false}});
+    std::vector<crispasr_segment> segs;
+    run_gap_fill(be, segs, 0, 500);
+    REQUIRE(segs.size() == 1);
+    REQUIRE(segs[0].words.size() == 1);
+    REQUIRE(segs[0].words[0].t0 == 35);
+    REQUIRE(segs[0].words[0].t1 == 55);
+    REQUIRE(segs[0].tokens.empty());
+}
 
 // The 10.2-17.2 s slice of the reporter's clip: "ついたか?" … "おっついたな" with a
 // 4.8 s pause between them. Gap-fill decoded the pause as "隠しのように" at

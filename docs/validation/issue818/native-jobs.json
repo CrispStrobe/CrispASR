@@ -1,0 +1,122 @@
+[
+  {
+    "case": "A_base",
+    "pcm": "A.f32",
+    "repair": false
+  },
+  {
+    "case": "A_repair",
+    "pcm": "A.f32",
+    "repair": true
+  },
+  {
+    "case": "B_base",
+    "pcm": "B.f32",
+    "repair": false
+  },
+  {
+    "case": "B_repair",
+    "pcm": "B.f32",
+    "repair": true
+  },
+  {
+    "case": "cut940_base",
+    "pcm": "cut940.f32",
+    "repair": false
+  },
+  {
+    "case": "cut940_repair",
+    "pcm": "cut940.f32",
+    "repair": true
+  },
+  {
+    "case": "cut960_base",
+    "pcm": "cut960.f32",
+    "repair": false
+  },
+  {
+    "case": "cut960_repair",
+    "pcm": "cut960.f32",
+    "repair": true
+  },
+  {
+    "case": "C_base",
+    "pcm": "C.f32",
+    "repair": false
+  },
+  {
+    "case": "C_repair",
+    "pcm": "C.f32",
+    "repair": true
+  },
+  {
+    "case": "fleurs_11946010384058816161_base",
+    "pcm": "11946010384058816161.f32",
+    "repair": false
+  },
+  {
+    "case": "fleurs_11946010384058816161_repair",
+    "pcm": "11946010384058816161.f32",
+    "repair": true
+  },
+  {
+    "case": "fleurs_8942640175181466228_base",
+    "pcm": "8942640175181466228.f32",
+    "repair": false
+  },
+  {
+    "case": "fleurs_8942640175181466228_repair",
+    "pcm": "8942640175181466228.f32",
+    "repair": true
+  },
+  {
+    "case": "fleurs_10411584430488337925_base",
+    "pcm": "10411584430488337925.f32",
+    "repair": false
+  },
+  {
+    "case": "fleurs_10411584430488337925_repair",
+    "pcm": "10411584430488337925.f32",
+    "repair": true
+  },
+  {
+    "case": "long_base",
+    "pcm": "long.f32",
+    "repair": false
+  },
+  {
+    "case": "long_repair",
+    "pcm": "long.f32",
+    "repair": true
+  },
+  {
+    "case": "issue605_base",
+    "pcm": "issue605.f32",
+    "repair": false
+  },
+  {
+    "case": "issue605_repair",
+    "pcm": "issue605.f32",
+    "repair": true
+  },
+  {
+    "case": "silence_base",
+    "pcm": "silence.f32",
+    "repair": false
+  },
+  {
+    "case": "silence_repair",
+    "pcm": "silence.f32",
+    "repair": true
+  },
+  {
+    "case": "noise_base",
+    "pcm": "noise.f32",
+    "repair": false
+  },
+  {
+    "case": "noise_repair",
+    "pcm": "noise.f32",
+    "repair": true
+  }
+]

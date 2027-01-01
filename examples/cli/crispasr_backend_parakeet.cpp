@@ -377,6 +377,8 @@ public:
         return vad_slice_cap_seconds() > 0 && !(ctx_ && parakeet_predictor_is_kda(ctx_));
     }
 
+    bool handles_gap_fill() const override { return haas_longform(); }
+
     void shutdown() override {
         if (ctx_) {
             parakeet_free(ctx_);

@@ -1,0 +1,27 @@
+{
+  "base_commit": "086d283aed6eae2243272a99430c99ecd3207498",
+  "platform": "Linux CPU, GCC 14, no BLAS, flash attention enabled, 4 inference threads",
+  "native_precision_requests": 30,
+  "final_q8_native_requests": 24,
+  "full_endpoint_inference": {
+    "cli": "20 requests passed on Linux CPU across Q8_0 and F16",
+    "http": "20 requests passed on Linux CPU across Q8_0 and F16",
+    "session": "20 requests passed on Linux CPU across Q8_0 and F16"
+  },
+  "full_build_status": "Completed with optimized Parakeet/ggml and remaining components built at -O0. Rebuilt three incomplete archives after disk exhaustion and verified dynamic linking.",
+  "final_full_build_exit_code": 0,
+  "open_limits": [
+    "C omission",
+    "second reported longform interval",
+    "human review of added text",
+    "Windows/CUDA"
+  ],
+  "final_native_build": "Native measurements used the current orchestrator at -O2. Endpoint tests used the rebuilt Release Parakeet library.",
+  "final_checks": {
+    "ctest_haas_recovery": "PASS 1/1",
+    "strict_backend_syntax": "PASS",
+    "clang_format_18_1_8": "PASS",
+    "python_surface_runner_syntax": "PASS"
+  },
+  "endpoint_source_commit": "c3bd35b3cc4ff671329d840f6f809acbfcd7fd2e"
+}
