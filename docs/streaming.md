@@ -8,6 +8,15 @@ available for the loaded model: 0 unavailable, 1 repeated rolling windows,
 streaming model name or per-token callback alone does not imply persistent state
 across audio calls.
 
+### TinyASR live decoding
+
+TinyASR uses the upstream live decoder when a Session opens a TZF pack.
+Use the pack's language code to open the stream and feed mono 16 kHz PCM.
+The HTTP transcription stream sends append-only changes as `delta`.
+A chunk with `"replace":true` supplies the complete revised `text`. An
+empty replacement clears the current hypothesis. The final marker is
+`[DONE]`. [Runtime setup and validation](validation/tinyasr-cpu.md)
+
 ### Utterance streams for offline recognizers (kind 4)
 
 Every other speech recognizer (Cohere Transcribe 2, Canary, Granite, FastConformer
