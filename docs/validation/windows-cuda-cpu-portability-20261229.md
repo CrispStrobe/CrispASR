@@ -158,6 +158,21 @@ full package or execute CUDA inference. A complete package and execution on a
 non-AVX-512 Windows machine remain separate acceptance steps before calling the
 reporter's problem resolved. The issue response below remains unposted.
 
+### Current branch comparison
+
+The successful smoke used ggml `abbef799`. The reconciled PR source
+`5f685d467ac6fc44386fae82f412e0be20a8c62b` uses ggml `fa1daac0`. The
+intervening CPU translation-unit change affects the futex spin-wait path,
+which is guarded by Linux and `SYS_futex`. The Windows AVX2 preload and
+compiled-feature checks retain the policy exercised by the prior smoke.
+[Platform guards](https://github.com/CrispStrobe/ggml/blob/fa1daac09eb206e3d92a34c4c5711f28cd33951c/src/ggml-cpu/ggml-cpu.c#L195-L203)
+
+For exact-head qualification, run the existing `win-cuda-smoke.yml` on
+the current PR with toolkit `12.4.0`, architecture `75-real` and
+`package_mmq_pair=false`. The replacement artifact then needs a startup
+and CPU matmul check on Windows with AVX2 and without AVX-512. Include
+CUDA inference when qualifying the CUDA package.
+
 ## English issue response draft — not posted
 
 Thank you for confirming that both original MOSS requests are solved, and for
