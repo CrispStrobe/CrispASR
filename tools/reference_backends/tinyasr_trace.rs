@@ -12,10 +12,21 @@ fn capture(name: &str, x: &[f32], rows: usize) {
     out.flush().unwrap();
 }
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_LAYER: AtomicUsize = AtomicUsize::new(0);
+
+// A single process handles one utterance. Both encoders call capture_layer
+// synchronously after each layer and before starting the next one.
+#[allow(dead_code)]
+fn first(stage: &str, x: &[f32], rows: usize) {
+    if NEXT_LAYER.load(Ordering::Relaxed) == 0 {
+        capture(&format!("l0_{stage}"), x, rows);
+    }
+}
+
 fn capture_layer(x: &[f32], rows: usize) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let index = NEXT.fetch_add(1, Ordering::Relaxed);
+    let index = NEXT_LAYER.fetch_add(1, Ordering::Relaxed);
     capture(&format!("encoder_layer_{index}"), x, rows);
 }
 

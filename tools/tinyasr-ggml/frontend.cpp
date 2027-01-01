@@ -1,4 +1,6 @@
+#include "core/kaldi_fbank.h"
 #include "core/tinyasr_frontend.h"
+#include "core/wav_reader.h"
 #include "crispasr_diff.h"
 #include "ggml-cpu.h"
 #include "gguf.h"
@@ -8,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -20,7 +23,18 @@ void require(bool ok, const std::string& why) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 3, "usage: tinyasr-frontend-diff model.gguf reference.gguf");
+        require(argc >= 3, "usage: tinyasr-frontend-diff model.gguf reference.gguf [--wav audio.wav] [--conv-f16]");
+        const char* wav = nullptr;
+        bool conv_f16 = false;
+        for (int i = 3; i < argc; ++i) {
+            const std::string flag = argv[i];
+            if (flag == "--wav" && !wav && i + 1 < argc)
+                wav = argv[++i];
+            else if (flag == "--conv-f16" && !conv_f16)
+                conv_f16 = true;
+            else
+                throw std::invalid_argument("invalid argument: " + flag);
+        }
         ggml_context* raw_weights = nullptr;
         std::unique_ptr<gguf_context, decltype(&gguf_free)> model(gguf_init_from_file(argv[1], {false, &raw_weights}),
                                                                   gguf_free);
@@ -66,10 +80,25 @@ int main(int argc, char** argv) {
                                                                   ggml_free);
         require(graph != nullptr, "could not allocate frontend graph");
         auto* input = ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, shape[0], shape[1]);
-        std::memcpy(input->data, mel.first, ggml_nbytes(input));
+        if (wav) {
+            std::vector<float> pcm;
+            int sample_rate = 0;
+            require(crispasr::core::read_wav_mono_pcm16(wav, pcm, sample_rate) && sample_rate == 16000 &&
+                        !pcm.empty() && pcm.size() <= static_cast<size_t>(shape[1]) * 160 + 79,
+                    "expected a bounded 16 kHz PCM16 WAV");
+            core_kaldi::FbankParams params;
+            params.high_freq = -400.0f;
+            params.snip_edges = false;
+            int frames = 0;
+            const auto features = core_kaldi::compute_fbank(pcm.data(), static_cast<int>(pcm.size()), params, frames);
+            require(frames == shape[1] && features.size() == mel.second, "WAV does not match reference frame count");
+            std::memcpy(input->data, features.data(), ggml_nbytes(input));
+        } else {
+            std::memcpy(input->data, mel.first, ggml_nbytes(input));
+        }
         const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.get(), name.c_str()); };
         const auto frontend = core_tinyasr::build_frontend(graph.get(), input, find, type == "zapformer",
-                                                           static_cast<unsigned>(*language.first), languages);
+                                                           static_cast<unsigned>(*language.first), languages, conv_f16);
         const std::array<const char*, 7> names = {"conv0",      "conv1", "conv2",        "convnext",
                                                   "projection", "embed", "encoder_input"};
         auto* operations = ggml_new_graph(graph.get());
@@ -82,17 +111,20 @@ int main(int argc, char** argv) {
             ggml_build_forward_expand(operations, stage);
         }
         require(ggml_graph_compute_with_ctx(graph.get(), operations, 2) == GGML_STATUS_SUCCESS, "graph compute failed");
-        for (size_t i = 0; i < names.size(); ++i) {
-            auto* stage = frontend.stages[i];
-            const auto report = reference.compare(names[i], static_cast<const float*>(stage->data),
-                                                  ggml_nelements(stage), crispasr_diff::Ref::COS_FIRST_DIM);
+        const auto compare = [&](const char* name, ggml_tensor* stage) {
+            const auto report = reference.compare(name, static_cast<const float*>(stage->data), ggml_nelements(stage),
+                                                  crispasr_diff::Ref::COS_FIRST_DIM);
             require(report.found && report.n_nonfinite == 0 && report.n_elem == (size_t)ggml_nelements(stage),
-                    std::string("invalid comparison: ") + names[i]);
+                    std::string("invalid comparison: ") + name);
             std::printf("%s %zu max_abs=%.8g rms=%.8g cos_min=%.8g cos_mean=%.8g "
                         "norm_ratio=%.8g rms_ref=%.8g rms_data=%.8g\n",
-                        names[i], report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean,
+                        name, report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean,
                         report.norm_ratio, report.rms_ref, report.rms_data);
-        }
+        };
+        if (wav)
+            compare("mel_spectrogram", input);
+        for (size_t i = 0; i < names.size(); ++i)
+            compare(names[i], frontend.stages[i]);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "TinyASR frontend: %s\n", e.what());
         return 1;

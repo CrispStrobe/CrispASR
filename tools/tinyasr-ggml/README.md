@@ -86,6 +86,14 @@ maximum absolute error and the ratio of observed to reference RMS.
 A successful process exit confirms the comparisons ran with finite,
 shape-matched data. Inspect the measurements to judge agreement.
 
+Run the same trace with `--wav <16-kHz-pcm16-wav>` to compare the shared
+Kaldi filterbank and feed its output to the graph. Use `--conv-f16` in a
+separate run to round only the three convolution kernels and the ConvNeXt
+depthwise kernel to F16 before running their F32 operators. Keep the
+reference filterbank, biases, pointwise and projection weights fixed in
+that arm. It measures weight storage error without changing activation
+precision or qualifying the speed of F16 operators.
+
 ## CPU measurements on 2027-01-01
 
 Kaggle CPU version 1 used Rust 1.98.1. The [machine-readable receipt](cpu-20270101.json)
@@ -128,3 +136,102 @@ F32 and both Rust arms produced the same activations on this host.
 These results isolate a precision difference on two short samples. Both
 clips use language slot zero. They do not establish full native recognition,
 nonzero language selection, a shipping quantization policy or GPU parity.
+
+### WAV input and convolution weight precision
+
+Kaggle CPU version 2 reused the pinned two clips and checked 88 stage
+comparisons. All stages were finite and shape-matched. The [receipt](cpu-frontends-20270101.json)
+includes the packed and F32 reference arms, along with the exact weight and
+tensor digests. The table compares each native arm with the F32 reference.
+
+| Pack | Native WAV fbank min cosine | WAV arm encoder input | F16 weight arm weakest stage | F16 weight arm encoder input |
+|---|---:|---:|---|---:|
+| English | 0.99999946 | 0.99999982 | `conv1` 0.99981147 | 0.99999923 |
+| Korean | 1.0 | 1.0 | `conv2` 0.99757695 | 0.99999976 |
+
+The Korean F32-weight `conv2` control was 0.99999338. Keep the three
+Korean subsampling kernels in F32 while checking the weight roundtrip one
+kernel at a time. The depthwise kernel is applied after `conv2`. This
+grouped arm gives no decision on any individual kernel or integer format.
+It also gives no decoded-text comparison for the independently built graph.
+
+The first-layer Rust precision comparison independently held each input
+byte-identical. Packed versus F32-layer output minimum cosine was 0.99992630
+for English and 0.99996864 for Korean. These comparisons are references for
+the native first-layer graph.
+
+## Optional first-layer trace
+
+Build `tinyasr-zipformer-layer0-diff` to compare the native full-context
+first Zipformer layer. Give it the F32 GGUF weights for the first English
+layer and a reference archive containing `l0_input`, the intermediate
+stages below and `encoder_layer_0`. The input comes from the trace, so this
+check isolates the layer from frontend drift. Compare with the packed and
+the F32-layer arms using the same input. The attention and both depthwise
+convolutions use standard ggml operations. This is a standalone diagnostic
+for the pinned English pack, with a CPU runner and no streaming cache.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-layer0-diff
+build/tinyasr-graph/tinyasr-zipformer-layer0-diff en-ru-uk-encoder0.gguf en-ru-uk-layer0-f32-ref.gguf
+```
+
+Kaggle CPU version 3 built the graph at
+`2594cc685088a32b6e3dc5840bc12dc922af974c`. Both runs used the same frozen
+input and the same 50 dequantized weights from the published pack. All 30
+comparisons were finite, shape-matched and above 0.999 minimum per-row cosine.
+The packed arm's largest cosine difference was at `l0_attention`
+(0.99971539). Its final stage reached 0.99992627 minimum cosine and 0.010364503
+maximum absolute difference. In the F32-layer arm every minimum cosine
+printed as 1.0, with final maximum absolute difference 0.000022679567.
+[Source, input, and per-stage receipt](cpu-zipformer-20270101.json)
+
+The default archive contains every layer's **output**. To diagnose a divergence
+within layer zero, request `layer0` explicitly. The following commands reuse
+the source checkout and English model from above. They hold the incoming
+packed frontend fixed. The second pass expands the first layer's weights
+with the upstream reader before kernel selection. All later layers retain
+the original arithmetic.
+
+```sh
+for layer in packed f32; do
+    TINYASR_LANGUAGE=en TINYASR_REFERENCE_FRONTEND=packed \
+        TINYASR_REFERENCE_LAYER0="$layer" \
+        python tools/dump_reference.py --backend tinyasr --stages layer0 \
+            --model-dir build/tinyasr/en-ru-uk.tzf --audio samples/jfk.wav \
+            --output "build/tinyasr/en-layer0-$layer.gguf"
+done
+```
+
+For the Korean pack substitute `ko`, `ko.tzf` and `ko.wav`. Keep the original
+packed trace as the comparison target. Before interpreting the first-layer
+diagnostic compare `encoder_input` and `l0_input` across precision modes.
+They should be identical when the frontend setting and platform are fixed.
+
+The two models share the layout of projected query, key and relative position
+channels in `l0_qkp`. Both use the relative lag index `T-1-query+key`.
+`l0_pe` records the position basis, `l0_pos` the projected basis, and
+`l0_attention` the full-context probabilities in ggml order
+`[key,query,head]`. Each feed-forward, self-attention and convolution checkpoint
+below includes its residual addition.
+
+- **Zipformer** starts from `encoder_input` directly. The English clip has
+  546 rows of 192 channels. `l0_qkp` contains 128 query, 128 key and 16
+  position channels, with four heads. The positional projection maps 48
+  channels to 16. The same attention probabilities serve the nonlinear
+  branch (head zero only) and both value projections. Follow `l0_ff1`,
+  `l0_nonlin`, `l0_sa1`, `l0_conv1`, `l0_ff2`, `l0_mid`, `l0_sa2`,
+  `l0_conv2`, `l0_ff3`, then `encoder_layer_0` after BiasNorm and bypass.
+  The two convolutions use zero causal history and whole-segment edges.
+- **Zapformer** repeats the last frame to the maximum downsampling multiple
+  and applies a stack projection and input scale before `l0_input` (160 rows
+  of 256 channels for the Korean clip). `l0_qkp_input` is RMS-normalized
+  before projection. Only content scores get the inverse square-root scale.
+  Values and gates in `l0_vg` come from `l0_ff1`. Observe `l0_sa1`,
+  `l0_conv1`, `l0_ff2`, and `l0_norm` before the final clamp. Its causal
+  means, angular basis and sequence normalization require a separate graph.
+
+The CPU measurements above predate these optional hooks. No F16 storage
+sensitivity was measured by comparing the two upstream execution modes.
+Keep the F32 baseline for a controlled comparison before adding any
+tensor-specific rules to a quantizer.
