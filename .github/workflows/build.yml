@@ -459,6 +459,7 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B ./build -A ${{ matrix.arch }}
+          -C cmake/redistributable-avx2.cmake
           -DCMAKE_BUILD_TYPE=${{ matrix.build }}
           -DBUILD_SHARED_LIBS=ON
           -DCRISPASR_BUILD_TESTS=OFF
@@ -472,6 +473,12 @@ jobs:
       - name: Copy SDL2.dll
         if: matrix.sdl2 == 'ON'
         run: copy "$env:SDL2_DIR/../lib/${{ matrix.s2arc }}/SDL2.dll" build/bin/${{ matrix.build }}
+
+      - name: Verify compiled CPU baseline
+        shell: pwsh
+        run: |
+          python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/${{ matrix.build }}/ggml-cpu.dll
+          if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
 
       - name: Upload SDL2.dll
         if: matrix.sdl2 == 'ON'
@@ -576,6 +583,7 @@ jobs:
       - name: Configure
         run: >
           cmake -S . -B ./build -A ${{ matrix.arch }}
+          -C cmake/redistributable-avx2.cmake
           -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DCMAKE_BUILD_TYPE=${{ matrix.build }}
           -DGGML_BLAS=${{ matrix.blas }}
@@ -597,6 +605,12 @@ jobs:
       - name: Copy SDL2.dll
         if: matrix.sdl2 == 'ON'
         run: copy "$env:SDL2_DIR/../lib/${{ matrix.s2arc }}/SDL2.dll" build/bin/${{ matrix.build }}
+
+      - name: Verify compiled CPU baseline
+        shell: pwsh
+        run: |
+          python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/${{ matrix.build }}/ggml-cpu.dll
+          if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
 
       - name: Pack bin artifacts
         shell: pwsh
@@ -797,6 +811,7 @@ jobs:
           cmake -S . -B build -G "Ninja Multi-Config" ^
             -DCMAKE_BUILD_TYPE=${{ matrix.build }} ^
             -DGGML_CUDA=${{ matrix.cublas }} ^
+            -C cmake/redistributable-avx2.cmake ^
             -DCRISPASR_BUILD_TESTS=OFF ^
             -DCRISPASR_SDL2=${{ matrix.sdl2 }} ^
             -DSDL2_DIR="%SDL2_DIR%" ^
@@ -817,6 +832,12 @@ jobs:
       - name: Copy SDL2.dll
         if: matrix.sdl2 == 'ON'
         run: copy "$env:SDL2_DIR/../lib/${{ matrix.arch }}/SDL2.dll" build/bin/${{ matrix.build }}
+
+      - name: Verify compiled CPU baseline
+        shell: pwsh
+        run: |
+          python tools/check-cpu-binary.py --cache build/CMakeCache.txt --baseline avx2 --dll build/bin/${{ matrix.build }}/ggml-cpu.dll
+          if ($LASTEXITCODE -ne 0) { throw "CPU portability gate failed" }
 
       - name: Pack bin artifacts
         shell: pwsh

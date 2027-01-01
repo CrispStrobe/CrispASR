@@ -1,0 +1,132 @@
+{
+  "date": "2026-12-29",
+  "issue": "https://github.com/CrispStrobe/CrispASR/issues/767#issuecomment-8168576723",
+  "base_sha": "aabd3aa3b0b40a48034de91737e7ec0c6f25cdbf",
+  "affected_sha": "bf9259947297b4964d9cb4d8e1ea45e4e00cc451",
+  "affected_ggml_sha": "293a0c60235f0addfaa08aea2975a733c5c6f668",
+  "patched_ggml_sha": "abbef7995b463e47c98e96005504a583612fda0e",
+  "artifact": {
+    "id": 17970780710,
+    "node_id": "MDg6QXJ0aWZhY3QxNzk3MDc4MDcxMA==",
+    "name": "crispasr-cublas-12.4.0-bin-x64.zip",
+    "size_in_bytes": 503422302,
+    "url": "https://api.github.com/repos/CrispStrobe/CrispASR/actions/artifacts/17970780710",
+    "archive_download_url": "https://api.github.com/repos/CrispStrobe/CrispASR/actions/artifacts/17970780710/zip",
+    "expired": false,
+    "digest": "sha256:8d013589ce2918dbeb294dca1eb3294f1034a1f88974866c71333d21aac9746a",
+    "created_at": "2026-12-27T10:32:43Z",
+    "updated_at": "2026-12-27T10:32:43Z",
+    "expires_at": "2027-03-27T07:27:28Z",
+    "workflow_run": {
+      "id": 52075061379,
+      "repository_id": 1195602794,
+      "head_repository_id": 1195602794,
+      "head_branch": "main",
+      "head_sha": "bf9259947297b4964d9cb4d8e1ea45e4e00cc451"
+    }
+  },
+  "job_id": 161056288645,
+  "job_conclusion": "success",
+  "overall_run_conclusion": "cancelled",
+  "download_digest_verified": true,
+  "dll": {
+    "path_in_inner_zip": "Release/ggml-cpu.dll",
+    "size": 1246208,
+    "sha256": "b605b58f13ee51742a5856a24252fcd72f35f50185c0d0ee2015650e4a7b6d4c",
+    "avx512_probe_bytes": "b801000000c3",
+    "compiled_avx512": 1,
+    "zmm_disassembly_lines": 8295
+  },
+  "log_excerpt": "2026-12-27T10:04:13.1339035Z cmake -S . -B build -G \"Ninja Multi-Config\" ^\r\n2026-12-27T10:04:27.3125208Z -- Performing Test HAS_AVX2_1\r\n2026-12-27T10:04:27.6703203Z -- Performing Test HAS_AVX2_1 - Success\r\n2026-12-27T10:04:28.0632519Z -- Performing Test HAS_AVX512_1\r\n2026-12-27T10:04:28.4214667Z -- Performing Test HAS_AVX512_1 - Success\r\n2026-12-27T10:04:28.4216445Z -- Adding CPU backend variant ggml-cpu: /arch:AVX512 GGML_AVX512\r\n2026-12-27T10:32:29.7527104Z Artifact name is valid!\r\n2026-12-27T10:32:43.3492168Z SHA256 digest of uploaded artifact zip is 8d013589ce2918dbeb294dca1eb3294f1034a1f88974866c71333d21aac9746a\r\n2026-12-27T10:32:43.7619395Z Artifact crispasr-cublas-12.4.0-bin-x64.zip.zip successfully finalized. Artifact ID 17970780710\r\n2026-12-27T10:32:43.7620300Z Artifact crispasr-cublas-12.4.0-bin-x64.zip has been successfully uploaded! Final size is 503422302 bytes. Artifact ID is 17970780710\r",
+  "validation": {
+    "pure_regressions": 16,
+    "cmake_regressions": 4,
+    "release_tests": 11,
+    "workflow_commands": 29,
+    "bash_blocks": 607,
+    "cuda_packaging_jobs": 3,
+    "native_cpu_build": "PASS",
+    "matmul_default": {
+      "outputs": 512,
+      "max_abs_error": 0
+    },
+    "matmul_forced_avx2": {
+      "outputs": 512,
+      "max_abs_error": 0
+    },
+    "windows_rebuild": "CPU DLL + two CUDA kernels PASS; full package NOT RUN",
+    "non_avx512_host": "NOT RUN",
+    "cuda_inference": "NOT RUN",
+    "tts_asr_readback": "NOT RUN (no model qualification in this build-tooling change)",
+    "hosted_jobs_started": 1,
+    "external_writes": "Branch and draft PR #814; temporary verification trigger removed; issue reply unposted"
+  },
+  "hosted_smoke": {
+    "run_id": 52462768652,
+    "job_id": 162295415394,
+    "conclusion": "success",
+    "attempts": 1,
+    "hosted_jobs_executed": 1,
+    "other_jobs_skipped": 2,
+    "toolkit": "12.4.0",
+    "cuda_architectures": "75-real",
+    "package_mmq_pair": false,
+    "pr": 814,
+    "pr_code_sha": "7b2c11b6add9151765c2e5480af05f2ed97621fc",
+    "verification_sha": "3a722fa6004afcf06ac5d0d001fdfd08ef879057",
+    "verification_difference": "Only smoke workflow trigger, fixed fallback inputs and evidence upload; application, profile and guard sources identical to PR code SHA",
+    "trigger_cleanup_sha": "c3614108a7e63df93882eaecf125301907395472",
+    "artifact_id": 18119759242,
+    "artifact_sha256": "313e86b01f9268acf1bd3ab70ae8fb2319c5e687badac13b781581ad73d7a29c",
+    "download_digest_verified": true,
+    "binary": {
+      "file": "ggml-cpu.dll",
+      "sha256": "797d3a34f1c1160f00f88deb9e5f9a745b2f55b4fe021e1b9b7f8962aeb6374b",
+      "features": {
+        "avx_vnni": 0,
+        "avx512": 0,
+        "avx512_vbmi": 0,
+        "avx512_vnni": 0,
+        "avx512_bf16": 0,
+        "amx_int8": 0,
+        "avx": 1,
+        "avx2": 1,
+        "fma": 1,
+        "f16c": 1,
+        "bmi2": 1,
+        "sse3": 1,
+        "ssse3": 1
+      }
+    },
+    "cache": {
+      "GGML_NATIVE": "OFF",
+      "GGML_AVX_VNNI": "OFF",
+      "GGML_AVX512": "OFF",
+      "GGML_AVX512_VBMI": "OFF",
+      "GGML_AVX512_VNNI": "OFF",
+      "GGML_AVX512_BF16": "OFF",
+      "GGML_AMX_INT8": "OFF",
+      "GGML_AMX_TILE": "OFF",
+      "GGML_AMX_BF16": "OFF",
+      "GGML_AVX": "ON",
+      "GGML_AVX2": "ON",
+      "GGML_FMA": "ON",
+      "GGML_F16C": "ON",
+      "GGML_SSE42": "ON",
+      "GGML_BMI2": "ON"
+    },
+    "retained_optimized_sources": [
+      "repack-avx512vnni.cpp",
+      "repack-avxvnni.cpp",
+      "sgemm-avx512vnni.cpp",
+      "sgemm-avxvnni.cpp",
+      "tiled-avx512vnni.cpp",
+      "tiled-avxvnni.cpp"
+    ],
+    "compiled_cuda_objects": [
+      "acc.cu.obj",
+      "add-id.cu.obj"
+    ],
+    "independent_download_check": "PASS"
+  }
+}

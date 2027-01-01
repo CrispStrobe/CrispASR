@@ -1,105 +1,142 @@
-#!/usr/bin/env python
-"""Every redistributable x86_64 build must pin a portable CPU baseline.
+#!/usr/bin/env python3
+"""Check each redistributable x86 CMake configure command, including development.
 
-    python tools/check-release-portable-cpu.py
-
-Why this exists
----------------
-Issue #374: the official Windows CUDA build of v0.8.29 died with SIGILL on any
-CPU without AVX-512. `build-windows-cuda` set `-DGGML_CUDA=ON` and nothing else,
-so `GGML_NATIVE` stayed ON and ggml compiled with `-march=native` — against a
-GitHub runner that HAS AVX-512. The binary then executed AVX-512 on user
-machines that do not.
-
-Nine of eleven GPU jobs were in that state, including every Linux CUDA/HIP/Vulkan
-one. The near-miss is the instructive part: `build-libs-windows-x86_64-cuda` DID
-pin the baseline while `build-windows-cuda` — the crispasr.exe users actually
-download — did not. The class was already known (#261 added a startup warning for
-exactly this SIGILL) and the flag had been applied to some jobs and not others,
-which is precisely the failure a per-job convention cannot prevent and a check
-can.
-
-release.yml only executes on a tag push, so its first run IS the release. A
-missing flag here is not caught by CI, by review, or by anything short of a user
-on the wrong CPU — which is how it reached v0.8.29.
-
-What it enforces
-----------------
-Any job that builds for x86_64 must pin the CPU baseline, by either mechanism:
-
-  * `-DGGML_NATIVE=OFF` (optionally with explicit `-DGGML_AVX2=ON` etc.), or
-  * `-DCRISPASR_PORTABLE_CPU=ON`, which force-disables NATIVE and every optional
-    ISA in CMakeLists.txt.
-
-Declaring an ISA is not enough on its own — the avx512 artifacts set
-`-DGGML_AVX512=ON` and still inherited `-march=native`, so they could pick up
-AMX or AVX512-BF16 the artifact never promised. NATIVE=OFF is what makes the
-shipped ISA equal to the declared one.
-
-ARM jobs are exempt (they pin `GGML_CPU_ARM_ARCH` instead), as are jobs that run
-no cmake at all.
+#374 covered release.yml; #767 escaped through build.yml's Windows CUDA matrix.
+Comments, a flag in a different step, and an earlier overridden -D are not proof.
+This static guard complements the actual cache + PE DLL check at packaging time.
+No models, compiler, network, or new hosted CI job are needed.
 """
-
 from __future__ import annotations
 
+import argparse
 import re
-import sys
+import shlex
 from pathlib import Path
 
-WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "release.yml"
+import yaml
 
-# Jobs that legitimately build no redistributable x86_64 binary.
-EXEMPT_SUBSTRINGS = ("arm64", "aarch64", "android", "wasm", "macos", "xcframework")
+ROOT = Path(__file__).resolve().parents[1]
+SEED = "cmake/redistributable-avx2.cmake"
+WORKFLOWS = ("release.yml", "build.yml", "win-cuda-smoke.yml", "win-cuda13-verify.yml")
+# Required even when their job-level condition is false on a particular event.
+DEVELOPMENT_JOBS = {"windows", "windows-blas", "windows-cublas"}
+HIGH_ISA = ("AVX_VNNI", "AVX512", "AVX512_VBMI", "AVX512_VNNI", "AVX512_BF16",
+            "AMX_TILE", "AMX_INT8", "AMX_BF16")
+EXEMPT_ARCH = ("arm64", "aarch64", "android", "wasm", "macos", "xcframework")
 
 
-def jobs(lines: list[str]) -> list[tuple[str, int, int]]:
-    start = next(i for i, line in enumerate(lines) if re.match(r"^jobs:\s*$", line))
-    marks: list[tuple[int, str]] = []
-    for i in range(start + 1, len(lines)):
-        m = re.match(r"^  ([A-Za-z0-9_-]+):", lines[i])
-        if m and not lines[i].startswith("    "):
-            marks.append((i, m.group(1)))
-    marks.append((len(lines), ""))
-    return [(n, a, b) for (a, n), (b, _) in zip(marks, marks[1:]) if n]
+def configure_commands(script: str):
+    # YAML has already folded > blocks. Join bash, cmd, and PowerShell continuations.
+    script = re.sub(r"[\\^`]\s*\n", " ", script)
+    script = re.sub(r"\$\{\{.*?\}\}", "MATRIX_VALUE", script)
+    for line in script.splitlines():
+        if line.lstrip().startswith(("#", "REM ", "rem ")):
+            continue
+        # Tokenize before splitting shell operators: CUDA arch lists contain
+        # quoted semicolons. Do not treat those as command boundaries.
+        if not re.match(r"^\s*cmake\s", line):
+            continue
+        lexer = shlex.shlex(line, posix=True, punctuation_chars="&|;")
+        lexer.whitespace_split = True
+        args = []
+        for token in [*lexer, ";"]:
+            if token in ("&&", "||", ";", "|"):
+                if args and args[0] == "cmake" and not any(
+                    x in args for x in ("--build", "--install", "--version", "-E", "-P")
+                ):
+                    yield args
+                args = []
+            else:
+                args.append(token)
+
+
+def settings(args: list[str]) -> dict[str, str]:
+    result = {}
+    i = 1
+    while i < len(args):
+        arg = args[i]
+        if arg == "-C" and i + 1 < len(args):
+            i += 1
+            if args[i].removeprefix("./") == SEED:
+                result.update({"GGML_" + k: "OFF" for k in (*HIGH_ISA, "NATIVE", "CPU_ALL_VARIANTS")})
+                result.update({"GGML_" + k: "ON" for k in ("SSE42", "AVX", "AVX2", "BMI2", "FMA", "F16C")})
+        else:
+            if arg == "-D" and i + 1 < len(args):
+                i += 1
+                arg += args[i]
+            match = re.fullmatch(r"-D([^:=]+)(?::[^=]+)?=(.*)", arg)
+            if match:
+                result[match[1]] = match[2].upper()
+        i += 1
+    return result
+
+
+def command_errors(args: list[str], name: str) -> list[str]:
+    opts = settings(args)
+    portable = opts.get("CRISPASR_PORTABLE_CPU") in ("ON", "TRUE", "1")
+    errors = []
+    if not portable and opts.get("GGML_NATIVE") not in ("OFF", "FALSE", "0"):
+        errors.append("configure must disable GGML_NATIVE (use -C " + SEED + ")")
+    variants = opts.get("GGML_CPU_ALL_VARIANTS") == "ON"
+    if variants and opts.get("GGML_BACKEND_DL") != "ON":
+        errors.append("CPU_ALL_VARIANTS requires BACKEND_DL and packaged baseline modules")
+    if portable and variants:
+        errors.append("generic legacy and ALL_VARIANTS are different artifact contracts")
+    if "avx512" not in name.lower() and not variants:
+        for key in HIGH_ISA:
+            if not portable and opts.get("GGML_" + key) in ("ON", "TRUE", "1"):
+                errors.append("undeclared baseline GGML_" + key)
+    for key, value in opts.items():
+        if "FLAGS" in key and re.search(r"(?:-MARCH=|-MCPU=|/ARCH:)(?:[^\s]+)|-MAVX(?:512|VNNI|10)|-MAMX", value):
+            errors.append("uncontrolled compiler ISA flag in " + key)
+    return errors
+
+
+def audit(path: Path) -> tuple[int, list[str]]:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    jobs = doc.get("jobs", {})
+    errors = []
+    checked = 0
+    if path.name == "build.yml":
+        for name in sorted(DEVELOPMENT_JOBS - jobs.keys()):
+            errors.append(f"{path.name}: missing protected job {name}")
+    for name, job in jobs.items():
+        if any(arch in name.lower() for arch in EXEMPT_ARCH) or "macos" in str(job.get("runs-on", "")):
+            continue
+        steps = job.get("steps", [])
+        if path.name == "build.yml" and name not in DEVELOPMENT_JOBS:
+            # Also catch newly added native artifact producers in this workflow.
+            if not any("upload-artifact@" in s.get("uses", "") and
+                       re.search(r"(?:bin/|\.dll|\.exe|\.zip|\.tar)", str(s.get("with", {}).get("path", "")))
+                       for s in steps):
+                continue
+        count = 0
+        for step in steps:
+            for args in configure_commands(str(step.get("run", ""))):
+                count += 1
+                checked += 1
+                label = f"{path.name}/{name}/{step.get('name', 'run')} configure {count}"
+                errors.extend(f"{label}: {error}" for error in command_errors(args, name))
+        if name in DEVELOPMENT_JOBS and path.name == "build.yml" and not count:
+            errors.append(f"{path.name}/{name}: no auditable configure command")
+    return checked, errors
 
 
 def main() -> int:
-    lines = WORKFLOW.read_text().splitlines()
-    failures: list[str] = []
-    checked = 0
-    for name, a, b in jobs(lines):
-        body = "\n".join(lines[a:b])
-        if not re.search(r"\bcmake\b", body):
-            continue
-        if any(s in name.lower() for s in EXEMPT_SUBSTRINGS):
-            continue
-        if "runs-on: macos" in body:
-            continue
-        checked += 1
-        if "GGML_NATIVE=OFF" not in body and "CRISPASR_PORTABLE_CPU=ON" not in body:
-            gpu = [g for g, k in (("CUDA", "GGML_CUDA=ON"), ("HIP", "GGML_HIP=ON"),
-                                  ("Vulkan", "GGML_VULKAN=ON")) if k in body]
-            failures.append(
-                f"  {name}: no GGML_NATIVE=OFF"
-                + (f" (builds {'+'.join(gpu)})" if gpu else "")
-            )
-
-    if failures:
-        print("RESULT: FAIL — redistributable x86_64 jobs compiled with -march=native\n")
-        print("\n".join(failures))
-        print(
-            "\nThese ship binaries that execute whatever ISA the RUNNER happens to have.\n"
-            "GitHub's x86_64 runners have AVX-512; most user CPUs do not, and the result\n"
-            "is a SIGILL at startup on their machine (#374, and #261 before it).\n\n"
-            "Add to the cmake invocation:\n"
-            "    -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON\n"
-            "or -DCRISPASR_PORTABLE_CPU=ON for the generic x86-64 baseline.\n"
-        )
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workflows", nargs="*", type=Path)
+    args = parser.parse_args()
+    count, errors = 0, []
+    for path in args.workflows or [ROOT / ".github/workflows" / w for w in WORKFLOWS]:
+        n, problems = audit(path)
+        count += n
+        errors.extend(problems)
+    if errors:
+        print("RESULT: FAIL\n" + "\n".join(errors))
         return 1
-
-    print(f"RESULT: PASS — {checked} redistributable x86_64 job(s) pin a portable CPU baseline")
+    print(f"RESULT: PASS — {count} redistributable configure commands pin the CPU baseline")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
