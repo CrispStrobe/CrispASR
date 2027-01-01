@@ -85,7 +85,7 @@ inline int script_of_language(const std::string& code) {
          "dan no nb nob nn fi fin et est lv lav lt lit tr tur id ind ms vi vie ca cat eu gl is ga cy mt sq af sw ",
          "a"},
         {" cyrl ru rus uk ukr bg bul be bel mk mkd kk kaz ky kir tg tgk ", "\u0434"},
-        {" grek el ell ", "\u03b4"},
+        {" grek el ell grc ", "\u03b4"},
         {" armn hy hye ", "\u0561"},
         {" hebr he heb iw yi ", "\u05d0"},
         {" arab ar ara arb fa fas ur urd ps pus ckb ug ", "\u0645"},
