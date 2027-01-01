@@ -8,6 +8,8 @@
   [Per-stage evidence](tools/tinyasr-ggml/cpu-zipformer-20270101.json)
 - Continue with the remaining encoder stacks, the Zapformer layer graph
   and decoding. The first layer consumes the frozen reference activation.
+  The [Korean reference audit](docs/validation/tinyasr-zapformer-layer0.md)
+  verifies the relative lag direction and content scaling before graph porting.
 
 ### VAD failure propagation — #815 (implementation verified, 2026-12-29)
 
