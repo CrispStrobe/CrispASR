@@ -1,3 +1,9 @@
+### TinyASR native reference preparation (claimed 2027-01-01, Codex)
+
+- Audit the pinned TinyASR source and packs, prepare reference tensors and
+  weight extraction, and validate the trace contract independently of the
+  provider adapter. Native inference parity remains unverified.
+
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
 - Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
