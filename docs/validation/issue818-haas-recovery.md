@@ -33,6 +33,17 @@ Receipts: [original-header failure](issue818/gap-baseline-tests.txt), [patched g
 - The final Parakeet library and model-free CMake target built successfully on Linux CPU; CTest `haas-recovery` passed (1/1, 0.05 seconds test time). See [target build](issue818/target-build.txt) and [CTest receipt](issue818/ctest-haas-recovery.txt); paths in these receipts are normalized to `$REPO`. The changed CLI backend adapter passed a strict syntax check.
 - Earlier builds hit disk and memory limits. The successful Linux build retained optimized Parakeet and ggml libraries, used temporary memory storage for CLI intermediates and compiled remaining components at `-O0`. Three empty archives left by disk exhaustion were rebuilt and the shared library relinked. Both binaries passed `ldd -r`. These settings were local to this validation run. No repository build options changed.
 
+### Model-free check after reconciliation
+
+The generic gap-fill path could replace a valid recovered word span of
+35–55 centiseconds with −1 when its exact-owned token had no timestamps.
+The regression failed on the reconciled parent. The fix excludes untimed
+pieces from the generic timing payload and uses the reported word interval
+when no timed pieces remain. The standalone UBSan gap-fill tests passed all
+18 cases and 109 assertions with Catch2 3.7.1. The standalone Haas recovery
+policy passed 48 checks under UBSan. Both used model-free inputs. The earlier
+60 endpoint requests remain tied to their source commit below.
+
 ### F16 versus Q8_0, same CPU implementation
 
 The 15-case focused comparison has 12 exact-text matches. Both precisions recover A and cut_940 with the candidate policy, preserve B and cut_960, and leave C at its existing tail. The three differing diagnostic inputs are:

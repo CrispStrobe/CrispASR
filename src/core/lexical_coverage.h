@@ -113,8 +113,10 @@ template <class Segment> std::vector<size_t> word_tokens(const Segment& seg, siz
         native = norm_word(text) == norm_word(seg.words[i].text);
     }
     if (native) {
+        // Untimed pieces leave the existing word bounds in use.
         for (int ti = ranges[wi].first; ti < ranges[wi].second; ++ti)
-            out.push_back((size_t)ti);
+            if (seg.tokens[ti].t0 >= 0)
+                out.push_back((size_t)ti);
         return out;
     }
     const auto& w = seg.words[wi];

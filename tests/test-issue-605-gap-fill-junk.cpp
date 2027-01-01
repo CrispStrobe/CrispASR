@@ -32,6 +32,7 @@ struct scripted_word {
     const char* text;
     int64_t t0, t1;
     float p; // token confidence; < 0 = unavailable
+    bool token_has_time = true;
 };
 
 class ScriptedBackend : public CrispasrBackend {
@@ -58,8 +59,10 @@ public:
             seg.words.push_back(w);
             crispasr_token tk;
             tk.text = s.text;
-            tk.t0 = s.t0;
-            tk.t1 = s.t1;
+            if (s.token_has_time) {
+                tk.t0 = s.t0;
+                tk.t1 = s.t1;
+            }
             tk.confidence = s.p;
             seg.tokens.push_back(tk);
         }
@@ -148,6 +151,17 @@ TEST_CASE("issue #818: tied lexical pieces retain unique token ownership", "[uni
     REQUIRE(core_gap_fill::word_tokens(s, 0) == std::vector<size_t>{0});
     REQUIRE(core_gap_fill::word_tokens(s, 1) == std::vector<size_t>{1, 2});
     REQUIRE(core_gap_fill::lexical_coverage(s).size() == 2);
+}
+
+TEST_CASE("issue #818: untimed retry tokens preserve recovered word bounds", "[unit][gap-fill][issue-605]") {
+    ScriptedBackend be({{"speech", 35, 55, .99f, false}});
+    std::vector<crispasr_segment> segs;
+    run_gap_fill(be, segs, 0, 500);
+    REQUIRE(segs.size() == 1);
+    REQUIRE(segs[0].words.size() == 1);
+    REQUIRE(segs[0].words[0].t0 == 35);
+    REQUIRE(segs[0].words[0].t1 == 55);
+    REQUIRE(segs[0].tokens.empty());
 }
 
 // The 10.2-17.2 s slice of the reporter's clip: "ついたか?" … "おっついたな" with a
