@@ -46,6 +46,17 @@
   so materialized attention remains selected.
   [Measurements](tools/validation/tinyasr/DEFAULTS.md)
 
+### TinyASR channel-major CPU depthwise convolution (2027-01-01)
+
+- Compare the default SSM kernel against the existing Conformer CPU kernel on
+  the same scheduled graphs. The candidate uses channel-major activations
+  and performs zero-padding inside the kernel. Check the same three frozen
+  encoder traces and report the selected CPU implementation.
+- Kaggle CPU version 13 passed all 2,240 checks on the AVX2/FMA worker.
+  The candidate won 11 of 12 warm pairs and changed peak RSS by less than
+  0.1%. Keep SSM as the default and expose the measured CPU alternative.
+  [Measurements](tools/validation/tinyasr/CPU_DEPTHWISE.md)
+
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
 - Capture the grouped convolution and gated LSTM predictor separately from

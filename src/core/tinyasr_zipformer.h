@@ -137,9 +137,8 @@ inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* i
                 ggml_nelements(w) != count * width ||
                 !((w->ne[1] == width && w->ne[2] == 1) || (w->ne[1] == 1 && w->ne[2] == width)) || w->ne[3] != 1)
                 throw std::invalid_argument("invalid TinyASR depthwise kernel " + key);
-            auto* padded = ggml_pad_ext(graph, gated, 0, 0, pad, right, 0, 0, 0, 0);
             auto* bias = weight(key + ".bias", {width, 1, 1, 1});
-            return depthwise_valid(graph, padded, ggml_reshape_2d(graph, w, count, width), bias, depthwise);
+            return depthwise_conv(graph, gated, ggml_reshape_2d(graph, w, count, width), bias, pad, right, depthwise);
         };
         auto* causal = convolve("causal_conv", pad + 1, 0);
         auto* chunk = convolve("chunkwise_conv", kernel, pad);

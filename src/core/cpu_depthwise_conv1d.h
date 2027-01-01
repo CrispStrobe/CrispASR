@@ -134,6 +134,17 @@ inline void op(ggml_tensor* dst, int ith, int nth, void* userdata) {
 
 } // namespace detail
 
+inline const char* frame_kernel_name() {
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
+    const auto frame = detail::best_frame();
+    if (frame == detail::frame_avx512)
+        return "avx512f";
+    if (frame == detail::frame_avx2)
+        return "avx2_fma";
+#endif
+    return "portable";
+}
+
 inline bool supported(const ggml_tensor* w) {
     return (w->type == GGML_TYPE_F32 || w->type == GGML_TYPE_F16) && ggml_is_contiguous(w);
 }

@@ -173,8 +173,8 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
         auto* u = channels(projected, 0, width);
         auto* u_gate = ggml_sigmoid(graph, channels(projected, width, width));
         auto* dw = weight("conv_module.dw.weight", {kernel, 1, width, 1});
-        auto* padded = ggml_pad_ext(graph, u, 0, 0, kernel - 1, 0, 0, 0, 0, 0);
-        auto* filtered = depthwise_valid(graph, padded, ggml_reshape_2d(graph, dw, kernel, width), nullptr, depthwise);
+        auto* filtered =
+            depthwise_conv(graph, u, ggml_reshape_2d(graph, dw, kernel, width), nullptr, kernel - 1, 0, depthwise);
         auto* mean = ggml_mul(graph, mean_over_time(u), weight("conv_module.weighted_mean.weights", {width, 1, 1, 1}));
         filtered = ggml_silu(graph, ggml_mul(graph, ggml_add(graph, filtered, mean), u_gate));
         conv1 = ggml_add(graph, sa1, linear(filtered, "conv_module.out_proj", width));

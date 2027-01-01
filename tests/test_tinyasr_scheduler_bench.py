@@ -122,6 +122,35 @@ class SchedulerChecks(unittest.TestCase):
             )
         self.assertEqual(2, probe.call_count)
 
+    def test_cpu_pairs_and_baseline(self):
+        counts = {"encoder_output": 5}
+        baseline = scheduler.parse_repeats(sample(True), counts, "sched")["stage_reports"][0]
+
+        def fake(cmd, affinity):
+            self.assertIn("--allocator=sched", cmd)
+            self.assertIn("--attention=materialized", cmd)
+            cpu = "--depthwise=cpu" in cmd
+            self.assertEqual(not cpu, "--depthwise=ssm" in cmd)
+            return (("depthwise_frame avx2_fma\n" if cpu else "") + sample(True), dict(peak_rss_kib=512))
+
+        with patch.object(scheduler, "run", side_effect=fake):
+            for expected, ok in [(baseline, True), ({}, False)]:
+                result = scheduler.compare(
+                    "probe", "model", "reference", counts, [0, 1], lambda runs: None, cpu_baseline=expected
+                )
+                self.assertEqual(result["summary"]["ssm_matches_v12"], ok)
+                self.assertEqual(result["quality_pass"], ok)
+                self.assertEqual("paired_ratio" in result["summary"], ok)
+                self.assertEqual("avx2_fma", result["summary"]["depthwise_frame"])
+                self.assertEqual(
+                    ["ssm", "cpu"] + ["ssm", "cpu", "cpu", "ssm"] * 2, [v["arm"] for v in result["runs"]]
+                )
+        with patch.object(scheduler, "run", return_value=(sample(True), dict(peak_rss_kib=512))):
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                scheduler.compare(
+                    "probe", "model", "reference", counts, [0, 1], lambda runs: None, cpu_baseline=baseline
+                )
+
     def test_invalid_blocks(self):
         valid = sample()
         for bad in [
