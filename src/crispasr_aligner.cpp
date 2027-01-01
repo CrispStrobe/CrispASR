@@ -791,8 +791,8 @@ static std::vector<CrispasrAlignedWord> align_nemotron_reference(const std::stri
         const auto type = hybrid ? AlignerType::NemotronHybridF32 : AlignerType::NemotronOriginal;
         const int effective_threads = threads > 0 ? threads : 4;
         std::lock_guard<std::mutex> lock(g_aligner_cache_mtx);
-        if (g_aligner_cache_type != type || g_aligner_cache_path != model ||
-            g_nemotron_cache_companion != companion || g_nemotron_cache_threads != effective_threads) {
+        if (g_aligner_cache_type != type || g_aligner_cache_path != model || g_nemotron_cache_companion != companion ||
+            g_nemotron_cache_threads != effective_threads) {
             aligner_cache_free_locked();
             std::string error;
             std::unique_ptr<gguf_hybrid_diagnostic> hybrid_candidate;

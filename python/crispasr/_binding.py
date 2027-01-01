@@ -1263,14 +1263,43 @@ def align_words(
             "crispasr_align_words_abi not in loaded library — rebuild "
             "CrispASR 0.4.7+ to use forced alignment from the Python binding."
         )
+    return _align_words_abi(lib, lib.crispasr_align_words_abi, (aligner_model,), transcript, pcm, t_offset, n_threads)
+
+
+def align_words_nemotron_hybrid_f32(
+    original_model: str,
+    companion_model: str,
+    transcript: str,
+    pcm: np.ndarray,
+    *,
+    t_offset: float = 0.0,
+    n_threads: int = 4,
+    lib_path: Optional[str] = None,
+) -> List[AlignedWord]:
+    """Run the opt-in Nemotron Hybrid F32 CPU diagnostic.
+
+    Both pinned GGUF bundles and a native build with
+    `CRISPASR_NEMOTRON_FA_TOKENIZER=ON` are required. Pass explicit transcript
+    units and mono 16 kHz PCM. Offset and returned word times are in seconds,
+    on the native centisecond grid. Native failure returns an empty list.
+    """
+    if not original_model or not companion_model or not transcript or pcm is None or len(pcm) == 0:
+        return []
+    lib = ctypes.CDLL(lib_path or _find_lib())
+    if not hasattr(lib, "crispasr_align_words_nemotron_hybrid_f32_abi"):
+        raise RuntimeError("loaded CrispASR library does not provide Nemotron Hybrid F32 alignment")
+    return _align_words_abi(lib, lib.crispasr_align_words_nemotron_hybrid_f32_abi,
+                            (original_model, companion_model), transcript, pcm, t_offset, n_threads)
+
+
+def _align_words_abi(lib, align, models, transcript, pcm, t_offset, n_threads) -> List[AlignedWord]:
     # (argtypes/restype wired in Session._setup_session_signatures when a
     # session is open; do it defensively here too so standalone use works.)
-    lib.crispasr_align_words_abi.argtypes = [
-        ctypes.c_char_p, ctypes.c_char_p,
+    align.argtypes = [ctypes.c_char_p] * (len(models) + 1) + [
         ctypes.POINTER(ctypes.c_float), ctypes.c_int32,
         ctypes.c_int64, ctypes.c_int32,
     ]
-    lib.crispasr_align_words_abi.restype = ctypes.c_void_p
+    align.restype = ctypes.c_void_p
     lib.crispasr_align_result_n_words.argtypes = [ctypes.c_void_p]
     lib.crispasr_align_result_n_words.restype = ctypes.c_int
     lib.crispasr_align_result_word_text.argtypes = [ctypes.c_void_p, ctypes.c_int]
@@ -1294,8 +1323,8 @@ def align_words(
             fn.restype, fn.argtypes = result_type, args
 
     pcm_np = _mono_pcm(pcm)
-    res = lib.crispasr_align_words_abi(
-        aligner_model.encode("utf-8"),
+    res = align(
+        *(model.encode("utf-8") for model in models),
         transcript.encode("utf-8"),
         pcm_np.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         int(len(pcm_np)),
