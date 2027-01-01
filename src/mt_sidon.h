@@ -35,6 +35,10 @@ struct mt_sidon_params {
     // tracks of a recording by one shared gain so, summed, they have the raw
     // input mixture's RMS level. Relative speaker balance is preserved.
     bool match_input_level;
+    // Default on (upstream Sidon PR #27 / --no-refresh-cache): for recordings
+    // longer than 120 s, use the refreshed streaming speaker-cache ranking.
+    // false restores the previous selection rule.
+    bool refresh_cache;
 };
 
 struct mt_sidon_result {
