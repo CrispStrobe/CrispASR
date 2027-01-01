@@ -37,6 +37,10 @@ No existing CLI flag, C ABI, or registry entry changes behavior.
 - Check identical logical tensor inventory and shapes, protected raw bytes,
   provenance, count and exact type of 128 matrices; record finite dequantized
   weight differences and file sizes.
+- Report serialized rank changes for protected tensors. GGML's writer omits
+  trailing singleton extents, so `frontend.fb` can serialize as `[257,128]`
+  from `[257,128,1]` while retaining the same GGML extents. Audit the exact
+  canonical rank, dtype and bytes. Reject other extent changes.
 - Run the same English and Japanese mono 16 kHz PCM and original units through
   native F32 and each candidate, recording end-to-end single-run elapsed time,
   exact IDs/cuts/text/CTC frame count, changed token spans and repairs, coarse,
@@ -53,3 +57,10 @@ Hosted workflow `issue813 Nemotron reference` runs the full F32 parity gate
 first and the additional candidate gate on this branch (or explicit manual
 capture flags). No GPU or publication is required. Any further quantized
 Hybrid/CLI/ABI enablement needs separate qualification.
+
+The [first hosted run](https://github.com/CrispStrobe/CrispASR/actions/runs/53114602171)
+at `901da63729bfa08beb9d29b7e7e6e377ae798598` generated both candidates and
+rejected each in the protected-tensor audit at `frontend.fb`. The rank-only
+difference stopped the audit before the candidate timing and alignment
+checks. The corrected audit has model-free controls and still requires
+hosted candidate qualification at the repaired head.

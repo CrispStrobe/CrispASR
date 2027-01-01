@@ -43,6 +43,7 @@ on:
       - 'tests/test-nemotron-fa-*'
       - 'tools/ci-heavy/issue813_japanese_fixture.py'
       - 'tools/ci-heavy/issue813_quantization_probe.py'
+      - 'tests/test_nemotron_fa_quantization_audit.py'
       - 'examples/crispasr-quantize/main.cpp'
   workflow_dispatch:
     inputs:
@@ -311,6 +312,7 @@ jobs:
       - name: Encoder quantization recipe controls
         if: always() && (github.ref_name == 'codex/issue813-nemotron-encoder-quantization' || inputs.capture_quantization)
         run: |
+          python tests/test_nemotron_fa_quantization_audit.py
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Isrc tests/test-nemotron-fa-quantization.cpp -o /tmp/nemotron-quantization-controls
           /tmp/nemotron-quantization-controls
       - name: Build and verify encoder-only Q8_0 / Q4_K candidates

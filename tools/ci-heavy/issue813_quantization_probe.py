@@ -44,6 +44,25 @@ def tensors(reader):
     return result
 
 
+def audit_protected_tensor(source, candidate):
+    source_dims = tuple(map(int, source.shape))
+    candidate_dims = tuple(map(int, candidate.shape))
+    rank_change = None
+    if source_dims != candidate_dims:
+        # GGML pads the extents with ones. Its GGUF writer emits only through
+        # the last non-unit extent, retaining at least one dimension.
+        logical_rank = len(source_dims)
+        while logical_rank > 1 and source_dims[logical_rank - 1] == 1:
+            logical_rank -= 1
+        if candidate_dims != source_dims[:logical_rank]:
+            raise ValueError(f"changed logical shape: {source.name}")
+        rank_change = {"source_gguf_dims": source_dims, "candidate_gguf_dims": candidate_dims}
+    if (source.tensor_type != candidate.tensor_type or
+            hashlib.sha256(source.data.data).digest() != hashlib.sha256(candidate.data.data).digest()):
+        raise ValueError(f"changed protected tensor: {source.name}")
+    return rank_change
+
+
 def audit(source, candidate, recipe):
     old, new = gguf.GGUFReader(str(source)), gguf.GGUFReader(str(candidate))
     original, converted = tensors(old), tensors(new)
@@ -56,16 +75,17 @@ def audit(source, candidate, recipe):
             raise ValueError(f"changed provenance: {key}")
     expected = {"q8_0": gguf.GGMLQuantizationType.Q8_0, "q4_k": gguf.GGMLQuantizationType.Q4_K}[recipe]
     count, unchanged, elements, squared, max_abs = 0, 0, 0, 0.0, 0.0
+    rank_canonicalizations = {}
     for name, a in original.items():
         b = converted[name]
-        if tuple(a.shape) != tuple(b.shape):
-            raise ValueError(f"changed logical shape: {name}")
         if name not in MATRICES:
-            if a.tensor_type != b.tensor_type or hashlib.sha256(a.data.data).digest() != hashlib.sha256(b.data.data).digest():
-                raise ValueError(f"changed protected tensor: {name}")
+            rank_change = audit_protected_tensor(a, b)
+            if rank_change is not None:
+                rank_canonicalizations[name] = rank_change
             unchanged += 1
             continue
-        if tuple(a.shape) != MATRICES[name] or a.tensor_type != gguf.GGMLQuantizationType.F32 or b.tensor_type != expected:
+        if (tuple(a.shape) != MATRICES[name] or tuple(b.shape) != MATRICES[name] or
+                a.tensor_type != gguf.GGMLQuantizationType.F32 or b.tensor_type != expected):
             raise ValueError(f"wrong matrix type or shape: {name}")
         values = dequantize(b.data, b.tensor_type)
         if values.shape != a.data.shape or not np.isfinite(values).all():
@@ -78,6 +98,7 @@ def audit(source, candidate, recipe):
     if count != 128 or candidate.stat().st_size >= source.stat().st_size:
         raise ValueError("candidate did not quantize exactly 128 matrices or save space")
     return {"quantized": count, "protected_byte_identical": unchanged, "elements": elements,
+            "protected_rank_canonicalizations": rank_canonicalizations,
             "weight_rmse": (squared / elements) ** 0.5, "weight_max_abs": max_abs,
             "f32_bytes": source.stat().st_size, "candidate_bytes": candidate.stat().st_size}
 
