@@ -1,6 +1,13 @@
 ### TinyASR native ggml frontend (2027-01-01)
 
-- In progress, compare the pinned Zipformer and Zapformer frontend stages against the upstream diagnostic traces before porting the encoder stacks.
+- The [converter and full-context references](tools/tinyasr-ggml/README.md)
+  cover English Zipformer and Korean Zapformer. An independent Rust reader
+  verified all 1,375 dequantized weights by shape and digest. Kaggle CPU
+  version 1 compared seven native frontend stages in both precision arms.
+- English packed `conv2` and `convnext` minimum cosine was 0.992098 and
+  0.998367. The F32 reference isolates the packed kernel's activation
+  quantization. Port the encoder layers and decoder against the archived
+  references before qualifying a native recognition path.
 
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
