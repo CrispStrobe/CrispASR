@@ -3,7 +3,9 @@
 - Capture the grouped convolution and gated LSTM predictor separately from
   the ordered token and TDT duration logits. Use three already-frozen English
   encoder frames and six forced contexts, with packed and F32-decoder arms.
-- Qualify blank initialization and state updates before native search.
+- Kaggle CPU version 7 captured both arms. Their token and duration argmaxes
+  matched on all 18 teacher-forced row/history pairs. Use the verified
+  subset and traces to validate the native predictor before search.
   [Boundary and fixture](docs/validation/tinyasr-en-decoder-boundary.md)
 
 ### TinyASR full Zapformer encoder (2027-01-01)
