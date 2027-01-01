@@ -273,9 +273,9 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             return false;
         };
         const int rev = gguf_find_key(ctx_in, "nemotron-fa-reference.source_revision");
-        if (!is_nemotron_fa || (qtype != GGML_TYPE_Q8_0 && qtype != GGML_TYPE_Q4_K) ||
-            !g_type_overrides.empty() || requested_imatrix || gguf_find_key(ctx_in, encoder_quantization_key) >= 0 ||
-            rev < 0 || gguf_get_kv_type(ctx_in, rev) != GGUF_TYPE_STRING ||
+        if (!is_nemotron_fa || (qtype != GGML_TYPE_Q8_0 && qtype != GGML_TYPE_Q4_K) || !g_type_overrides.empty() ||
+            requested_imatrix || gguf_find_key(ctx_in, encoder_quantization_key) >= 0 || rev < 0 ||
+            gguf_get_kv_type(ctx_in, rev) != GGUF_TYPE_STRING ||
             std::string(gguf_get_val_str(ctx_in, rev)) != "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1")
             return reject_reference();
         int eligible = 0;
