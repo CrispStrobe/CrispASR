@@ -192,6 +192,12 @@ python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/
 python3 -B tools/validation/verify_arabic_word_review.py docs/validation/arabic-word-review-20261230.json
 ```
 
+The verifier flags five duplicate fatḥatan pairs and 14 optional fatḥa
+variants of the negative particle. It sends the other five pairs to
+context review, including the lām and sukūn cases above. The focused
+controls cover different conjunctions, a conflicting kasra, and the two
+editorial placements of a single fatḥatan.
+
 The version 10 source SHA-256 was `eb4650d9ef80f6e90059bf2d98ab3b1ba30f3127b2304f6b1f18a802afeccb76`. The review uses PyTorch development predictions and a single seed. It has no second editorial reading or audio scoring.
 
 ## Duplicate fatḥatan training trial
