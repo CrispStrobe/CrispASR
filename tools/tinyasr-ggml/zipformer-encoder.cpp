@@ -39,7 +39,7 @@ std::string value(const gguf_context* file, const char* key) {
 int main(int argc, char** argv) {
     try {
         require(argc >= 3, std::string("usage: ") + argv[0] +
-                               " model.gguf reference.gguf [--depthwise=ssm|taps] [--allocator=sched|arena] "
+                               " model.gguf reference.gguf [--depthwise=ssm|taps|cpu] [--allocator=sched|arena] "
                                "[--attention=materialized|fused-softmax|flash] [--benchmark [--verify-repeats]]");
         using core_tinyasr::AttentionKernel;
         using core_tinyasr::DepthwiseKernel;
@@ -52,6 +52,8 @@ int main(int argc, char** argv) {
             const std::string_view flag(argv[i]);
             if (!depthwise_flag && (flag == "--depthwise=ssm" || flag == "--depthwise=taps"))
                 depthwise_flag = flag == "--depthwise=ssm" ? DepthwiseKernel::ssm : DepthwiseKernel::taps;
+            else if (!depthwise_flag && flag == "--depthwise=cpu")
+                depthwise_flag = DepthwiseKernel::cpu;
             else if (!scheduled_flag && (flag == "--allocator=sched" || flag == "--allocator=arena"))
                 scheduled_flag = flag == "--allocator=sched";
             else if (!attention_flag && flag == "--attention=materialized")
@@ -217,6 +219,8 @@ int main(int argc, char** argv) {
             std::printf("timing load_ms=%.6f build_ms=%.6f graph_bytes=%zu nodes=%d ctx_bytes=%zu sched_bytes=%zu\n",
                         load_ms, elapsed_ms(build_start), ctx_bytes + sched_bytes, ggml_graph_n_nodes(operations),
                         ctx_bytes, sched_bytes);
+            if (depthwise == DepthwiseKernel::cpu)
+                std::printf("depthwise_frame %s\n", core_cpu_depthwise::frame_kernel_name());
         }
         std::vector<float> readback;
         const auto compare = [&] {

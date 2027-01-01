@@ -46,6 +46,13 @@
   so materialized attention remains selected.
   [Measurements](tools/validation/tinyasr/DEFAULTS.md)
 
+### TinyASR channel-major CPU depthwise convolution (2027-01-01)
+
+- Compare the default SSM kernel against the existing Conformer CPU kernel on
+  the same scheduled graphs. The candidate uses channel-major activations
+  and performs zero-padding inside the kernel. Check the same three frozen
+  encoder traces and report the selected CPU implementation.
+
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
 - Capture the grouped convolution and gated LSTM predictor separately from
