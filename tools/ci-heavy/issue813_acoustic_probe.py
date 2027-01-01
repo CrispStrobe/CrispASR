@@ -11,12 +11,15 @@ import numpy as np
 import soundfile as sf
 
 from issue813_native_probe import diff, selected
+from issue813_tokenizer_probe import native_tokenize
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("gguf", "audio", "reference", "acoustic-probe", "coarse-probe", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--tokenizer-probe", type=Path,
+                        help="require native SentencePiece IDs/cuts, rather than supplied reference IDs")
     args = parser.parse_args()
     report = json.loads((args.reference / "reference.json").read_text())
     if (report["requested_mode"] != "original" or report["device"] != "cpu" or "error" in report
@@ -79,6 +82,15 @@ def main():
             raise ValueError(f"missing stages: {set(stages) - set(measured)}")
         tokenization = report["tokenization"]
         ids, cuts, first = (tokenization[k] for k in ("ids", "word_spans", "first_content"))
+        native_text = None
+        if args.tokenizer_probe:
+            native_text = native_tokenize(args.tokenizer_probe, args.gguf, report["units"], temp)
+            if native_text is None or any(native_text[k] != tokenization[k]
+                                          for k in ("blank", "ids", "word_spans", "first_content")):
+                raise ValueError("native SentencePiece IDs or unit cuts differ from pinned capture")
+            # Consume native text IDs and cuts in the CTC probe, not the
+            # upstream arrays (which are used strictly as expected values).
+            ids, cuts, first = (native_text[k] for k in ("ids", "word_spans", "first_content"))
         paths = report["coarse_token_path"]
         expected_words = [[paths[i][0], paths[end - 1][1]] for (_, end), i in zip(cuts, first)]
         if expected_words != [[round(w["ctc_start"] / .04), round(w["ctc_end"] / .04)] for w in report["words"]]:
@@ -96,6 +108,10 @@ def main():
                    "scope": "native F32 acoustic base from PCM/GGUF, reference tokenizer IDs, native coarse CTC",
                    "stages": measured, "ctc": {"tokens": len(ids), "words": len(cuts), "native_exit": run.returncode,
                                                "exact_path_match": run.returncode == 0}}
+        if native_text is not None:
+            receipt["scope"] = "native F32 acoustic base from PCM/GGUF, native SentencePiece IDs/cuts, native coarse CTC"
+            receipt["tokenizer"] = {"exact_ids_and_cuts": True, "unicode_version": native_text["unicode_version"],
+                                    "tokens": len(ids), "units": len(cuts)}
         args.output.write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
         if run.returncode or not all(v["passes"] for v in measured.values()):
             raise SystemExit("native acoustic base/reference parity gate failed")

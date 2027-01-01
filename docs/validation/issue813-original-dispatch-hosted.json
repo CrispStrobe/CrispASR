@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "source": "Decoded hosted job log (artifact listed, ZIP not downloaded); both fixture receipts exactly as printed. Formatter postimage Git blob prefixes verified from log.",
+  "run_id": 53029642451,
+  "job_id": 164202637804,
+  "head_sha": "764dbe7fb06ad475a85878df5774c189f135d6bc",
+  "artifact_id": 18356104718,
+  "reported_artifact_sha256": "d4fbbd81cf77d85d87d8c9f487a052ad7f601ace60f3777282ffb5a4c59900cc",
+  "functional_steps": "all passed, only final clang-format step failed",
+  "english": {
+    "schema": 1,
+    "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+    "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+    "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+    "scope": "opt-in Original CPU C ABI and CLI, centisecond grid",
+    "words": 22,
+    "exact_matches": {
+      "original_words": true,
+      "cli_equals_abi": true,
+      "no_character_predictions": true,
+      "companion_rejected": true
+    },
+    "physical_intervals": true,
+    "abi_offset_cache_thread_grouping_and_invalid_controls": true,
+    "endpoint_mae_seconds": 0.0029437763835726753,
+    "endpoint_max_abs_seconds": 0.004914710998535021,
+    "max_limit_seconds": 0.0071
+  },
+  "japanese": {
+    "schema": 1,
+    "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+    "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+    "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+    "scope": "opt-in Original CPU C ABI and CLI, centisecond grid",
+    "words": 14,
+    "exact_matches": {
+      "original_words": true,
+      "cli_equals_abi": true,
+      "no_character_predictions": true,
+      "companion_rejected": true
+    },
+    "physical_intervals": true,
+    "abi_offset_cache_thread_grouping_and_invalid_controls": true,
+    "endpoint_mae_seconds": 0.0030325870339625066,
+    "endpoint_max_abs_seconds": 0.004953655898570997,
+    "max_limit_seconds": 0.0071
+  },
+  "format_postimage_blobs": {
+    "src/crispasr_aligner.cpp": "fa26f1e7d7cdd49b9d8e8b6cd2a436904a3104b7",
+    "tests/test-nemotron-fa-dispatch-reference.cpp": "a862ee67b3e19548dd8900d2c626f17235f975ee",
+    "tests/test-nemotron-fa-dispatch.cpp": "7e4be4a2daadaa0a4fd9aeffa83f910b0f2985bc",
+    "tests/test_align_only.cpp": "a2a343826933846a5ffa676650f43ed3af3e70ae"
+  }
+}

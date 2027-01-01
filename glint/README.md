@@ -69,4 +69,4 @@ and rewrites *only* the marker line below — the prose above is
 maintained here by hand and does not auto-update, so a codec added
 upstream will not be described until this file is edited.
 
-Synced at upstream commit: `b4b3f45fcb92955b80d3b0b184822538ca99775f` (Merge pull request #7 from CrispStrobe/feat/optional-aac).
+Synced at upstream commit: `31b7167cef0279c59a607a5d4e7276b6f96a4399` (Use pinned VisualOn AAC-LC tables, fix Opus timing and ship AAC-disabled binaries with streaming WASM).

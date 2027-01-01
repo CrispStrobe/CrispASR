@@ -45,8 +45,20 @@ class CohereV2RetryFailures(unittest.TestCase):
         cls.temp.cleanup()
 
     def check_case(self, route, stage):
-        run = subprocess.run([str(self.binary), route, stage], capture_output=True, text=True, timeout=15)
+        # Both routes are checked against HF candidate selection and stopping rules.
+        env = dict(os.environ, CRISPASR_BEAM_SEMANTICS='hf')
+        run = subprocess.run([str(self.binary), route, stage], env=env, capture_output=True, text=True, timeout=15)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_looping_retry_stops_before_the_next_expansion(self):
+        for route in ('batched', 'snapshot'):
+            with self.subTest(route=route):
+                self.check_case(route, 'loop')
+
+    def test_aborted_beam_with_no_winner_is_retried(self):
+        for route in ('batched', 'snapshot'):
+            with self.subTest(route=route):
+                self.check_case(route, 'aborted')
 
     def test_batched_prefill_failure_preserves_original(self):
         self.check_case('batched', 'prefill')

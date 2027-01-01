@@ -300,6 +300,7 @@ TEST_CASE("every emitted backend name is a name a surface can open", "[unit][arc
         "hikari",  // sbintuitions/hikari-medium
         "arktts",
         "meanvc2",
+        "tiny-voca", // oddadmix/tiny-voca-arabic-code-switching
     };
     size_t n = 0;
     const core_arch::entry* k = core_arch::table(&n);

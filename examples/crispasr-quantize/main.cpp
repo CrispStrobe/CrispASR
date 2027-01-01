@@ -350,6 +350,15 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     // text.* index tables — stays at source precision. The dwconv kernels are
     // 3-D and already fall out via ok_dims.
     const bool is_supertonic = (arch == "supertonic-tts");
+    // Tiny-Voca TTS (arch "tiny-voca"): all 2-D matmul rows are 192 or 640
+    // wide, so no K-quant tiles them (Q6_K -> Q8_0, Q5_K -> Q5_0, Q4_K -> Q4_0
+    // row-width fallbacks). Measured on the pinned probe (docs/validation/
+    // tiny-voca-20261231.md#quantization): F32, Q8_0 (0/110 English ASR word
+    // errors; acoustic cos 0.99998), Q4_0/Q4_K (acoustic cos 0.70, 5 drifted
+    // durations, 1/110). Floor below: block matmuls F16 + the 8 small
+    // projection/embedding matrices F32 = F32-like audio (waveform cos 0.9993
+    // male / 0.9998 female, exact durations, ASR tokens equal to F32).
+    const bool is_tiny_voca = (arch == "tiny-voca" || arch == "tiny_voca");
 
     const bool is_chatterbox =
         (arch.find("chatterbox") != std::string::npos || arch.find("kartoffelbox") != std::string::npos);
@@ -1548,6 +1557,26 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         if (vibevoice_q8_floor && should_quantize && ggml_is_quantized(target_types[i]) &&
             ncols % ggml_blck_size(GGML_TYPE_Q8_0) == 0) {
             target_types[i] = GGML_TYPE_Q8_0;
+        }
+
+        // Tiny-Voca TTS floor (see the tiny-voca note near is_tiny_voca above).
+        // Every 2-D matmul row is 192 or 640 wide, so no K-quant tiles them:
+        // Q6_K/Q5_K/Q4_K fall back to Q8_0/Q5_0/Q4_0. Measured on the pinned
+        // probe (docs/validation/tiny-voca-20261231.md): Q4_0/Q4_K acoustic
+        // cosine 0.70, 5 durations drifted, English ASR 1/110 vs 0/110. Keep
+        // the 44 block matmuls at F16 and the eight small projection/embedding
+        // matrices (tokens, stress, voices, frame_voices, duration.out,
+        // prosody_head, vocoder.harmonic, vocoder.noise) at F32 for every
+        // sub-8-bit request: waveform cos 0.9993 male / 0.9998 female, exact
+        // durations, ASR tokens equal to F32, 13.6 MB. Q8_0 / Q6_K (-> Q8_0)
+        // / F16 requests pass through unchanged. --tensor-type still wins.
+        if (is_tiny_voca && should_quantize && ggml_is_quantized(target_types[i]) &&
+            target_types[i] != GGML_TYPE_Q8_0 && target_types[i] != GGML_TYPE_F16) {
+            const bool block_matmul =
+                sname.find(".blocks.") != std::string::npos && ends_with(".weight") &&
+                (sname.find(".attention.") != std::string::npos || sname.find(".expand.") != std::string::npos ||
+                 sname.find(".project.") != std::string::npos);
+            target_types[i] = block_matmul ? GGML_TYPE_F16 : GGML_TYPE_F32;
         }
 
         // FastConformer conv pointwise Q8_0 floor: sub-8-bit quants are both
