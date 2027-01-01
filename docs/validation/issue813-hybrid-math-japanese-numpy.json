@@ -1,0 +1,229 @@
+{
+  "schema": 1,
+  "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+  "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+  "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+  "numpy_only": true,
+  "scope": "exact pinned V2 search and no-FB features, synthetic Dense/MLP outputs on captured Original logits",
+  "fusion_reference": "independent NumPy formula",
+  "measurements": {
+    "start": {
+      "interpolated.f64": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 1e-12,
+        "passes": true
+      },
+      "norm_local.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 2e-06,
+        "passes": true
+      },
+      "norm_dense.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 2e-06,
+        "passes": true
+      },
+      "features.f32": {
+        "shape": [
+          14,
+          15
+        ],
+        "mae": 1.1779013134184337e-08,
+        "max_abs": 1.7881393432617188e-07,
+        "limit": 3e-06,
+        "passes": true
+      },
+      "mask.u8": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0,
+        "passes": true
+      },
+      "bad.u8": {
+        "shape": [
+          14
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0,
+        "passes": true
+      },
+      "mean.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.0007411411830357143,
+        "max_abs": 0.001953125,
+        "limit": 0.01,
+        "passes": true
+      },
+      "median.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0.01,
+        "passes": true
+      },
+      "probabilities.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 2.8910028676253847e-09,
+        "max_abs": 5.960464477539063e-08,
+        "limit": 3e-06,
+        "passes": true
+      },
+      "median_probabilities.f32": {
+        "shape": [
+          14,
+          33
+        ],
+        "mae": 2.8910028676253847e-09,
+        "max_abs": 5.960464477539063e-08,
+        "limit": 3e-06,
+        "passes": true
+      },
+      "boundary.f64": {
+        "shape": [
+          14,
+          241
+        ],
+        "mae": 2.3316705426080875e-10,
+        "max_abs": 5.960464477539063e-08,
+        "limit": 2e-06,
+        "passes": true
+      },
+      "path.i32": {
+        "shape": [
+          46,
+          2
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0,
+        "passes": true
+      }
+    },
+    "end": {
+      "interpolated.f64": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 1e-12,
+        "passes": true
+      },
+      "norm_local.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 2e-06,
+        "passes": true
+      },
+      "norm_dense.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 2e-06,
+        "passes": true
+      },
+      "features.f32": {
+        "shape": [
+          14,
+          15
+        ],
+        "mae": 1.2665987014770507e-08,
+        "max_abs": 2.384185791015625e-07,
+        "limit": 3e-06,
+        "passes": true
+      },
+      "mask.u8": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0,
+        "passes": true
+      },
+      "bad.u8": {
+        "shape": [
+          14
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0,
+        "passes": true
+      },
+      "mean.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.00017438616071428572,
+        "max_abs": 0.0009765625,
+        "limit": 0.01,
+        "passes": true
+      },
+      "median.f32": {
+        "shape": [
+          14
+        ],
+        "mae": 0.0,
+        "max_abs": 0.0,
+        "limit": 0.01,
+        "passes": true
+      },
+      "probabilities.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 1.2719252047786295e-09,
+        "max_abs": 5.960464477539063e-08,
+        "limit": 3e-06,
+        "passes": true
+      },
+      "median_probabilities.f32": {
+        "shape": [
+          14,
+          61
+        ],
+        "mae": 1.2719252047786295e-09,
+        "max_abs": 5.960464477539063e-08,
+        "limit": 3e-06,
+        "passes": true
+      }
+    }
+  }
+}

@@ -634,6 +634,8 @@ static bool whisper_params_parse_arg_backend_vad(int argc, char** argv, int& i, 
         params.mtsidon_batch_speakers = true;
     } else if (arg == "--mtsidon-match-input-level" || arg == "--match-input-level") {
         params.mtsidon_match_input_level = true;
+    } else if (arg == "--mtsidon-no-refresh-cache" || arg == "--no-refresh-cache") {
+        params.mtsidon_refresh_cache = false;
     } else if (arg == "--cache-dir") {
         params.cache_dir = ARGV_NEXT;
     } else if (arg == "--alt") {
@@ -1868,6 +1870,10 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "             --mtsidon-match-input-level [%-7s] MT-Sidon: scale tracks to sum to the raw "
             "input RMS (alias --match-input-level; env CRISPASR_MTSIDON_MATCH_INPUT_LEVEL=1)\n",
             params.mtsidon_match_input_level ? "on" : "off");
+    fprintf(out,
+            "             --mtsidon-no-refresh-cache [%-7s] MT-Sidon: use the previous long-recording "
+            "speaker-cache ranking (alias --no-refresh-cache; env CRISPASR_MTSIDON_REFRESH_CACHE=0)\n",
+            params.mtsidon_refresh_cache ? "false" : "true");
     fprintf(out,
             "             --tts-steps N            [%-7d] diffusion/ODE steps (vibevoice 10-20; irodori 40; "
             "chatterbox/f5/tada)\n",

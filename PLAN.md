@@ -1,3 +1,29 @@
+### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
+
+- Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
+- Fixed RIFF padding for odd PCM24 payloads, dimension validation, rejected
+  encodings before destination truncation, and write/close error accounting.
+  Valid PCM16 output stays byte-identical to the legacy serializer.
+- Validation: 24/24 focused CTest entries passed: 22 Catch2 cases, 11 filesystem
+  methods, and 30 real FFmpeg decoder roundtrips. The filesystem/decoder tests
+  also passed under UBSan. Padding, truncation and failed-write controls fail
+  on the original PR head. No model inference, full backend build or GPU run.
+
+### Cohere v2 early-abort review — #823 (reviewed 2027-01-01, Codex)
+
+- Preserve the contributor's incremental detector, beam guard and full replay
+  behavior. Review found no production blocker. CTest now discovers the early
+  abort suite and a production-extracted recovery/replay suite.
+- Local CTest ran 40 Python-driven cases, including 378 paired beam searches and
+  eight failed-split/replay cases. The recovery suite also passed address and
+  undefined-behavior sanitizers (leak detection unavailable in the sandbox).
+- The real-model memory workflow now compares explicit ON/OFF arms of the same
+  executable byte for byte, including tokens, scores, words and timestamps.
+  This ordinary-speech check does not establish abort-path activation or the
+  reported long-form speedup. The eight-hour report establishes 52 matching
+  recovery events; full transcript equality and its assumed timing labels are
+  separate claims. Merge only the combined candidate with green CI.
+
 ### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
 
 - PR: https://github.com/CrispStrobe/CrispASR/pull/832 (branch `feat/tiny-voca-tts-20261231`).
@@ -268,6 +294,71 @@
   Hosted numerical and build/controls passed; only exact clang-format
   patch required. Original native pipeline integration and V2 hybrid remain
   separate. Tokenizer PR #822 merged 2026-12-31.
+- **NFA03 V2 search/fusion math claim (2026-12-31, Codex):** independently
+  port the pinned plain-text word-conditioned Dense interpolation,
+  boundary potential/START probability bonus, byte-trace CTC search with
+  exact tie order, and fb=False adaptive Fusion feature, mask, mean/median
+  and exact physical endpoint semantics. Use pinned hybrid.py numerical
+  equations on synthetic logits and captured Original CTC emissions; Dense
+  and Fusion weights/actual CUDA BF16 inference are separate gates.
+  Implemented the source-reviewed byte-trace dynamic program (entry bonus,
+  interior blank penalty, stay/step/skip ties), Dense interpolation and
+  START bonus, no-FB normalized logits/moments/15-channel features, adaptive
+  mean/median masked expectations/fallback and exact END bound clamp.
+  Unit controls and ASan/UBSan pass. Pinned wheel verified; extracted
+  source functions against both captured Original CTC/head logits with
+  seeded synthetic Dense and adaptive coefficients: 44/44 arrays pass,
+  boundary score max abs 5.96e-8, exact both token paths and normalized
+  masks, maximum fusion time error 0.001954 ms. NumPy-only independent
+  Fusion formula, not counterpart CUDA or real model weights.
+  [English](docs/validation/issue813-hybrid-math-jfk-numpy.json),
+  [Japanese](docs/validation/issue813-hybrid-math-japanese-numpy.json).
+  Hosted pinned Fusion.forward CPU synthetic-coefficient gate passed all
+  44/44 arrays in run 52944741671, with max timing difference 0.002930 ms.
+- **NFA03 V2 Dense/Fusion weight follow-up claim (2026-12-31, Codex):**
+  convert only the verified pinned Dense/Fusion .pt checkpoints with
+  weights_only=True, strictly validate shapes/config/hash and roundtrip
+  to a separate lossless F32 GGUF. Port word-conditioned Dense input
+  preparation, subpixel/dilated masked network and adaptive Fusion MLP
+  using shared CPU GGML matrices. Qualify against pinned real-weight
+  PyTorch F32 CPU diagnostic (round input storage per source; no CUDA
+  autocast), not full V2 CUDA BF16 or end-to-end accuracy.
+  Implemented 32-tensor strict conversion/roundtrip and GGML provider,
+  native Dense input rounding/padding/word pools, subpixel and four masked
+  dilated convolution blocks, global/conditional scores and real adaptive
+  15-to-32-to-4 Fusion. Local strict C++ controls and ASan/UBSan pass;
+  Python scripts syntax-checked. Hosted gates compare real pinned weights
+  on both speech fixtures, independently check source and shared-timeline
+  preparation, F32 Dense outputs, Fusion features/coefficients/distributions
+  and timings. Hosted strict conversion and real GGML neural parity passed
+  42/42 arrays across both fixtures; Dense global max abs 6.676e-6,
+  conditioned max 5.723e-6, adaptive coefficients max 9.537e-7, probabilities
+  max 1.789e-7. Source and shared-timeline mel/hidden/context/mask all exact.
+  Diagnostics use captured Original hidden/path/local logits, not V2 BF16.
+- **NFA03 V2 orchestration follow-up claim (2026-12-31, Codex):**
+  join the native coarse path, Original-path Dense, START bonus/search,
+  re-pool after a changed path, adaptive START, physical repair, END
+  features/Fusion and exact endpoint clamp. Keep the CPU F32 path explicitly
+  diagnostic, with BF16 hidden storage, no public dispatch or full V2 CUDA
+  claim. Add model-free transactional/chunking/changed-path controls.
+  Implemented generic and two-GGUF native F32 diagnostic pipelines, with
+  full-vocabulary initial CTC, lossless subset extraction for search,
+  one Dense pass on initial word pools and START re-pooling on changed
+  paths. Strict native controls and ASan/UBSan pass, including forced
+  changed path, single/multi-batch agreement, bounded intervals and
+  transactional rejection. Hosted both-fixture probe starts from PCM and
+  explicit units; compares pinned Python F32 diagnostic (Original CPU
+  acoustic capture, actual weights and source V2 functions, no autocast),
+  exact initial/selected paths and physical/timing checks. Actual run
+  52944741671 passed 8/8 exact checks per fixture, all 36 physical word
+  intervals; maximum final endpoint error 4.39454 microseconds English,
+  4.88282 microseconds Japanese, MAE 1.05482/1.02858 microseconds. All
+  functional steps passed; only clang-format failed. Recovered exact
+  15-file formatter patch from the job log and verified output blob IDs.
+  [Log-derived receipt](docs/validation/issue813-hybrid-hosted-f32.json)
+  records measured arrays, exact checks and artifact metadata; artifact
+  ZIP download not available this turn. Confirmation run 53027731365 passed;
+  combined-tree reference 53029509880 and broad CI passed; merged #834.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
@@ -301,7 +392,44 @@
   [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
   receipts from SHA-256 verified artifact 18320418366. The only job failure
   was five-file clang-format; applied its exact patch and blob-verified.
-  Confirmation run pending. No CUDA BF16, V2, or public dispatch claim.
+  Original confirmation run 52944545259 passed; PR #827 broad CI passed all
+  13 jobs after the iOS rerun and merged as ab0edee9b1abc2c6cef51340b55249efb2f39600.
+  START/END PR #825 merged as de1803fb797187e653b51743f26acaa6fd54921d.
+  Hybrid exact-head reference confirmation 53027731365 passed. Reconciled
+  current main without discarding its unrelated changes; final combined-tree
+  qualification passed; #834 merged. No CUDA BF16, V2, or public dispatch claim.
+- **NFA04 Original shared dispatch claim (2026-12-31, Codex):**
+  integrate only the qualified Original CPU reference GGUF into existing
+  shared alignment, C ABI and CLI via authoritative GGUF architecture.
+  Keep native SentencePiece/ICU opt-in, fail closed if unavailable/malformed
+  or given the non-runnable Hybrid companion, preserve explicit whitespace
+  units (including presegmented Japanese), original display text and
+  legacy grouping counts, reject clips outside the current 120 s contract.
+  Preserve existing centisecond ABI with bounded nearest rounding and
+  fail transactional for unrepresentable intervals. Test architecture
+  routing, wrong bundle, cache/thread/offset and existing Qwen/CTC paths;
+  actual C ABI and CLI parity on both pinned PCM/text fixtures. No Hybrid
+  production dispatch, quantization, registry publication or CUDA claim.
+- **NFA04 Original CPU shared dispatch implementation (2026-12-31):**
+  architecture-first opt-in shared runtime, unchanged public ABI, explicit
+  text units and physical centisecond conversion. Standalone model-free
+  controls passed with g++ strict warnings and UBSan; all 15 existing Qwen
+  alignment regression tests passed locally. Synthetic receipt/JSON contract
+  check passed (not actual inference). Added hosted actual checkpoint
+  CLI/ABI, cache/thread/offset, segment grouping and wrong-bundle probes.
+  See [integration notes](docs/validation/issue813-nemotron-original-dispatch.md).
+  Hosted run 53029642451 built the opt-in CLI and shared ABI; all functional
+  gates passed on pinned English (22) and Japanese (14) words. Exact CLI/ABI
+  equality, original text, companion rejection, offset/cache/thread/grouping
+  and physical intervals. Max endpoint error 4.915 / 4.954 ms (centisecond
+  grid; 7.1 ms gate). Only clang-format failed; applied exact four-file
+  patch and verified Git blob prefixes. [Log-derived receipt](docs/validation/issue813-original-dispatch-hosted.json).
+  Fresh exact-head reference and broad CI pending; no deployment claim.
+  Original pipeline PR #827 merged as ab0edee9b1abc2c6cef51340b55249efb2f39600
+  after all 13 broad CI jobs passed. Hybrid #834 exact-head reference
+  confirmation 53027731365 and combined-tree run 53029509880 passed;
+  all 13 broad CI jobs passed. Hybrid #834 merged as
+  6aa4472d5561d8dcd24f9c7c5d1be98698bb2018 (2027-01-01).
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and

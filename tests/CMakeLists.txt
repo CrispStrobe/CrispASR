@@ -5,6 +5,12 @@ add_executable(test-spec-decode test-spec-decode.cpp)
 add_test(NAME spec-decode COMMAND test-spec-decode)
 set_tests_properties(spec-decode PROPERTIES LABELS "unit;cohere_v2")
 
+add_executable(test-sortformer-cache test-sortformer-cache.cpp)
+target_include_directories(test-sortformer-cache PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test-sortformer-cache PRIVATE Catch2::Catch2WithMain)
+add_test(NAME sortformer-cache COMMAND test-sortformer-cache)
+set_tests_properties(sortformer-cache PROPERTIES LABELS "unit;mtsidon")
+
 add_executable(test-spec-ctc test-spec-ctc.cpp)
 add_test(NAME spec-ctc COMMAND test-spec-ctc)
 set_tests_properties(spec-ctc PROPERTIES LABELS "unit;cohere_v2")
@@ -6940,6 +6946,26 @@ set_tests_properties(test-package-lib-bundle PROPERTIES
 # Discover Python before constructing commands or guarding their registration.
 # A later find_package leaves clean builds without the guarded unit tests.
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND AND NOT MSVC)
+    # Compile the actual CLI stem writer without loading separation models.
+    add_test(NAME separation-wav-filesystem
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_separation_wav_output.py
+            StemFilesystemTests -v)
+    set_tests_properties(separation-wav-filesystem PROPERTIES
+        LABELS "unit;separation" SKIP_RETURN_CODE 77 TIMEOUT 90)
+
+    # These are real encoder/filesystem/decoder checks, independent of inference.
+    # Missing FFmpeg is an explicit CTest skip; qualification runs can set
+    # CRISPASR_REQUIRE_FFMPEG=1 to require the decoders instead.
+    add_test(NAME separation-wav-decoders
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_separation_wav_output.py
+            StemDecoderTests -v)
+    set_tests_properties(separation-wav-decoders PROPERTIES
+        LABELS "live;separation" SKIP_RETURN_CODE 77 TIMEOUT 180)
+endif()
+
 if (Python3_Interpreter_FOUND)
     add_test(NAME test-vibevoice-converter-task
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vibevoice_converter_task.py)
@@ -7335,6 +7361,16 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_retry_failures.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-cohere-v2-retry-failures PROPERTIES LABELS "unit;cohere_v2;issue-664;issue-668" TIMEOUT 120)
+    add_test(NAME test-cohere-v2-early-abort
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_early_abort.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-early-abort PROPERTIES LABELS "unit;cohere_v2" TIMEOUT 120)
+    add_test(NAME test-cohere-v2-early-abort-recovery
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_early_abort_recovery.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-early-abort-recovery PROPERTIES LABELS "unit;cohere_v2" TIMEOUT 120)
     add_test(NAME test-cohere-v2-request-hotwords
         COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
             ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_request_hotwords.py
@@ -8498,9 +8534,33 @@ add_executable(test-nemotron-fa-original test-nemotron-fa-original.cpp)
 target_link_libraries(test-nemotron-fa-original PRIVATE nemotron-fa-core)
 add_test(NAME nemotron-fa-original-controls COMMAND test-nemotron-fa-original)
 set_tests_properties(nemotron-fa-original-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-hybrid test-nemotron-fa-hybrid.cpp)
+target_link_libraries(test-nemotron-fa-hybrid PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-hybrid-controls COMMAND test-nemotron-fa-hybrid)
+set_tests_properties(nemotron-fa-hybrid-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-hybrid-reference test-nemotron-fa-hybrid-reference.cpp)
+target_link_libraries(test-nemotron-fa-hybrid-reference PRIVATE nemotron-fa-core)
+add_executable(test-nemotron-fa-dense test-nemotron-fa-dense.cpp)
+target_link_libraries(test-nemotron-fa-dense PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-dense-controls COMMAND test-nemotron-fa-dense)
+set_tests_properties(nemotron-fa-dense-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-dense-reference test-nemotron-fa-dense-reference.cpp)
+target_link_libraries(test-nemotron-fa-dense-reference PRIVATE nemotron-fa-gguf)
+add_executable(test-nemotron-fa-hybrid-pipeline test-nemotron-fa-hybrid-pipeline.cpp)
+target_link_libraries(test-nemotron-fa-hybrid-pipeline PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-hybrid-pipeline-controls COMMAND test-nemotron-fa-hybrid-pipeline)
+set_tests_properties(nemotron-fa-hybrid-pipeline-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-dispatch test-nemotron-fa-dispatch.cpp)
+target_link_libraries(test-nemotron-fa-dispatch PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-dispatch-controls COMMAND test-nemotron-fa-dispatch)
+set_tests_properties(nemotron-fa-dispatch-controls PROPERTIES LABELS "unit;alignment;nemotron")
 if (CRISPASR_NEMOTRON_FA_TOKENIZER)
+    add_executable(test-nemotron-fa-dispatch-reference test-nemotron-fa-dispatch-reference.cpp)
+    target_link_libraries(test-nemotron-fa-dispatch-reference PRIVATE crispasr-lib)
     add_executable(test-nemotron-fa-original-reference test-nemotron-fa-original-reference.cpp)
     target_link_libraries(test-nemotron-fa-original-reference PRIVATE nemotron-fa-original-gguf)
+    add_executable(test-nemotron-fa-hybrid-pipeline-reference test-nemotron-fa-hybrid-pipeline-reference.cpp)
+    target_link_libraries(test-nemotron-fa-hybrid-pipeline-reference PRIVATE nemotron-fa-original-gguf)
     add_executable(test-nemotron-fa-unicode test-nemotron-fa-unicode.cpp)
     target_link_libraries(test-nemotron-fa-unicode PRIVATE nemotron-fa-tokenizer-gguf)
     add_test(NAME nemotron-fa-unicode-controls COMMAND test-nemotron-fa-unicode)
