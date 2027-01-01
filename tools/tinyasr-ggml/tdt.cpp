@@ -1,0 +1,163 @@
+#include "core/tinyasr_tdt.h"
+#include "crispasr_diff.h"
+#include "ggml-cpu.h"
+#include "gguf.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace {
+
+void require(bool ok, const std::string& message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+std::string value(const gguf_context* file, const char* key) {
+    const auto index = gguf_find_key(file, key);
+    require(index >= 0 && gguf_get_kv_type(file, index) == GGUF_TYPE_STRING, std::string("missing string ") + key);
+    return gguf_get_val_str(file, index);
+}
+
+struct TestCase {
+    const char* name;
+    std::vector<int32_t> emitted;
+};
+
+} // namespace
+
+int main(int argc, char** argv) {
+    try {
+        require(argc == 3, "usage: tinyasr-tdt-diff model.gguf reference.gguf");
+        ggml_context* weight_context = nullptr;
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> model(
+            gguf_init_from_file(argv[1], {false, &weight_context}), gguf_free);
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> weights(weight_context, ggml_free);
+        require(model && weights && value(model.get(), "general.architecture") == "tinyasr",
+                "expected TinyASR hybrid predictor and TDT weights");
+        ggml_context* reference_context = nullptr;
+        std::unique_ptr<gguf_context, decltype(&gguf_free)> ref_file(
+            gguf_init_from_file(argv[2], {true, &reference_context}), gguf_free);
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> metadata(reference_context, ggml_free);
+        require(ref_file && metadata && value(ref_file.get(), "crispasr.ref.tinyasr_language") == "en" &&
+                    value(model.get(), "tinyasr.source_sha256") ==
+                        value(ref_file.get(), "crispasr.ref.tinyasr_source_sha256"),
+                "model pack and English teacher-forced reference differ");
+        crispasr_diff::Ref reference;
+        require(reference.load(argv[2]), "could not load teacher-forced reference");
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> ctx(ggml_init({128u * 1024u * 1024u, nullptr, false}),
+                                                                ggml_free);
+        require(ctx != nullptr, "could not allocate TDT diagnostic");
+
+        constexpr int width = core_tinyasr::tdt_width;
+        constexpr int rows = 3;
+        const auto row_ids = reference.get_f32("decoder_encoder_row_ids");
+        constexpr std::array<float, rows> expected_rows = {0, 136, 272};
+        require(row_ids.first && row_ids.second == rows &&
+                    std::equal(expected_rows.begin(), expected_rows.end(), row_ids.first),
+                "unexpected teacher-forced encoder rows");
+        const auto* encoder_shape = ggml_get_tensor(metadata.get(), "decoder_encoder_input");
+        require(encoder_shape && encoder_shape->ne[0] == width && encoder_shape->ne[1] == rows &&
+                    encoder_shape->ne[2] == 1 && encoder_shape->ne[3] == 1,
+                "invalid encoder frame shape");
+        const auto encoder = reference.get_f32("decoder_encoder_input");
+        require(encoder.first && encoder.second == rows * width, "invalid encoder frame input");
+        auto* frames = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, width, rows);
+        std::memcpy(frames->data, encoder.first, ggml_nbytes(frames));
+        auto* zero = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, width);
+        std::memset(zero->data, 0, ggml_nbytes(zero));
+        const auto indices = [&](const int32_t* ids, size_t count) {
+            auto* tensor = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_I32, count);
+            std::memcpy(tensor->data, ids, ggml_nbytes(tensor));
+            return tensor;
+        };
+        const auto allowed = reference.get_f32("decoder_allowed_ids");
+        require(allowed.first && allowed.second > 0 && allowed.second <= 1056, "invalid English vocabulary size");
+        std::vector<int32_t> ids;
+        for (size_t i = 0; i < allowed.second; ++i) {
+            const float id = allowed.first[i];
+            require(std::isfinite(id) && id >= 0.0f && id < 1056.0f && std::floor(id) == id &&
+                        (ids.empty() ? id == 0.0f : id > ids.back()),
+                    "invalid ordered English allowed-ID map");
+            ids.push_back(static_cast<int32_t>(id));
+        }
+        const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.get(), name.c_str()); };
+        const auto joiner = core_tinyasr::prepare_tdt_joiner(ctx.get(), frames, indices(ids.data(), ids.size()), find);
+        const std::array<TestCase, 6> cases = {{{"start", {}},
+                                                {"blank", {0}},
+                                                {"emit1", {32}},
+                                                {"emit2", {32, 33}},
+                                                {"suffix_a", {32, 33, 34}},
+                                                {"suffix_b", {35, 33, 34}}}};
+        std::vector<std::pair<std::string, ggml_tensor*>> stages = {{"decoder_encoder_proj", joiner.encoder}};
+        for (const auto& test : cases) {
+            const auto prefix = std::string("decoder_") + test.name + "_";
+            std::array<int32_t, 2> context = {0, 0};
+            std::vector<int32_t> history = {0};
+            for (const auto id : test.emitted) {
+                if (id == 0)
+                    continue;
+                context = {context[1], id};
+                history.push_back(id);
+            }
+            const auto expected = reference.get_f32((prefix + "context").c_str());
+            require(expected.first && expected.second == 2 && expected.first[0] == context[0] &&
+                        expected.first[1] == context[1],
+                    "incorrect teacher-forced context " + prefix);
+            const auto predictor =
+                core_tinyasr::build_tdt_predictor(ctx.get(), indices(history.data(), history.size()),
+                                                  indices(context.data(), context.size()), zero, find);
+            const auto logits = core_tinyasr::build_tdt_logits(ctx.get(), joiner, predictor);
+            stages.emplace_back(prefix + "grouped_conv", predictor.convolution);
+            stages.emplace_back(prefix + "lstm_gates", predictor.gates);
+            stages.emplace_back(prefix + "lstm_h", predictor.hidden);
+            stages.emplace_back(prefix + "lstm_c", predictor.cell);
+            stages.emplace_back(prefix + "mixed_predictor", predictor.mixed);
+            stages.emplace_back(prefix + "decoder_proj", predictor.projected);
+            stages.emplace_back(prefix + "joiner_hidden", logits[0]);
+            stages.emplace_back(prefix + "token_logits", logits[1]);
+            stages.emplace_back(prefix + "duration_logits", logits[2]);
+        }
+        auto* graph = ggml_new_graph(ctx.get());
+        for (const auto& [name, stage] : stages) {
+            const auto* expected = ggml_get_tensor(metadata.get(), name.c_str());
+            require(expected && std::equal(std::begin(expected->ne), std::end(expected->ne), stage->ne) &&
+                        ggml_is_contiguous(stage),
+                    "teacher-forced stage shape or layout mismatch: " + name);
+            ggml_set_output(stage);
+            ggml_build_forward_expand(graph, stage);
+        }
+        require(ggml_graph_compute_with_ctx(ctx.get(), graph, 2) == GGML_STATUS_SUCCESS, "TDT graph compute failed");
+        for (const auto& [name, stage] : stages) {
+            const auto* scores = static_cast<const float*>(stage->data);
+            const auto report =
+                reference.compare(name, scores, ggml_nelements(stage), crispasr_diff::Ref::COS_FIRST_DIM);
+            require(report.found && report.n_nonfinite == 0 && report.n_elem == (size_t)ggml_nelements(stage),
+                    "invalid teacher-forced comparison: " + name);
+            std::printf("%s %zu max_abs=%.8g rms=%.8g cos_min=%.8g cos_mean=%.8g norm_ratio=%.8g\n", name.c_str(),
+                        report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean, report.norm_ratio);
+            if (name.find("_logits") == std::string::npos)
+                continue;
+            const auto expected = reference.get_f32(name.c_str());
+            require(expected.first && expected.second == static_cast<size_t>(ggml_nelements(stage)),
+                    "missing logits in teacher-forced reference: " + name);
+            const auto columns = stage->ne[0];
+            int matches = 0;
+            for (int64_t row = 0; row < stage->ne[1]; ++row) {
+                const auto* actual = scores + row * columns;
+                const auto* prior = expected.first + row * columns;
+                const auto best = std::max_element(actual, actual + columns) - actual;
+                matches += best == std::max_element(prior, prior + columns) - prior;
+            }
+            std::printf("argmax %s %d/%lld\n", name.c_str(), matches, static_cast<long long>(stage->ne[1]));
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "TinyASR hybrid TDT: %s\n", e.what());
+        return 1;
+    }
+}

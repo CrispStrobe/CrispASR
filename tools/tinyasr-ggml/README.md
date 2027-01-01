@@ -300,3 +300,20 @@ minimum cosine was 0.99910283 at layer 22, where maximum absolute error
 was 0.2061913. The final `[512,80]` output reached 0.99927878 minimum
 cosine, 0.011247858 maximum absolute error and a 1.0000432 norm ratio.
 The conditional F32 control remained unrun. [Per-stage receipt](cpu-zapformer-encoder-20270101.json)
+
+## English hybrid predictor and TDT comparison
+
+The teacher-forced graph runs the two-token grouped convolution, the
+512-channel recurrent predictor, the learned predictor gate, and the token
+and duration joiner. It compares all intermediate stages across the six
+fixed histories and three recorded encoder rows. It also reports exact
+top-token and top-duration agreement at each row.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+build/tinyasr-graph/tinyasr-tdt-diff decoder-weights.gguf decoder-reference.gguf
+```
+
+Run this with the packed reference for published-model arithmetic and the
+decoder-only F32 trace for native arithmetic. Use the same frozen weights
+and encoder frames in both runs. [Capture and model inputs](../../docs/validation/tinyasr-en-decoder-boundary.md)
