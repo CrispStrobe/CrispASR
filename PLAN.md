@@ -35,6 +35,14 @@
   flash path opt-in for the scheduled CPU encoder.
   [Measurements](tools/validation/tinyasr/ATTENTION.md)
 
+### TinyASR CPU probe defaults and fused attention softmax (2027-01-01)
+
+- Select the validated SSM and CPU scheduler arms in the diagnostic by default.
+  Keep explicit tap and arena controls for reproducible paired comparisons.
+- Check the default entry point on the two frozen clips and the 15-second
+  English trace. Compare F32 additive-bias softmax with the materialized
+  add and softmax on the same fixtures.
+
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
 - Capture the grouped convolution and gated LSTM predictor separately from

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string_view>
 
 namespace {
@@ -37,22 +38,28 @@ std::string value(const gguf_context* file, const char* key) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc >= 3 && argc <= 8, std::string("usage: ") + argv[0] +
-                                            " model.gguf reference.gguf [--depthwise=ssm] [--allocator=sched] "
-                                            "[--attention=flash] [--benchmark [--verify-repeats]]");
-        auto depthwise = core_tinyasr::DepthwiseKernel::taps;
-        auto attention = core_tinyasr::ZapformerAttention::materialized;
-        bool scheduled = false;
+        require(argc >= 3, std::string("usage: ") + argv[0] +
+                               " model.gguf reference.gguf [--depthwise=ssm|taps] [--allocator=sched|arena] "
+                               "[--attention=materialized|fused-softmax|flash] [--benchmark [--verify-repeats]]");
+        using core_tinyasr::AttentionKernel;
+        using core_tinyasr::DepthwiseKernel;
+        std::optional<DepthwiseKernel> depthwise_flag;
+        std::optional<AttentionKernel> attention_flag;
+        std::optional<bool> scheduled_flag;
         bool benchmark = false;
         bool verify_repeats = false;
         for (int i = 3; i < argc; ++i) {
             const std::string_view flag(argv[i]);
-            if (flag == "--depthwise=ssm" && depthwise == core_tinyasr::DepthwiseKernel::taps)
-                depthwise = core_tinyasr::DepthwiseKernel::ssm;
-            else if (flag == "--allocator=sched" && !scheduled)
-                scheduled = true;
-            else if (flag == "--attention=flash" && attention == core_tinyasr::ZapformerAttention::materialized)
-                attention = core_tinyasr::ZapformerAttention::flash;
+            if (!depthwise_flag && (flag == "--depthwise=ssm" || flag == "--depthwise=taps"))
+                depthwise_flag = flag == "--depthwise=ssm" ? DepthwiseKernel::ssm : DepthwiseKernel::taps;
+            else if (!scheduled_flag && (flag == "--allocator=sched" || flag == "--allocator=arena"))
+                scheduled_flag = flag == "--allocator=sched";
+            else if (!attention_flag && flag == "--attention=materialized")
+                attention_flag = AttentionKernel::materialized;
+            else if (!attention_flag && flag == "--attention=fused-softmax")
+                attention_flag = AttentionKernel::fused_softmax;
+            else if (!attention_flag && flag == "--attention=flash")
+                attention_flag = AttentionKernel::flash;
             else if (flag == "--benchmark" && !benchmark)
                 benchmark = true;
             else if (flag == "--verify-repeats" && !verify_repeats)
@@ -60,6 +67,9 @@ int main(int argc, char** argv) {
             else
                 throw std::invalid_argument("unexpected argument " + std::string(flag));
         }
+        const auto depthwise = depthwise_flag.value_or(DepthwiseKernel::ssm);
+        const auto attention = attention_flag.value_or(AttentionKernel::materialized);
+        const bool scheduled = scheduled_flag.value_or(true);
         require(!verify_repeats || benchmark, "--verify-repeats requires --benchmark");
         using Clock = std::chrono::steady_clock;
         const auto elapsed_ms = [](Clock::time_point from) {
@@ -83,7 +93,7 @@ int main(int argc, char** argv) {
         const auto family = value(model.get(), "tinyasr.encoder_type");
         require(family == "zipformer" || family == "zapformer", "unsupported TinyASR encoder");
         const bool zapformer = family == "zapformer";
-        require(attention != core_tinyasr::ZapformerAttention::flash || (zapformer && scheduled),
+        require(attention != AttentionKernel::flash || (zapformer && scheduled),
                 "--attention=flash requires the Zapformer CPU scheduler path");
         ggml_context* reference_context = nullptr;
         std::unique_ptr<gguf_context, decltype(&gguf_free)> file(
@@ -163,7 +173,8 @@ int main(int argc, char** argv) {
             encoder_output = encoder.output;
         } else {
             auto encoder =
-                core_tinyasr::build_zipformer_encoder(graph.get(), input, find, zip_stacks, positions, depthwise);
+                core_tinyasr::build_zipformer_encoder(graph.get(), input, find, zip_stacks, positions, depthwise,
+                                                      attention == AttentionKernel::fused_softmax);
             encoder_layers = std::move(encoder.layers);
             encoder_output = encoder.output;
         }
