@@ -36,6 +36,7 @@ class SessionMetadataTest(unittest.TestCase):
 #include <cstring>
 #include <string>
 #include <vector>
+#include "core/audio_chunking.h"
 #include "core/ngram_loop_fix.h"
 #include "core/asr_segment_group.h"
 #include "core/moss_diarize_segments.h"
@@ -70,8 +71,10 @@ struct crispasr_session {
     float frequency_penalty = 0, temperature = 0, top_p = -1.0f;
     int do_sample = -1, top_k = -1;
     uint64_t seed = 0;
+    void (*token_cb)() = nullptr;
 };
 static void _fire_token_callbacks(crispasr_session*, const std::vector<ca_token_record>&) {}
+static void _fire_word_callbacks(crispasr_session*, const crispasr_session_result*) {}
 extern "C" void cohere_set_max_new_tokens(cohere_context*, int) {}
 extern "C" void cohere_set_frequency_penalty(cohere_context*, float) {}
 extern "C" void cohere_set_beam_size(cohere_context*, int) {}
@@ -135,6 +138,35 @@ extern "C" int moss_looped_flag(const char* text, int looped) {
     moss_looped = false;
     const int flag = r->looped; delete r; return flag;
 }
+'''
+        code += '''
+// Fixed decoded text/status receipts drive only the production orchestration.
+// The PCM is a synthetic quiet boundary, not a model input.
+static bool fail_moss_half = false;
+static std::string moss_retry_limits;
+static crispasr_session_result* transcribe_single(crispasr_session* s, const float*, int n_samples, const char*) {
+    const int seconds = n_samples / 16000;
+    if (fail_moss_half && seconds == 30)
+        return nullptr;
+    moss_looped = seconds == 45 || seconds == 30;
+    transcript = "[0.1][S01] " + std::to_string(seconds) + "[0.2]";
+    auto* r = moss_package(n_samples, s->max_new_tokens_per_second, s->max_new_tokens_min);
+    moss_retry_limits += std::to_string(moss_limit) + " ";
+    moss_looped = false;
+    return r;
+}
+'''
+        code += definition(source, 'static crispasr_session_result* transcribe_piece(') + '\n'
+        code += '''
+extern "C" crispasr_session_result* inject_moss_recovery(bool split, bool fail_half) {
+    crispasr_session session;
+    session.max_new_tokens_per_second = 10;
+    std::vector<float> quiet(45 * 16000, 0.0f);
+    fail_moss_half = fail_half;
+    moss_retry_limits.clear();
+    return transcribe_piece(&session, quiet.data(), (int)quiet.size(), nullptr, split);
+}
+extern "C" const char* moss_recovery_limits() { return moss_retry_limits.c_str(); }
 extern "C" crispasr_session_result* inject_untimed() {
     auto* r = new crispasr_session_result; crispasr_session_seg seg;
     seg.text = "世"; seg.t0 = 100; seg.t1 = 200; seg.speaker = "(Speaker 1) ";
@@ -229,11 +261,13 @@ extern "C" crispasr_session_result* inject_remapped() {
                         '-I', str(ROOT / 'src'), str(path / 'test.cpp'), '-o', str(path / 'test.so')], check=True)
         cls.fixture = ctypes.CDLL(str(path / 'test.so'))
         for name, args in [('cohere', [ctypes.c_char_p]), ('moss', [ctypes.c_char_p]),
+                           ('moss_recovery', [ctypes.c_bool, ctypes.c_bool]),
                            ('untimed', []), ('parakeet', []), ('shifted', []), ('remapped', []),
                            ('split', [ctypes.c_int, ctypes.c_int, ctypes.c_bool])]:
             fn = getattr(cls.fixture, 'inject_' + name)
             fn.argtypes = args
             fn.restype = ctypes.c_void_p
+        cls.fixture.moss_recovery_limits.restype = ctypes.c_char_p
         cls.lib = ctypes.CDLL(os.environ['CRISPASR_LIB']) if os.environ.get('CRISPASR_LIB') else cls.fixture
         cls.session = binding.Session.__new__(binding.Session)
         cls.session._lib = cls.lib
@@ -325,6 +359,22 @@ extern "C" crispasr_session_result* inject_remapped() {
         self.assertEqual(limit(16000 // 4, 20, 16), 16)
         self.assertEqual(limit(100 * 16000, 20, 16), 512)
         self.assertEqual(limit(10 * 16000, 0, 16), 512)
+
+    def test_moss_recursive_recovery_keeps_order_timestamps_and_per_piece_caps(self):
+        segments = self.read(self.fixture.inject_moss_recovery(True, False))
+        self.assertEqual([(s.text, s.start, s.end, s.speaker) for s in segments], [
+            ('15', .1, .2, '(Speaker 1) '),
+            ('10', 15.1, 15.2, '(Speaker 1) '),
+            ('20', 25.1, 25.2, '(Speaker 1) '),
+        ])
+        self.assertEqual(self.fixture.moss_recovery_limits(), b'450 150 300 100 200 ')
+
+    def test_moss_keeps_original_when_retry_is_disabled_or_a_half_fails(self):
+        for split, fail_half, limits in ((False, False, b'450 '), (True, True, b'450 150 ')):
+            with self.subTest(split=split, fail_half=fail_half):
+                segment, = self.read(self.fixture.inject_moss_recovery(split, fail_half))
+                self.assertEqual((segment.text, segment.start, segment.end), ('45', .1, .2))
+                self.assertEqual(self.fixture.moss_recovery_limits(), limits)
 
     def test_moss_more_than_cli_fixed_capacity_and_plain_text_fallback(self):
         raw = '[0][S01] hello[1]' * 300

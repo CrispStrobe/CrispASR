@@ -1,3 +1,10 @@
+### MOSS repetition recovery — #831
+
+- [Local qualification](docs/validation/issue831-moss-loop-recovery.md)
+  covers the exact token loop, status reset and recursive session recovery.
+  Complete hosted checks before merging. The contributor head has 12 workflows
+  marked `action_required`.
+
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
 - Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
