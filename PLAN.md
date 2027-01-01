@@ -3,9 +3,11 @@
 - Capture the grouped convolution and gated LSTM predictor separately from
   the ordered token and TDT duration logits. Use three already-frozen English
   encoder frames and six forced contexts, with packed and F32-decoder arms.
-- Kaggle CPU version 7 captured both arms. Their token and duration argmaxes
-  matched on all 18 teacher-forced row/history pairs. Use the verified
-  subset and traces to validate the native predictor before search.
+- Kaggle CPU version 7 captured both arms. Version 8 ran the native graph
+  for 55 stages in each arm and matched all 18 top tokens and durations.
+  [Native receipt](tools/tinyasr-ggml/cpu-tdt-20270101.json)
+- Port and qualify duration-aware search, optional EOU and streaming against
+  the pinned runtime. The teacher-forced graph uses three frozen encoder rows.
   [Boundary and fixture](docs/validation/tinyasr-en-decoder-boundary.md)
 
 ### TinyASR full Zapformer encoder (2027-01-01)
