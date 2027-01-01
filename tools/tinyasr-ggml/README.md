@@ -153,11 +153,13 @@ tensor digests. The table compares each native arm with the F32 reference.
 | English | 0.99999946 | 0.99999982 | `conv1` 0.99981147 | 0.99999923 |
 | Korean | 1.0 | 1.0 | `conv2` 0.99757695 | 0.99999976 |
 
-The Korean F32-weight `conv2` control was 0.99999338. Keep the three
-Korean subsampling kernels in F32 while checking the weight roundtrip one
-kernel at a time. The depthwise kernel is applied after `conv2`. This
-grouped arm gives no decision on any individual kernel or integer format.
-It also gives no decoded-text comparison for the independently built graph.
+The Korean F32-weight `conv2` control was 0.99999338. Kaggle CPU version 5
+isolated the four kernels one at a time with the same input and F32 reference.
+Rounding `encoder_embed.conv.0.weight` alone dropped downstream `conv2`
+minimum cosine to 0.99878293. Retain the first kernel in F32. The `conv1`,
+`conv2` and ConvNeXt depthwise arms reached minimum cosine 0.99991268,
+0.99987543 and 0.99999338, respectively. Their combined precision policy
+requires a separate check. [Individual results](cpu-zapformer-20270101.json)
 
 The first-layer Rust precision comparison independently held each input
 byte-identical. Packed versus F32-layer output minimum cosine was 0.99992630
