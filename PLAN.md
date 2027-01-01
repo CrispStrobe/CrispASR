@@ -1,3 +1,11 @@
+### TinyASR encoder depthwise optimization (2027-01-01)
+
+- Compare the existing per-tap graphs with the fused depthwise operation used
+  by xASR. Use the same frozen English and Korean activations, preserve every
+  encoder comparison, and record graph size and repeated execution time.
+- Measure the shipped provider adapter separately against the direct Rust C
+  API on identical audio and decoding settings.
+
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
 - Capture the grouped convolution and gated LSTM predictor separately from

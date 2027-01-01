@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/tinyasr_depthwise.h"
 #include "core/tinyasr_frontend.h"
 
 #include <cmath>
@@ -75,7 +76,7 @@ inline ggml_tensor* zapformer_rms_norm(ggml_context* graph, ggml_tensor* x, ggml
 // Full-context layer. The caller supplies the projected and scaled stack input.
 inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_layer(
     ggml_context* graph, ggml_tensor* input, ggml_tensor* pe, const FindWeight& find, const std::string& prefix,
-    const ZapformerLayerShape& shape) {
+    const ZapformerLayerShape& shape, DepthwiseKernel depthwise = DepthwiseKernel::taps) {
     const auto [width, heads, query, position, value, kernel] = shape;
     if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
         position > 1024 || value < 1 || value > 1024 || kernel < 0 || kernel > 255)
@@ -160,16 +161,8 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
         auto* u = channels(projected, 0, width);
         auto* u_gate = ggml_sigmoid(graph, channels(projected, width, width));
         auto* dw = weight("conv_module.dw.weight", {kernel, 1, width, 1});
-        auto* taps = ggml_cont(graph, ggml_transpose(graph, ggml_reshape_2d(graph, dw, kernel, width)));
         auto* padded = ggml_pad_ext(graph, u, 0, 0, kernel - 1, 0, 0, 0, 0, 0);
-        const auto tap_output = [&](int tap) {
-            auto* w = ggml_view_1d(graph, taps, width, tap * taps->nb[1]);
-            auto* window = ggml_view_2d(graph, padded, width, frames, padded->nb[1], tap * padded->nb[1]);
-            return ggml_mul(graph, window, w);
-        };
-        auto* filtered = tap_output(0);
-        for (int tap = 1; tap < kernel; ++tap)
-            filtered = ggml_add(graph, filtered, tap_output(tap));
+        auto* filtered = depthwise_valid(graph, padded, ggml_reshape_2d(graph, dw, kernel, width), nullptr, depthwise);
         auto* mean = ggml_mul(graph, mean_over_time(u), weight("conv_module.weighted_mean.weights", {width, 1, 1, 1}));
         filtered = ggml_silu(graph, ggml_mul(graph, ggml_add(graph, filtered, mean), u_gate));
         conv1 = ggml_add(graph, sa1, linear(filtered, "conv_module.out_proj", width));
