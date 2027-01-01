@@ -109,9 +109,7 @@ def _expanded_prefixes(frontend: str, layer0: str, encoder: str) -> list[str]:
     return prefixes
 
 
-def prepare_source(source: Path, work: Path, frontend: str = "packed", *,
-                   layer0: bool = False, layer0_precision: str = "packed",
-                   encoder: str = "packed") -> Path:
+def copy_pinned_source(source: Path, work: Path) -> None:
     """Hash and compile exactly the same bytes, even for an exported source tree."""
     digest = hashlib.sha256()
     for path in sorted((source / "src").rglob("*.rs")):
@@ -123,6 +121,12 @@ def prepare_source(source: Path, work: Path, frontend: str = "packed", *,
         target.write_bytes(data)
     if digest.hexdigest() != _SOURCE_SHA256:
         raise ValueError(f"TINYASR_SOURCE must contain the unmodified src/ tree at {REVISION}")
+
+
+def prepare_source(source: Path, work: Path, frontend: str = "packed", *,
+                   layer0: bool = False, layer0_precision: str = "packed",
+                   encoder: str = "packed") -> Path:
+    copy_pinned_source(source, work)
     for name, hooks in _HOOKS.items():
         path = work / "src" / name
         code = path.read_text(encoding="utf-8")

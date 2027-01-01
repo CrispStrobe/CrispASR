@@ -1,0 +1,122 @@
+{
+  "provider": "Kaggle",
+  "version": 7,
+  "status": "COMPLETE",
+  "script_sha256": "3dfb74d1d6dca4ea68cf30768b5877561482cb111663da13b7107d32fc0941cc",
+  "source_revision": "49a5fac23f4e4a10781bdfc5739d117a2564c338",
+  "trace_revision": "054893b87516ab8a345efb747ced03e4008127fa",
+  "runtime": {
+    "python": "3.13.18",
+    "numpy": "2.1.3",
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "max_child_rss_kib": 369104
+  },
+  "rows": [
+    0,
+    136,
+    272
+  ],
+  "rows_sha256": "14d4c628db300d0b029261f16dd7917692f4a849ddf65038184fc495b59ed0e7",
+  "same_frozen_rows_and_candidate_order": true,
+  "candidate_order": {
+    "shape": [
+      1056
+    ],
+    "sha256": "52301043bcb3d72dab11692242ffb77531f72139d9c6a04751e1902627ab343f"
+  },
+  "arms": {
+    "packed": {
+      "sha256": "cd74ddd69f93f4f2c694ba8568109852cacc7e0e1f24f6a818d5a65c28d00b05",
+      "bytes": 245600,
+      "tensor_count": 64
+    },
+    "f32": {
+      "sha256": "0b77e3e53c818e0021eb1bf3508be3c76c34445359f3264c5d01c12d2208523b",
+      "bytes": 245568,
+      "tensor_count": 64
+    }
+  },
+  "weights_f32": {
+    "sha256": "7b2ee33df5fa32a8ead2f8f47c4d739146b17467d8780176049596fabdbb4283",
+    "bytes": 24309280,
+    "tensor_count": 16,
+    "inventory_sha256": "b151f190c28a2e49b8962ee5930c749e94161b872ba3a5c405e4223e07f965c8"
+  },
+  "packed_vs_decoder_f32": {
+    "grouped_conv": {
+      "max_abs": 0.0,
+      "max_tensor": "decoder_blank_grouped_conv"
+    },
+    "lstm_gates": {
+      "max_abs": 0.06211286783218384,
+      "max_tensor": "decoder_suffix_a_lstm_gates"
+    },
+    "lstm_h": {
+      "max_abs": 0.014778584241867065,
+      "max_tensor": "decoder_suffix_b_lstm_h"
+    },
+    "lstm_c": {
+      "max_abs": 0.01821976900100708,
+      "max_tensor": "decoder_emit2_lstm_c"
+    },
+    "mixed_predictor": {
+      "max_abs": 0.005981028079986572,
+      "max_tensor": "decoder_suffix_a_mixed_predictor"
+    },
+    "decoder_proj": {
+      "max_abs": 0.02653259038925171,
+      "max_tensor": "decoder_blank_decoder_proj"
+    },
+    "encoder_proj": {
+      "max_abs": 0.02496597170829773,
+      "max_tensor": "decoder_encoder_proj"
+    },
+    "joiner_hidden": {
+      "max_abs": 0.030395686626434326,
+      "max_tensor": "decoder_blank_joiner_hidden"
+    },
+    "token_logits": {
+      "max_abs": 0.23622989654541016,
+      "max_tensor": "decoder_blank_token_logits",
+      "argmax_equal": 18,
+      "argmax_total": 18
+    },
+    "duration_logits": {
+      "max_abs": 0.12028121948242188,
+      "max_tensor": "decoder_emit1_duration_logits",
+      "argmax_equal": 18,
+      "argmax_total": 18
+    }
+  },
+  "inputs": {
+    "source_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "source_sha256": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+    "pack_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "rust_sha256": "dc6849f47aa5f13b58c5ae910670448136edcd32cb52739b67c1acd8954a3410",
+    "tzf_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+    "compressed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "revision": "49a5fac23f4e4a10781bdfc5739d117a2564c338",
+    "encoder_sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+    "encoder_bytes": 32525504,
+    "fixture_sha256": "38cef8d0c64c7565ddd8cace5f12e24da54565ce28255704485759c15ab7a0c4",
+    "v1_inventory_sha256": "b151f190c28a2e49b8962ee5930c749e94161b872ba3a5c405e4223e07f965c8"
+  },
+  "file_overlays_sha256": {
+    "gguf/LICENSE": "ef78c7e6659e34c798194f0d344e807c722de70cbca1359ef54772661e11ca38",
+    "gguf/__init__.py": "9ca438f2783ffc24a221d76830d4ed9efe58b77a912919acef52c1bee8a02812",
+    "gguf/constants.py": "9777cec794b24a8538438c04c63d026b9ca2ea6febc9e9d1ca49c7a32a0637d7",
+    "gguf/gguf_reader.py": "91cb9e81f1a67f5856f012cf3f526ad9ffdb6b887d2aa66e2593ee6f63764aad",
+    "gguf/gguf_writer.py": "96e3ff2a077f63aeee03631168c67f19172953dd4e8c2e3acccf400747191fca",
+    "gguf/lazy.py": "ce127598101f62fc20b5520e88870188132764bab1693dbd79f0037454ac6248",
+    "gguf/quants.py": "46461f4f9db2fccaf9364c06566b281af2520fbcc1e01f223a3973aa122adc5b",
+    "models/convert-tinyasr-to-gguf.py": "ffb306be52a762e5fdc76f8f889c490e2fcd853cc7639931d53ca3f47e740337",
+    "tests/fixtures/tinyasr-en-decoder-layout.json": "38cef8d0c64c7565ddd8cace5f12e24da54565ce28255704485759c15ab7a0c4",
+    "tools/dump_reference.py": "44ee94d2421e70f521911cdbe2a04c0e097171b93384555a16f2b4081dc54ebb",
+    "tools/kaggle/kaggle_harness.py": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "tools/reference_backends/__init__.py": "29d674a460fb0cb85f1437d56d4c67656784338d59ea92998dd216976d348f42",
+    "tools/reference_backends/_safe_capture.py": "b71f56cc6d40530115354c158aa908441482066c57545520f0bf2daf97b5dc00",
+    "tools/reference_backends/tinyasr.py": "e6d168e25e1214d7884c6e779bb3ecac6371433814e02984e372fff4b8d3a972",
+    "tools/reference_backends/tinyasr_decoder.py": "a2428eab2778ef9fad19c9c4ccf0bcd2b4dcdaccf4c4a331e6c1d342cffdd52b",
+    "tools/reference_backends/tinyasr_decoder_trace.rs": "5b89edc038284b57f82e1994623fa5a5b2a4dcfbbb9071f19cc187cf543c89af"
+  }
+}
