@@ -19,7 +19,8 @@ struct ZapformerEncoder {
 
 inline ZapformerEncoder build_zapformer_encoder(ggml_context* graph, ggml_tensor* input, const FindWeight& find,
                                                 const std::vector<ZapformerStackShape>& stacks, int out_ds,
-                                                const std::function<ggml_tensor*(int64_t)>& position_basis) {
+                                                const std::function<ggml_tensor*(int64_t)>& position_basis,
+                                                DepthwiseKernel depthwise = DepthwiseKernel::taps) {
     if (stacks.empty() || !input || input->type != GGML_TYPE_F32 || input->ne[0] != stacks.front().layer.width ||
         input->ne[1] < 1 || input->ne[1] > 750 || input->ne[2] != 1 || input->ne[3] != 1 ||
         !ggml_is_contiguous(input) || out_ds < 1 || out_ds > 16)
@@ -66,7 +67,7 @@ inline ZapformerEncoder build_zapformer_encoder(ggml_context* graph, ggml_tensor
         auto* pe = position_basis(rows);
         for (int l = 0; l < stack.layers; ++l) {
             const auto prefix = key + ".l." + std::to_string(l) + ".";
-            state = build_zapformer_layer(graph, state, pe, find, prefix, stack.layer).back();
+            state = build_zapformer_layer(graph, state, pe, find, prefix, stack.layer, depthwise).back();
             encoder.layers.push_back(state);
             bypass = ggml_add(graph, bypass, ggml_mul(graph, state, residual_scale(l + 1)));
         }
