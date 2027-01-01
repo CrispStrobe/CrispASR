@@ -328,3 +328,49 @@ the packed arm were 0.23617744 for token logits and 0.12020588 for
 duration logits. In the F32 arm they were 0.00039577484 and 0.00020599365.
 Streaming, duration-aware search and complete recognition remain separate
 validation boundaries. [Per-stage receipt](cpu-tdt-20270101.json)
+
+## English duration-search replay
+
+Replay full-context greedy search and beam-4 search over the same
+273 English encoder frames used to select the teacher-forced rows. The trace
+captures the pinned Rust runtime's ordered prefix IDs, token and duration
+logits, candidate transitions and final tokens. The C++ replay consumes the
+score rows in order and fails on a change in the requested frame or prefix,
+chosen token, duration, destination or final emission frame. A frame is 40 ms.
+The normalized token and accumulated search scores have separate tolerances.
+
+```sh
+python -m tools.reference_backends.tinyasr_search \
+  --source "$TINYASR_SOURCE" --model build/tinyasr/en-ru-uk.tzf \
+  --encoder-reference build/tinyasr/en-ru-uk-packed-ref.gguf \
+  --output build/tinyasr/search-trace
+cmake --build build/tinyasr-graph --target tinyasr-tdt-search-diff
+build/tinyasr-graph/tinyasr-tdt-search-diff \
+  build/tinyasr/search-trace/beam-1.tsv build/tinyasr/search-trace/beam-4.tsv
+```
+
+This replay qualifies search using the recorded Rust score inputs. Wiring
+it to a native ggml predictor/joiner, context bias, streaming carry and EOU
+remain separate stages. The TinyASR transcription path still uses the upstream
+provider while native decoded quality and speed are being qualified.
+
+### Colab CPU result on 2027-01-01
+
+The trace uses TinyASR `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`, the
+pinned English pack and the 273-frame encoder reference with SHA-256
+`ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0`.
+GCC 13.3 built the replay and its three synthetic controls with UBSan.
+
+| Search | Scored frame/prefix pairs | Transitions | Blank | Zero-duration | Final tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Greedy | 71 | 71 | 38 | 0 | 33 |
+| Beam 4 | 1,134 | 4,536 | 1,485 | 75 | 34 |
+
+Every transition and final token, including its 40 ms frame, matched.
+Maximum differences in the recorded token log probabilities and cumulative
+scores were both zero. The first replay rejected greedy transition 24 after
+using a system exponential for normalization. Reusing the exact Rust traces
+with the provider's polynomial score arithmetic passed the original tolerances.
+The greedy and beam-4 trace SHA-256 digests are
+`24d195de403ac09166d4fb48bf611d8c191a4f12173a9f244e95e96799216ed3` and
+`1e390f8488e1b80e00671cb0de09e550eb45e48657`.

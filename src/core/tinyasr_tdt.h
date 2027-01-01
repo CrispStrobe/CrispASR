@@ -1,12 +1,12 @@
 #pragma once
 
 #include "core/tinyasr_frontend.h"
+#include "core/tinyasr_tdt_search.h"
 
 namespace core_tinyasr {
 
 inline constexpr int tdt_width = 512;
 inline constexpr int tdt_vocabulary = 3104;
-inline constexpr int tdt_durations = 5;
 
 struct TdtPredictor {
     ggml_tensor* convolution;

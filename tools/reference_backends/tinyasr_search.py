@@ -1,0 +1,103 @@
+"""Capture the pinned TinyASR search over the retained English encoder frames."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+
+from gguf import GGUFReader, GGMLQuantizationType
+import numpy as np
+
+from .tinyasr import copy_pinned_source
+from .tinyasr_decoder import FIXTURE, REVISION, WIDTH, replace_once, sha256
+
+
+def insert_trace_hooks(code):
+    beam_start = code.index('    fn beam_tdt(')
+    greedy_start = code.index('    fn greedy_tdt(')
+    greedy_end = code.index('    /// Second pass:', greedy_start)
+    beam = code[beam_start:greedy_start]
+    greedy = code[greedy_start:greedy_end]
+    anchor = '                    lsm_into(&lgall[hi * vn..(hi + 1) * vn], &mut lt);'
+    beam = replace_once(beam, anchor, '''                    tdt_trace_scores(i, &hy.toks,
+                        &lgall[hi * vn..(hi + 1) * vn], &ldall[hi * dn..(hi + 1) * dn]);
+''' + anchor)
+    anchor = '                        let id = ids[k];\n                        let mut nh = hy.clone();'
+    beam = replace_once(beam, anchor, '''                        let id = ids[k];
+                        tdt_trace_record(format_args!("E {i} {_round} {hi} {id} {d} {} {} {score}", i + d, lt[k]));
+                        let mut nh = hy.clone();''')
+    anchor = '            let mut d;'
+    greedy = replace_once(greedy, anchor, '''            tdt_trace_scores(i, &toks, &logit, &dl);
+            let trace_round = dec.run;
+            let predicted = argmax(&dl, usize::from(id == 0));
+            let trace_lp = logit[best] - crate::kernels::log_sum_exp(&logit, logit[best]);
+''' + anchor)
+    anchor = '            i += d;'
+    greedy = replace_once(greedy, anchor, '''            tdt_trace_record(format_args!("E {i} {trace_round} 0 {id} {predicted} {} {trace_lp} {trace_lp}", i + d));
+''' + anchor)
+    return code[:beam_start] + beam + greedy + code[greedy_end:]
+
+
+def encoder_frames(path, fixture):
+    if sha256(path) != fixture['v2_packed_encoder_reference_sha256']:
+        raise ValueError('expected the exact packed English v2 encoder reference')
+    archive = GGUFReader(path)
+    for name, value in (('tinyasr_revision', REVISION), ('tinyasr_source_sha256', fixture['pack_sha256']),
+                        ('tinyasr_language', 'en')):
+        field = archive.get_field('crispasr.ref.' + name)
+        if field is None or field.contents() != value:
+            raise ValueError(f'unexpected encoder metadata: {name}')
+    encoded = next(t for t in archive.tensors if t.name == 'encoder_output')
+    if tuple(encoded.shape) != (WIDTH, 273) or encoded.tensor_type != GGMLQuantizationType.F32:
+        raise ValueError('invalid English encoder output shape or type')
+    frames = np.asarray(encoded.data, dtype='<f4', order='C')
+    if not np.isfinite(frames).all():
+        raise ValueError('nonfinite encoder output')
+    return frames
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--model', type=Path, required=True)
+    parser.add_argument('--encoder-reference', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    model = args.model.resolve(strict=True)
+    fixture = json.loads(FIXTURE.read_text(encoding='utf-8'))
+    if sha256(model) != fixture['pack_sha256']:
+        raise ValueError('expected the exact uncompressed English TinyASR pack')
+    frames = encoder_frames(args.encoder_reference, fixture)
+    with tempfile.TemporaryDirectory(prefix='tinyasr-search-', dir=args.output.parent) as tmp:
+        work = Path(tmp)
+        copy_pinned_source(args.source, work)
+        source = work / 'src/model.rs'
+        overlay = Path(__file__).with_name('tinyasr_search_trace.rs')
+        source.write_text(insert_trace_hooks(source.read_text()) + '\n' + overlay.read_text())
+        entry = work / 'src/lib.rs'
+        with entry.open('a') as file:
+            file.write('''
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let model = std::env::args_os().nth(1).ok_or("expected pinned TinyASR pack")?;
+    model::trace_search(std::path::Path::new(&model))
+}
+''')
+        binary = work / 'capture'
+        subprocess.run([os.environ.get('RUSTC', 'rustc'), '--edition=2024', '--cfg', 'feature="std"', '-O',
+                        *shlex.split(os.environ.get('RUSTFLAGS', '')), str(entry), '-o', str(binary)], check=True)
+        frames.tofile(work / 'frozen_encoder.f32')
+        subprocess.run([str(binary), str(model)], check=True, cwd=work)
+        report = {'rust_revision': REVISION, 'encoder_reference_sha256': sha256(args.encoder_reference),
+                  'pack_sha256': fixture['pack_sha256'], 'frames': len(frames)}
+        args.output.mkdir()
+        for name in ('beam-1.tsv', 'beam-4.tsv'):
+            report[name] = sha256(work / name)
+            (work / name).replace(args.output / name)
+        (args.output / 'inputs.json').write_text(json.dumps(report, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()
