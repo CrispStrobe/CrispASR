@@ -71,8 +71,13 @@ bundle or conflicting-flag rejection. The dispatch stage passed at
 `171542411a4fde02834b8566f003b9b871daa6ca`. The reference job subsequently
 failed its formatter, and normal CI found the missing Python binding.
 The [source-head reference run](https://github.com/CrispStrobe/CrispASR/actions/runs/53113338340)
-retains that evidence. The binding and formatting repair requires fresh
-checks at its own head.
+retains that evidence. The binding and formatting repair at
+`a8301a7f1de095a5bdb304172f494926835c8750` passed the [fresh hosted reference](https://github.com/CrispStrobe/CrispASR/actions/runs/53179710084).
+Twelve [platform jobs](https://github.com/CrispStrobe/CrispASR/actions/runs/53179709986/attempts/2)
+passed. The [replacement iOS ARM64 build](https://github.com/CrispStrobe/CrispASR/actions/runs/53185777913/job/164699577935)
+checked out the same source and ran the original iOS commands after GitHub
+cancelled the queued job before runner assignment. [PR #839](https://github.com/CrispStrobe/CrispASR/pull/839)
+merged as `177926d6743e3be8fc5759405ad71c3d4f85590b`.
 
 The [joined Hybrid F32 numerical receipt](issue813-hybrid-hosted-f32.json)
 supports the underlying CPU pipeline; it is not evidence of CUDA/BF16

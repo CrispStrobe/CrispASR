@@ -1,8 +1,11 @@
 # Issue #816: isolated Qwen3 timestamp cells
 
-Local review candidate, 2026-12-29. Base:
-`62fc6680a851b30a8f3b5870bb739afca4d2d2da`.
-Branch: `fix/issue816-qwen-isolated-ties`. No remote mutation or hosted CI run.
+The fix landed in `66a7e093a9cf5d85d9809ed03d0e290773bd32fc`. On
+2027-01-01 all 15 UBSan alignment/output checks passed against merged main
+`73abb19868172d0134ad4f5ab604d31fcc2384b1`, including the recorded 74-unit
+head and the strict pipeline fixture. This replay used the saved timestamp
+head. The original native inference comparison is described below. The
+published v0.8.61 predates the fix.
 
 ## Change
 
