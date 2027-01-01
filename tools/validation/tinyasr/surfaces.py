@@ -105,6 +105,31 @@ def check_cli(cli, model, wave_path, lang, expected, expected_words):
         return subtitle_cues
 
 
+def check_http_stream(response, live, partials, evidence):
+    check(response.headers.get_content_type() == 'text/event-stream', 'HTTP did not stream')
+    done = 0
+    streamed = ''
+    events = []
+    for line in response:
+        if not line.startswith(b'data: '):
+            continue
+        payload = line[6:].strip()
+        if payload == b'[DONE]':
+            done += 1
+            continue
+        check(not done, 'HTTP sent text after completion')
+        event = json.loads(payload)
+        streamed = event['text'] if event.get('replace') else streamed + event['text']
+        events.append(event)
+    check(done == 1 and len(events) > 1, 'HTTP did not produce live updates and one completion')
+    if streamed != live:
+        evidence.write_text(json.dumps({'session': {'text': live, 'partials': partials},
+                                        'http': {'text': streamed, 'events': events, 'done': done}},
+                                       ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        raise ValueError(f'HTTP streaming final text {streamed!r} differs from Session {live!r}')
+    return len(events)
+
+
 def main():
     import numpy as np
     from crispasr import Session
@@ -112,6 +137,8 @@ def main():
     cli, lib, model, wave_path = map(Path, sys.argv[1:5])
     lang = sys.argv[5]
     expected = sys.argv[6]
+    evidence = wave_path.parent / 'tinyasr-live-mismatch.json'
+    evidence.unlink(missing_ok=True)
     with wave.open(str(wave_path)) as stream:
         pcm = np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float32)/32768
     with Session(str(model), lib_path=str(lib), n_threads=2, use_gpu=False) as session:
@@ -148,29 +175,13 @@ def main():
                 time.sleep(0.5)
         with request(base, wave_path.read_bytes(), lang) as response:
             check(json.load(response)['text'].strip() == expected, 'HTTP changed the transcript')
-        chunks = 0
-        with request(base, wave_path.read_bytes(), lang, streaming=True) as response:
-            check(response.headers.get_content_type() == 'text/event-stream', 'HTTP did not stream')
-            done = 0
-            streamed = ''
-            for line in response:
-                if not line.startswith(b'data: '):
-                    continue
-                payload = line[6:].strip()
-                if payload == b'[DONE]':
-                    done += 1
-                    continue
-                check(not done, 'HTTP sent text after completion')
-                event = json.loads(payload)
-                streamed = event['text'] if event.get('replace') else streamed+event['text']
-                chunks += 1
-            check(done == 1 and chunks > 1, 'HTTP did not produce live updates and one completion')
-            check(streamed == live, f'HTTP streaming final text {streamed!r} differs from Session {live!r}')
         try:
             with request(base, wave_path.read_bytes(), 'invalid'):
                 raise ValueError('HTTP accepted unsupported language')
         except urllib.error.HTTPError as error:
             check(error.code == 400, f'Expected HTTP 400, got {error.code}')
+        with request(base, wave_path.read_bytes(), lang, streaming=True) as response:
+            chunks = check_http_stream(response, live, partials, evidence)
     finally:
         server.terminate()
         server.wait(timeout=10)

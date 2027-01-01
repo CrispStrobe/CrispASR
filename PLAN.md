@@ -20,7 +20,11 @@
 - The same beam width now applies to CLI, HTTP and Session in the validator.
   CLI word text, centiseconds and millisecond offsets are checked against
   Session across segment boundaries.
-- A provider replay with these checks and a Subtitle Edit check remain pending.
+- Exact-head Kaggle CPU version 14 passed Hindi provider, subtitle and live
+  checks. The recorded English checks passed, then independent live Session
+  and HTTP output disagreed on one word. Preserve the failed English gate.
+  [Recorded scope](docs/validation/tinyasr-cpu.md#matched-beam-english-and-hindi-subtitle-check).
+- A release and Subtitle Edit validation remain pending.
 
 ### TinyASR encoder depthwise optimization (2027-01-01)
 
