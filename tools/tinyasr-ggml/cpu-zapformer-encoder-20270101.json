@@ -1,0 +1,571 @@
+{
+  "date": "2027-01-01",
+  "scope": "Korean Zapformer full-context encoder from frozen Rust input",
+  "runner": "Kaggle CPU version 6",
+  "script_sha256": "3f411d74c1bc7c4dad5bd3b95d30051621bdb818039fb7af869daaa046d32b7d",
+  "receipt_sha256": "d54d33d25fc3d3303a13757aac3cc206e34ac58897c3b990be1a15743428882a",
+  "revision": "4c1e05adf490058d98b3b01131a4f2535933dda8",
+  "ggml_revision": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "surface_sha256": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+  "probe_binary_sha256": "cd42e4a50d62e0753daa8c2d3f1c6c77c7d56d983b35109b90cb2d7e428a50b3",
+  "overlay_sha256": {
+    "tools/reference_backends/tinyasr.py": "01f7bbabe362c70997ccf8b29980baa513981a9cb68524784e40b4d8f5ea7b62",
+    "tools/reference_backends/tinyasr_trace.rs": "c1565264734469ca16c1e46de3538890b471ed2e4f26e95ada6a9a1b392afc7b",
+    "tools/dump_reference.py": "44ee94d2421e70f521911cdbe2a04c0e097171b93384555a16f2b4081dc54ebb",
+    "tools/reference_backends/__init__.py": "29d674a460fb0cb85f1437d56d4c67656784338d59ea92998dd216976d348f42",
+    "tools/reference_backends/_safe_capture.py": "b71f56cc6d40530115354c158aa908441482066c57545520f0bf2daf97b5dc00",
+    "tools/kaggle/kaggle_harness.py": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "models/convert-tinyasr-to-gguf.py": "ffb306be52a762e5fdc76f8f889c490e2fcd853cc7639931d53ca3f47e740337",
+    "tests/test_tinyasr_reference.py": "a0eae2f2f970a7a914a7801280ef88b99829fa5854b59c048b8893c3661ef620",
+    "src/core/tinyasr_frontend.h": "94e534c23beee13268c2d918c36b28bf59650b448dbb5bf0873f6c3d55cfac2f",
+    "src/core/tinyasr_zapformer.h": "6327fad83b91e3ad93acd5bd96c0f040fb75ee27f90556729b6b8401b8ba1620",
+    "src/core/tinyasr_zapformer_encoder.h": "3e996a3b67e2da250fe2eea531c752d54553e93e828e58dbc7c0de72e9110973",
+    "src/core/tinyasr_zipformer.h": "5c2846cbe7d799c2a3c2f5274a872f32e7092414148b0493afb9745cbf4b3553",
+    "src/core/tinyasr_zipformer_encoder.h": "4813b2ad5e549e00d35beffc6e3877090d8213a40ff31d7ff6445dac47bedad7",
+    "tools/tinyasr-ggml/CMakeLists.txt": "d21ab510dbf033396a48ac2e3c13698e6e7f1cbc8a333050109ef2ff83e0a810",
+    "tools/tinyasr-ggml/frontend.cpp": "caceea0717c5a830dbc4c39b81959c7a5a65a24044ca033f804ccf5d8a936eba",
+    "tools/tinyasr-ggml/zipformer-encoder.cpp": "065d1f175855ed2506964d70de34a6682c69a807cdf81a34a2dc1a1ed00da031",
+    "tools/tinyasr-ggml/zipformer-layer0.cpp": "16cc34433348b1ee89204626260c12d5409bf1518aaaaa4ecf6b64fbca5cec55",
+    "src/core/kaldi_fbank.cpp": "be94a6b7340abaf19311258223fd246cf520628f0516c6a012b74bb0a8ea819b",
+    "src/core/kaldi_fbank.h": "62f6f6aba73348146645028dd43d2dd1787c6afbd98dfa415891f27298502a09",
+    "src/core/wav_reader.h": "12759f10fc2de8dc74666e97e2d60961f265c8f22ba430fdf9f989b66158195b",
+    "examples/cli/crispasr_diff.cpp": "a188615b862cf661868ca7ccffd3ffb7cd03466fa76d06e599bda2972f09cf39",
+    "examples/cli/crispasr_diff.h": "6ed5307b613dad49bc89878f9404fb5e0035aa1082e11e9b9650daefc45cb023",
+    "src/core/gguf_loader.cpp": "90c69eaa128860ebc6b034fc7777e12a0442d4cee95336ec5605ee3196045ab7",
+    "src/core/gguf_loader.h": "3ce6503fb9da4c9b7556433a403a0636a8d85c82820ab20fe6ba9a1d5c91d914",
+    "src/core/gguf_file.h": "36e95db3ff71d74ae49cb19e4bcead5c1dd663c677b09361d071dc631086b75b"
+  },
+  "packed_reference_run": {
+    "kaggle_cpu_version": 2,
+    "script_sha256": "e626c2e529ff8e5626ab41b7f55815127aabaac3c70682ca9ba4dfb27704971c",
+    "receipt_sha256": "5ed7c8aa2b7cb3c99e02b02601f2c6c0a68ca1f4934964a6b84aea1b7dc08c80",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "source_sha256": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+    "upstream_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+  },
+  "model": {
+    "architecture": "tinyasr",
+    "encoder_type": "zapformer",
+    "language": "ko",
+    "pack": "ko",
+    "pack_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "compressed_sha256": "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+    "tzf_sha256": "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b",
+    "converted_sha256": "4b0948fb95512d2f3e7b85edf70f07d3468d01e60aa901e4d1cb39797c833a8a",
+    "converted_bytes": 261872928,
+    "tensors": 570
+  },
+  "clip": "samples/ko-369.wav",
+  "audio_sha256": "9e6438f0a18a1d723653a93fe04f588e702866e8a573ce2bbf43033012ee90da",
+  "n_samples": 52080,
+  "frame_count": 326,
+  "frontend_precision": "packed",
+  "encoder_input_sha256": "95ee466603bc03e25addc482a56d9fb1bee881181085aac5953ad19ef1f7b225",
+  "cpu_threads": 2,
+  "ggml_arena_bytes": 1610612736,
+  "comparison": "crispasr_diff::Ref::COS_FIRST_DIM",
+  "gate_cos_min": 0.999,
+  "commands": [
+    "cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_BLAS=OFF",
+    "cmake --build build/tinyasr-graph --target tinyasr-zapformer-encoder-diff tinyasr-frontend-diff",
+    "cp samples/ko-369.wav build/tinyasr/ko.wav",
+    "TINYASR_LANGUAGE=ko TINYASR_REFERENCE_FRONTEND=packed TINYASR_REFERENCE_LAYER0=packed TINYASR_REFERENCE_ENCODER=packed python tools/dump_reference.py --backend tinyasr --model-dir build/tinyasr/ko.tzf --audio build/tinyasr/ko.wav --stages raw_audio,mel_spectrogram,conv0,conv1,conv2,convnext,projection,embed,language_id,encoder_input,encoder_layers,encoder_output,generated_text,layer0 --output build/tinyasr/ko-packed-ref.gguf",
+    "build/tinyasr-graph/tinyasr-zapformer-encoder-diff build/tinyasr/ko.gguf build/tinyasr/ko-packed-ref.gguf"
+  ],
+  "worker_cgroup_limit_bytes": 32212254720,
+  "worker_cgroup_peak_bytes": 2762694656,
+  "max_child_rss_kib": 545800,
+  "expanded_control_trigger": "Any packed minimum row cosine below 0.999",
+  "expanded_control_ran": false,
+  "references": {
+    "packed": {
+      "sha256": "0e7594c996bf77b4563f1315b1dc33c01a01221e72a557a18f70216f0afc9ddd",
+      "bytes": 12273440,
+      "below_0_999": [],
+      "stages": {
+        "encoder_layer_0": {
+          "ggml_shape": [
+            256,
+            160
+          ],
+          "tensor_sha256": "4e2157f74abbd8d15eeae34cbc6e5add488bc904dc2382d091f5f07b8d344eb0",
+          "elements": 40960,
+          "max_abs": 0.011781156,
+          "rms": 0.002178746,
+          "cos_min": 0.99996865,
+          "cos_mean": 0.99998486,
+          "norm_ratio": 1.0001144
+        },
+        "encoder_layer_1": {
+          "ggml_shape": [
+            256,
+            160
+          ],
+          "tensor_sha256": "072434d0e5777137dc76062e50565698c5e8e5e3593c58b7ff2e575b6fbac55b",
+          "elements": 40960,
+          "max_abs": 0.014051676,
+          "rms": 0.0026074825,
+          "cos_min": 0.99994487,
+          "cos_mean": 0.99996811,
+          "norm_ratio": 0.99980581
+        },
+        "encoder_layer_2": {
+          "ggml_shape": [
+            256,
+            160
+          ],
+          "tensor_sha256": "8338af45ecc15838bc4a6c40c249d82f19cbed4ce87fb568a25d8f43de59b77f",
+          "elements": 40960,
+          "max_abs": 0.017111987,
+          "rms": 0.0032094705,
+          "cos_min": 0.99982548,
+          "cos_mean": 0.99992716,
+          "norm_ratio": 0.9999966
+        },
+        "encoder_layer_3": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "77a12a5c1b8fbcc746344a3f4c0780e9ce94bcceaadb8192fd389bc18b500385",
+          "elements": 30720,
+          "max_abs": 0.016013682,
+          "rms": 0.0034908876,
+          "cos_min": 0.99993473,
+          "cos_mean": 0.99996775,
+          "norm_ratio": 0.99988353
+        },
+        "encoder_layer_4": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "52cf6930c79f8c6785ad668e5eed4442c26c9484e1853fafd5ab3ec97182cfe5",
+          "elements": 30720,
+          "max_abs": 0.022606194,
+          "rms": 0.0041648215,
+          "cos_min": 0.99992019,
+          "cos_mean": 0.99995345,
+          "norm_ratio": 0.99963933
+        },
+        "encoder_layer_5": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "3aae92c1f900602186f139f6269d9f05af1980abdbaae0a6e5d33509d9575d55",
+          "elements": 30720,
+          "max_abs": 0.027136154,
+          "rms": 0.0036742592,
+          "cos_min": 0.99991226,
+          "cos_mean": 0.99994689,
+          "norm_ratio": 0.99967515
+        },
+        "encoder_layer_6": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "e80de15fc8744bb0540dcd11da22a1e14d0205a86a3051d1b0605f1c1931cc1b",
+          "elements": 30720,
+          "max_abs": 0.052114606,
+          "rms": 0.010674502,
+          "cos_min": 0.99985665,
+          "cos_mean": 0.99991262,
+          "norm_ratio": 1.0001745
+        },
+        "encoder_layer_7": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "67408460d6ab4c7a9286a45c790f02804db4fe7530197fedfd6c810425cae341",
+          "elements": 20480,
+          "max_abs": 0.024348497,
+          "rms": 0.0055254837,
+          "cos_min": 0.99993593,
+          "cos_mean": 0.99995428,
+          "norm_ratio": 1.0002089
+        },
+        "encoder_layer_8": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "ae57443e6ea8eebc45176a7fbfb3fa0f02420c746ea94c4d127d833029abe7af",
+          "elements": 20480,
+          "max_abs": 0.026235789,
+          "rms": 0.005319241,
+          "cos_min": 0.99991465,
+          "cos_mean": 0.99994415,
+          "norm_ratio": 0.99996865
+        },
+        "encoder_layer_9": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "8b700a9fcd6055d49a32b9a3baa73c07c1d8da31f92427b5425fe35bd1816f7b",
+          "elements": 20480,
+          "max_abs": 0.031073691,
+          "rms": 0.00621018,
+          "cos_min": 0.9998945,
+          "cos_mean": 0.99994004,
+          "norm_ratio": 0.99986029
+        },
+        "encoder_layer_10": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "e0bb9bedad77e0068592fd3f59df0650c71e0c5b1e1b34439c9ed996d7d9c7c9",
+          "elements": 20480,
+          "max_abs": 0.027984023,
+          "rms": 0.0057477932,
+          "cos_min": 0.99987656,
+          "cos_mean": 0.9999339,
+          "norm_ratio": 0.99989176
+        },
+        "encoder_layer_11": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "554cc2324133916474bd574f54840af5164a0c32d75d93267cf00be34af1ca2b",
+          "elements": 20480,
+          "max_abs": 0.0279634,
+          "rms": 0.006173295,
+          "cos_min": 0.99988186,
+          "cos_mean": 0.99993765,
+          "norm_ratio": 1.0000865
+        },
+        "encoder_layer_12": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "82f6cd6fe60f96ae54b9d1aa96dda2d59fdbb87de237504bde488d79ff1649cc",
+          "elements": 20480,
+          "max_abs": 0.031134665,
+          "rms": 0.0067016669,
+          "cos_min": 0.99987286,
+          "cos_mean": 0.99993533,
+          "norm_ratio": 0.99995929
+        },
+        "encoder_layer_13": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "7f993ab049868dcf44691c9ee2f99dee641d6dd40cd5e16e9aecfdd892a5486c",
+          "elements": 20480,
+          "max_abs": 0.030908585,
+          "rms": 0.0069885803,
+          "cos_min": 0.99985689,
+          "cos_mean": 0.99992836,
+          "norm_ratio": 0.99981743
+        },
+        "encoder_layer_14": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "656b287dcfad3d07de7eef9a35493b44dff261ea7e584a1083e286ce20fe8f17",
+          "elements": 20480,
+          "max_abs": 0.031043708,
+          "rms": 0.0063677309,
+          "cos_min": 0.99988335,
+          "cos_mean": 0.9999274,
+          "norm_ratio": 1.0000207
+        },
+        "encoder_layer_15": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "2e9eb9c6c22ca1859fc2c46faf4295febca931be5ea6ba762bd65d5efb176084",
+          "elements": 20480,
+          "max_abs": 0.027994812,
+          "rms": 0.0060921889,
+          "cos_min": 0.99985945,
+          "cos_mean": 0.99991655,
+          "norm_ratio": 1.0006266
+        },
+        "encoder_layer_16": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "4c92e3642a2b90b1be8c3f81f3e25af6b8ddb91e07a870d43ac9ebf358ebbf45",
+          "elements": 20480,
+          "max_abs": 0.05164969,
+          "rms": 0.0077640819,
+          "cos_min": 0.9998309,
+          "cos_mean": 0.99990487,
+          "norm_ratio": 1.0009798
+        },
+        "encoder_layer_17": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "cd380f8e5f9614651071c3384b0ce97ecbcbd20bd26de73ea4c779805bd2cffd",
+          "elements": 20480,
+          "max_abs": 0.037858009,
+          "rms": 0.0076753707,
+          "cos_min": 0.99977201,
+          "cos_mean": 0.99988371,
+          "norm_ratio": 1.0014611
+        },
+        "encoder_layer_18": {
+          "ggml_shape": [
+            512,
+            40
+          ],
+          "tensor_sha256": "0a4eb736ba0548307471c2f50dff1f472b820e1cab73c54a7d2346123b2ce9b7",
+          "elements": 20480,
+          "max_abs": 0.078055859,
+          "rms": 0.018455539,
+          "cos_min": 0.99969041,
+          "cos_mean": 0.99985564,
+          "norm_ratio": 1.0018686
+        },
+        "encoder_layer_19": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "14e9efa65e48eb4045d394c208085a9541634834da916e2e5b51949b35a9a398",
+          "elements": 30720,
+          "max_abs": 0.021154299,
+          "rms": 0.0039456612,
+          "cos_min": 0.99985039,
+          "cos_mean": 0.99993557,
+          "norm_ratio": 1.0002493
+        },
+        "encoder_layer_20": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "ffbaa3a87a19cbc2ba221b4e4282a69756e139a4cb296ff3a3132067e3e4d2e4",
+          "elements": 30720,
+          "max_abs": 0.03329365,
+          "rms": 0.00507105,
+          "cos_min": 0.9997679,
+          "cos_mean": 0.99992263,
+          "norm_ratio": 1.0010923
+        },
+        "encoder_layer_21": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "90c7671556a972a3b9e1759b0eee405ee3abd666bb2ce8b3097f689ddf5b71d2",
+          "elements": 30720,
+          "max_abs": 0.032714486,
+          "rms": 0.0049382737,
+          "cos_min": 0.99953806,
+          "cos_mean": 0.99989092,
+          "norm_ratio": 1.0008923
+        },
+        "encoder_layer_22": {
+          "ggml_shape": [
+            384,
+            80
+          ],
+          "tensor_sha256": "68a19cc0837102563f8837a939773bb1c93811c51fa5d3a186d29ebef90afd7a",
+          "elements": 30720,
+          "max_abs": 0.2061913,
+          "rms": 0.030303648,
+          "cos_min": 0.99910283,
+          "cos_mean": 0.9998101,
+          "norm_ratio": 0.99978274
+        },
+        "encoder_output": {
+          "ggml_shape": [
+            512,
+            80
+          ],
+          "tensor_sha256": "9f60367589e761e673584638cc2cebf4aebaf0778d3d0a5f6b2c9f4472bb5c87",
+          "elements": 40960,
+          "max_abs": 0.011247858,
+          "rms": 0.00068119756,
+          "cos_min": 0.99927878,
+          "cos_mean": 0.99985522,
+          "norm_ratio": 1.0000432
+        }
+      }
+    }
+  },
+  "frontend_holdout": {
+    "inputs": {
+      "ko-frontend.gguf": {
+        "sha256": "65f1438c1671c74cd02761690efe4b84dc0c7ff9e434023b359b6041696bce70",
+        "bytes": 3264992
+      },
+      "ko-f32-ref.gguf": {
+        "sha256": "7e0cd259b2c2b0de09e04aff6ec6d34d0cef4a3cbc2069cc48320aa94b7662fb",
+        "bytes": 12273440
+      }
+    },
+    "retained_f32": "encoder_embed.conv.0.weight",
+    "rounded_weights": [
+      "encoder_embed.conv.3.weight",
+      "encoder_embed.conv.5.weight",
+      "encoder_embed.convnext.depthwise_conv.weight"
+    ],
+    "command": "build/tinyasr-graph/tinyasr-frontend-diff build/tinyasr/ko-frontend.gguf build/tinyasr/ko-f32-ref.gguf --f16-kernel conv1 --f16-kernel conv2 --f16-kernel convnext",
+    "probe_binary_sha256": "653ea214e3293b5e8d6c9c75dc2d67a342693e5f7f2724dd8f881aa3d917f585",
+    "control_run": "Kaggle CPU version 5",
+    "control_script_sha256": "623083d9a93fc64bd2e0650ffc41efe407c7ce391839157a3250bb249a63b56b",
+    "control_probe_binary_sha256": "2fe0edb61d5051e4a4200123f06045775abf48c19927aa5160ea6b9fa866733b",
+    "control": {
+      "conv0": {
+        "elements": 414720,
+        "max_abs": 1.0736287e-05,
+        "rms": 2.0914413e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000011,
+        "rms_ref": 0.26998159,
+        "rms_data": 0.26998189
+      },
+      "conv1": {
+        "elements": 401856,
+        "max_abs": 1.9699335e-05,
+        "rms": 1.730077e-06,
+        "cos_min": 0.99999964,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000012,
+        "rms_ref": 0.087604165,
+        "rms_data": 0.087604269
+      },
+      "conv2": {
+        "elements": 386688,
+        "max_abs": 3.7193298e-05,
+        "rms": 3.2760715e-06,
+        "cos_min": 0.99999338,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000024,
+        "rms_ref": 0.23867674,
+        "rms_data": 0.23867732
+      },
+      "convnext": {
+        "elements": 386688,
+        "max_abs": 5.2213669e-05,
+        "rms": 4.2251377e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000001,
+        "rms_ref": 0.205924,
+        "rms_data": 0.20592403
+      },
+      "projection": {
+        "elements": 40704,
+        "max_abs": 8.0704689e-05,
+        "rms": 1.3640684e-05,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000012,
+        "rms_ref": 1.1221975,
+        "rms_data": 1.1221988
+      },
+      "embed": {
+        "elements": 40704,
+        "max_abs": 1.2099743e-05,
+        "rms": 2.04613e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000012,
+        "rms_ref": 0.16832964,
+        "rms_data": 0.16832983
+      },
+      "encoder_input": {
+        "elements": 40704,
+        "max_abs": 1.2099743e-05,
+        "rms": 2.0461612e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000012,
+        "rms_ref": 0.18044522,
+        "rms_data": 0.18044543
+      }
+    },
+    "exit_code": 0,
+    "conv0_matches_control": true,
+    "below_0_999": [],
+    "stages": {
+      "conv0": {
+        "elements": 414720,
+        "max_abs": 1.0736287e-05,
+        "rms": 2.0914413e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000011,
+        "rms_ref": 0.26998159,
+        "rms_data": 0.26998189
+      },
+      "conv1": {
+        "elements": 401856,
+        "max_abs": 0.00044646859,
+        "rms": 1.5607866e-05,
+        "cos_min": 0.99999499,
+        "cos_mean": 0.99999994,
+        "norm_ratio": 0.99996161,
+        "rms_ref": 0.087604165,
+        "rms_data": 0.087600805
+      },
+      "conv2": {
+        "elements": 386688,
+        "max_abs": 0.0006929338,
+        "rms": 3.3926921e-05,
+        "cos_min": 0.99968189,
+        "cos_mean": 0.99999946,
+        "norm_ratio": 0.99999017,
+        "rms_ref": 0.23867674,
+        "rms_data": 0.23867439
+      },
+      "convnext": {
+        "elements": 386688,
+        "max_abs": 0.00078889728,
+        "rms": 5.0523322e-05,
+        "cos_min": 0.99999982,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99998134,
+        "rms_ref": 0.205924,
+        "rms_data": 0.20592016
+      },
+      "projection": {
+        "elements": 40704,
+        "max_abs": 0.00098341703,
+        "rms": 0.0001658196,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99998301,
+        "rms_ref": 1.1221975,
+        "rms_data": 1.1221784
+      },
+      "embed": {
+        "elements": 40704,
+        "max_abs": 0.00014751405,
+        "rms": 2.487297e-05,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99998289,
+        "rms_ref": 0.16832964,
+        "rms_data": 0.16832677
+      },
+      "encoder_input": {
+        "elements": 40704,
+        "max_abs": 0.00014751405,
+        "rms": 2.4872972e-05,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99998504,
+        "rms_ref": 0.18044522,
+        "rms_data": 0.18044253
+      }
+    }
+  }
+}

@@ -7314,6 +7314,23 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_vad_timeline.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-whisper-vad-timeline PROPERTIES LABELS "unit;whisper" TIMEOUT 60)
+    # Native fault injection uses the host GNU/Clang UBSan runtime, without models.
+    if(UNIX AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_test(NAME test-issue815-vad-failures
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue815_vad_failures.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        add_test(NAME test-issue815-session-vad
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue815_session_vad.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        add_test(NAME test-issue815-stream-vad-failures
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue815_stream_vad_failures.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(test-issue815-vad-failures test-issue815-session-vad test-issue815-stream-vad-failures
+            PROPERTIES LABELS "unit;vad;regression-815" TIMEOUT 120)
+    endif()
     add_test(NAME test-python-speaker-primitives
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_python_speaker_primitives.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -8616,6 +8633,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME thewhisper-tensor-probe-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_thewhisper_tensor_probe.py -v)
     set_tests_properties(thewhisper-tensor-probe-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME tinyasr-reference-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_reference.py -v)
+    set_tests_properties(tinyasr-reference-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30 SKIP_RETURN_CODE 77)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)
@@ -8803,3 +8823,9 @@ catch_discover_tests(test-sinusoidal-positions
     PROPERTIES LABELS "unit;fastpitch"
 )
 
+# TinyASR can revise or clear a live hypothesis. Keep the SSE delta
+# contract covered without a model or the external CPU provider.
+add_executable(test-tinyasr-sse test-tinyasr-sse.cpp)
+target_include_directories(test-tinyasr-sse PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tinyasr-sse COMMAND test-tinyasr-sse)
+set_tests_properties(tinyasr-sse PROPERTIES LABELS "unit")

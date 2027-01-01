@@ -1,6 +1,7 @@
 // crispasr_backend.cpp — backend factory, auto-detection, and helpers.
 
 #include "crispasr_backend.h"
+#include "tinyasr_runtime.h"
 #include "whisper_params.h"
 #include "crispasr_model_registry.h"
 #ifdef CRISPASR_HAS_ONNX
@@ -64,6 +65,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_moonshine_onnx_backend();
 #endif
 std::unique_ptr<CrispasrBackend> crispasr_make_gemma4_e2b_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_omniasr_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_tinyasr_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_mimo_asr_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_htdemucs_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_mel_band_roformer_backend();
@@ -369,6 +371,8 @@ static std::unique_ptr<CrispasrBackend> make_backend(const std::string& requeste
         return crispasr_make_moonshine_backend_lang("de");
     if (name == "moonshine")
         return crispasr_make_moonshine_backend();
+    if (name == "tinyasr")
+        return crispasr_make_tinyasr_backend();
     if (name.rfind("omniasr", 0) == 0)
         return crispasr_make_omniasr_backend();
     if (name == "mimo-asr" || name == "mimo_asr" || name == "mimoasr")
@@ -549,6 +553,7 @@ std::vector<std::string> crispasr_list_backends() {
         "moonshine-tiny-de-dattazigzag",
         "gemma4-e2b",
         "omniasr",
+        "tinyasr",
         "omniasr-300m",
         "omniasr-llm",
         "omniasr-llm-1b",
@@ -796,6 +801,9 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
     if (moonshine_onnx_is_model(model_path.c_str()))
         return "moonshine-onnx";
 #endif
+
+    if (crispasr_tinyasr::Model::matches(model_path.c_str()))
+        return "tinyasr";
 
     // ---- Pass 1: filename heuristics ----
     //

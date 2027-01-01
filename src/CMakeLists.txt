@@ -112,6 +112,7 @@ add_library(crispasr-lib
             # Rust). Declared extern "C" with `crispasr_*` prefixes so they
             # don't collide with upstream crispasr.h identifiers.
             crispasr_c_api.cpp
+            tinyasr_runtime.cpp
             # Audio file decoder (WAV / MP3 / FLAC via miniaudio).
             # Lets language wrappers feed `crispasr_session_transcribe`
             # any audio format without bundling an external ffmpeg.

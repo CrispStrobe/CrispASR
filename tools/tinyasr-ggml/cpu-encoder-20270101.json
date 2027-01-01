@@ -1,0 +1,292 @@
+{
+  "date": "2027-01-01",
+  "scope": "English Zipformer full-context encoder from frozen Rust input",
+  "runner": "Kaggle CPU version 4",
+  "script_sha256": "7e82305bf26debd1ec96717d494307f12ca15e4ebf3731e54afb6f546f5396fc",
+  "receipt_sha256": "bfe2e6b97f52b3ed912236f480889373b68a39296c4f650a0d317419a11d0003",
+  "revision": "41ea80d808ffae4d344442284e4a9981f302ebaa",
+  "ggml_revision": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "surface_sha256": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+  "probe_binary_sha256": "4fa97634b32fda032e0e9c4d74c06e172cda21943f79eb62ae30e118eda883b2",
+  "overlay_sha256": {
+    "tools/reference_backends/tinyasr.py": "01f7bbabe362c70997ccf8b29980baa513981a9cb68524784e40b4d8f5ea7b62",
+    "tools/reference_backends/tinyasr_trace.rs": "c1565264734469ca16c1e46de3538890b471ed2e4f26e95ada6a9a1b392afc7b",
+    "tools/dump_reference.py": "44ee94d2421e70f521911cdbe2a04c0e097171b93384555a16f2b4081dc54ebb",
+    "tools/reference_backends/__init__.py": "29d674a460fb0cb85f1437d56d4c67656784338d59ea92998dd216976d348f42",
+    "tools/reference_backends/_safe_capture.py": "b71f56cc6d40530115354c158aa908441482066c57545520f0bf2daf97b5dc00",
+    "tools/kaggle/kaggle_harness.py": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "models/convert-tinyasr-to-gguf.py": "ffb306be52a762e5fdc76f8f889c490e2fcd853cc7639931d53ca3f47e740337",
+    "tests/test_tinyasr_reference.py": "a0eae2f2f970a7a914a7801280ef88b99829fa5854b59c048b8893c3661ef620",
+    "src/core/tinyasr_frontend.h": "877674162d05b39b7e99f16f1cecc1e23b449a51298076934aa9376ae70dd8fb",
+    "src/core/tinyasr_sse.h": "ce6c7b9e867579269d89c6f39808242a531b74b06dd02da51409778629f34d0a",
+    "src/core/tinyasr_zipformer.h": "5c2846cbe7d799c2a3c2f5274a872f32e7092414148b0493afb9745cbf4b3553",
+    "src/core/tinyasr_zipformer_encoder.h": "4813b2ad5e549e00d35beffc6e3877090d8213a40ff31d7ff6445dac47bedad7",
+    "tools/tinyasr-ggml/CMakeLists.txt": "ee873ef6fcab4a16bd3312a7fda85f932a2d8ea13938ecb62ffa90dabc9892c0",
+    "tools/tinyasr-ggml/frontend.cpp": "f07b2f5b3cd4321e40cc3f776c612f21a04cbea552e8d1591087aaaa63c4a4a5",
+    "tools/tinyasr-ggml/zipformer-encoder.cpp": "588cd8085b1c33ed9f092f32b7a3984b2c738e89bc4ee75ef9680fa713c56745",
+    "tools/tinyasr-ggml/zipformer-layer0.cpp": "f72537d555161fbdf7aee11045b878d25640981fd3aad7d88e7fbeb1f122e8f2",
+    "examples/cli/crispasr_diff.cpp": "a188615b862cf661868ca7ccffd3ffb7cd03466fa76d06e599bda2972f09cf39",
+    "examples/cli/crispasr_diff.h": "6ed5307b613dad49bc89878f9404fb5e0035aa1082e11e9b9650daefc45cb023",
+    "src/core/gguf_loader.cpp": "90c69eaa128860ebc6b034fc7777e12a0442d4cee95336ec5605ee3196045ab7",
+    "src/core/gguf_loader.h": "3ce6503fb9da4c9b7556433a403a0636a8d85c82820ab20fe6ba9a1d5c91d914",
+    "src/core/gguf_file.h": "36e95db3ff71d74ae49cb19e4bcead5c1dd663c677b09361d071dc631086b75b"
+  },
+  "packed_reference_run": {
+    "kaggle_cpu_version": 2,
+    "script_sha256": "e626c2e529ff8e5626ab41b7f55815127aabaac3c70682ca9ba4dfb27704971c",
+    "receipt_sha256": "5ed7c8aa2b7cb3c99e02b02601f2c6c0a68ca1f4934964a6b84aea1b7dc08c80",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "source_sha256": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+    "upstream_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84"
+  },
+  "model": {
+    "architecture": "tinyasr",
+    "encoder_type": "zipformer",
+    "language": "en",
+    "pack": "en-ru-uk",
+    "pack_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "compressed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "tzf_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+    "converted_sha256": "1faa69de8772b9773e521a350699849c56a7054c6abbb4bca992a38e26e2667e",
+    "converted_bytes": 253150400,
+    "tensors": 805
+  },
+  "clip": "samples/jfk.wav",
+  "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+  "n_samples": 176000,
+  "frame_count": 1100,
+  "frontend_precision": "packed",
+  "encoder_input_sha256": "80f0cb4d35980f821ccb5822d9e8a91b26c93eb3bf9b4b2a80458afa07d4c67d",
+  "cpu_threads": 2,
+  "ggml_arena_bytes": 1610612736,
+  "comparison": "crispasr_diff::Ref::COS_FIRST_DIM",
+  "gate_cos_min": 0.999,
+  "commands": [
+    "cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_BLAS=OFF",
+    "cmake --build build/tinyasr-graph --target tinyasr-zipformer-encoder-diff",
+    "TINYASR_LANGUAGE=en TINYASR_REFERENCE_FRONTEND=packed TINYASR_REFERENCE_LAYER0=packed TINYASR_REFERENCE_ENCODER=packed python tools/dump_reference.py --backend tinyasr --model-dir build/tinyasr/en-ru-uk.tzf --audio samples/jfk.wav --stages raw_audio,mel_spectrogram,conv0,conv1,conv2,convnext,projection,embed,language_id,encoder_input,encoder_layers,encoder_output,generated_text,layer0 --output build/tinyasr/en-ru-uk-packed-ref.gguf",
+    "build/tinyasr-graph/tinyasr-zipformer-encoder-diff build/tinyasr/en-ru-uk.gguf build/tinyasr/en-ru-uk-packed-ref.gguf"
+  ],
+  "worker_cgroup_limit_bytes": 32212254720,
+  "worker_cgroup_peak_bytes": 2983358464,
+  "max_child_rss_kib": 1435620,
+  "expanded_control_trigger": "Any packed minimum row cosine below 0.999",
+  "expanded_control_ran": false,
+  "references": {
+    "packed": {
+      "sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+      "bytes": 32525504,
+      "below_0_999": [],
+      "stages": {
+        "encoder_layer_0": {
+          "ggml_shape": [
+            192,
+            546
+          ],
+          "tensor_sha256": "861b418adfdc5e24701af9356773a58b2ce907c04a9942d4c0da8fef8013d37e",
+          "elements": 104832,
+          "max_abs": 0.010364503,
+          "rms": 0.0015724022,
+          "cos_min": 0.99992627,
+          "cos_mean": 0.99996996,
+          "norm_ratio": 1.000038
+        },
+        "encoder_layer_1": {
+          "ggml_shape": [
+            192,
+            546
+          ],
+          "tensor_sha256": "d08411f10c56d657d007565b55ab5edcc117af946b9a0eb426c5038dadc3f8a2",
+          "elements": 104832,
+          "max_abs": 0.026489347,
+          "rms": 0.0021766338,
+          "cos_min": 0.99985117,
+          "cos_mean": 0.9999513,
+          "norm_ratio": 1.000002
+        },
+        "encoder_layer_2": {
+          "ggml_shape": [
+            256,
+            273
+          ],
+          "tensor_sha256": "506426f4d4f4353f10fb1cff414b13fe8c4f95681e2736ad16299833c4bfa45a",
+          "elements": 69888,
+          "max_abs": 0.014271146,
+          "rms": 0.0018896922,
+          "cos_min": 0.99983394,
+          "cos_mean": 0.99995059,
+          "norm_ratio": 1.0000662
+        },
+        "encoder_layer_3": {
+          "ggml_shape": [
+            256,
+            273
+          ],
+          "tensor_sha256": "5523a93fd94d7a764517d78d59101b57b767fe6dfe28c5b1a6504106a0b85433",
+          "elements": 69888,
+          "max_abs": 0.024731994,
+          "rms": 0.0024289112,
+          "cos_min": 0.9998436,
+          "cos_mean": 0.9999305,
+          "norm_ratio": 1.0000919
+        },
+        "encoder_layer_4": {
+          "ggml_shape": [
+            384,
+            137
+          ],
+          "tensor_sha256": "725c96d427b4565277c88e6f8e4b5311daaa1795f1fce87dfe0c3643a3ddfab8",
+          "elements": 52608,
+          "max_abs": 0.018809259,
+          "rms": 0.0020671242,
+          "cos_min": 0.9998706,
+          "cos_mean": 0.99993998,
+          "norm_ratio": 0.99978989
+        },
+        "encoder_layer_5": {
+          "ggml_shape": [
+            384,
+            137
+          ],
+          "tensor_sha256": "39260a25f0bf0a532b59759539d289443bfac1cf116909bf39110cc67b4707d0",
+          "elements": 52608,
+          "max_abs": 0.013823062,
+          "rms": 0.002240188,
+          "cos_min": 0.99984145,
+          "cos_mean": 0.99993515,
+          "norm_ratio": 0.99987489
+        },
+        "encoder_layer_6": {
+          "ggml_shape": [
+            384,
+            137
+          ],
+          "tensor_sha256": "171902dafd32d38ab87856d39fadb46e708ae50d9dd220f4601a092d5e1877d7",
+          "elements": 52608,
+          "max_abs": 0.01514332,
+          "rms": 0.0022732711,
+          "cos_min": 0.99983519,
+          "cos_mean": 0.99992847,
+          "norm_ratio": 1.0001048
+        },
+        "encoder_layer_7": {
+          "ggml_shape": [
+            512,
+            69
+          ],
+          "tensor_sha256": "aa99174e71f9a55ac40f355b5a5e4a6d7c0fc6f12f160067a8c05ec55160694c",
+          "elements": 35328,
+          "max_abs": 0.012377344,
+          "rms": 0.0019662553,
+          "cos_min": 0.99985462,
+          "cos_mean": 0.99993414,
+          "norm_ratio": 1.0001818
+        },
+        "encoder_layer_8": {
+          "ggml_shape": [
+            512,
+            69
+          ],
+          "tensor_sha256": "c49ded849acb91150389d3ca80b53bdf42bd57b3cffab0ac0baf381b6a685b7e",
+          "elements": 35328,
+          "max_abs": 0.01577422,
+          "rms": 0.0020780428,
+          "cos_min": 0.99981749,
+          "cos_mean": 0.99992466,
+          "norm_ratio": 1.0001926
+        },
+        "encoder_layer_9": {
+          "ggml_shape": [
+            512,
+            69
+          ],
+          "tensor_sha256": "dca47c4effcbe00183bfa5989b02aa3bbdfad4c7345bfa818288257cbd7efb7d",
+          "elements": 35328,
+          "max_abs": 0.015090726,
+          "rms": 0.0025289699,
+          "cos_min": 0.99979508,
+          "cos_mean": 0.99988776,
+          "norm_ratio": 0.99999988
+        },
+        "encoder_layer_10": {
+          "ggml_shape": [
+            384,
+            137
+          ],
+          "tensor_sha256": "3d2216771fda5e51d8b551ce384f09b9ff810ac2173e4976ba6cf42006fcab2a",
+          "elements": 52608,
+          "max_abs": 0.013584882,
+          "rms": 0.0022267529,
+          "cos_min": 0.99981517,
+          "cos_mean": 0.99991524,
+          "norm_ratio": 0.9999699
+        },
+        "encoder_layer_11": {
+          "ggml_shape": [
+            384,
+            137
+          ],
+          "tensor_sha256": "cc7a5712633f74e492570ce5264e98eb79468845ad97249bbf8103e9a679d58f",
+          "elements": 52608,
+          "max_abs": 0.01077351,
+          "rms": 0.0020698553,
+          "cos_min": 0.9998461,
+          "cos_mean": 0.999919,
+          "norm_ratio": 0.99995983
+        },
+        "encoder_layer_12": {
+          "ggml_shape": [
+            384,
+            137
+          ],
+          "tensor_sha256": "2481938bae1036472c920720a33767c5b8ff6fcc31d17db528b53c7bbfbc8639",
+          "elements": 52608,
+          "max_abs": 0.0099590868,
+          "rms": 0.0019336756,
+          "cos_min": 0.99984473,
+          "cos_mean": 0.99990749,
+          "norm_ratio": 0.9998337
+        },
+        "encoder_layer_13": {
+          "ggml_shape": [
+            256,
+            273
+          ],
+          "tensor_sha256": "bc753ee061eedee65a9e233af39e84976c1c79a100b904caf68e8d8797436ac0",
+          "elements": 69888,
+          "max_abs": 0.013373166,
+          "rms": 0.0017569825,
+          "cos_min": 0.99983621,
+          "cos_mean": 0.99992895,
+          "norm_ratio": 0.99985158
+        },
+        "encoder_layer_14": {
+          "ggml_shape": [
+            256,
+            273
+          ],
+          "tensor_sha256": "f6c60c4ab7241f257e077292e503a5e0ff67c8c9ce62af5553203ca9c3856dca",
+          "elements": 69888,
+          "max_abs": 0.013437152,
+          "rms": 0.0019185569,
+          "cos_min": 0.99975592,
+          "cos_mean": 0.99992174,
+          "norm_ratio": 0.9999308
+        },
+        "encoder_output": {
+          "ggml_shape": [
+            512,
+            273
+          ],
+          "tensor_sha256": "f62025da8aa71ac81cfb0d76dabb899eb78bbfe293d62144cbe32e8f1f608efa",
+          "elements": 139776,
+          "max_abs": 0.011482574,
+          "rms": 0.0012952748,
+          "cos_min": 0.99979562,
+          "cos_mean": 0.99992931,
+          "norm_ratio": 0.99998635
+        }
+      }
+    }
+  }
+}

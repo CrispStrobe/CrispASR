@@ -127,6 +127,7 @@ REGISTERED_BACKENDS: Dict[str, str] = {
     # X-ASR (#436): icefall streaming Zipformer2 transducer, driven chunk by chunk
     # like sherpa-onnx. Needs XASR_ICEFALL_DIR (icefall zipformer/ sources).
     "xasr":       "reference_backends.xasr",
+    "tinyasr":    "reference_backends.tinyasr",  # packed TinyASR Rust full-context segment
     "higgs-stt":  "reference_backends.higgs_stt",
     "voxtral":    "reference_backends.voxtral",
     "voxtral4b":  "reference_backends.voxtral4b",
@@ -690,6 +691,10 @@ def main() -> None:
         "sample_rate": 0 if text_only else 16000,
         "generated_text": str(captures.pop("generated_text", "")) if "generated_text" in captures else "",
     }
+    if args.backend == "tinyasr":
+        # Published traces identify the exact pack by digest and keep paths portable.
+        meta["model_dir"] = args.model_dir.name
+        meta["audio"] = args.audio.name
     # Any other str-typed captures get routed into metadata too so the
     # C++ diff harness can read them via the GGUF kv table without
     # tripping `_to_contig_f32`'s "must be numeric ndarray" check.

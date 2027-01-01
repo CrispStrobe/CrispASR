@@ -5,6 +5,71 @@
   Complete hosted checks before merging. The contributor head has 12 workflows
   marked `action_required`.
 
+### TinyASR full Zapformer encoder (2027-01-01)
+
+- Kaggle CPU version 6 passed all 24 packed Rust comparisons from the
+  frozen language-conditioned input. Final minimum cosine was 0.99927878.
+- The same run passed the combined F16 arm with the first convolution kept
+  in F32. Minimum frontend cosine was 0.99968189.
+  [Per-stage evidence](tools/tinyasr-ggml/cpu-zapformer-encoder-20270101.json)
+
+### TinyASR full Zipformer encoder (2027-01-01)
+
+- Extend the proven layer graph to the six recorded English stacks. The
+  encoder probe checks all 15 layer outputs and final encoder output against
+  the frozen Rust trace, starting from the same encoder input.
+- Kaggle CPU version 4 passed all 16 comparisons above 0.999 minimum cosine.
+  Final encoder output was 0.99979562. The next native dependency is the
+  pack's predictor and decoder. [Evidence](tools/tinyasr-ggml/cpu-encoder-20270101.json)
+
+### TinyASR first encoder layer (diagnostic source, 2027-01-01)
+
+- Added optional `--stages layer0` hooks to the upstream Zipformer and
+  Zapformer traces. A separate layer-zero precision switch holds frontend
+  precision fixed. Source type checks and five model-free tests pass.
+  Kaggle CPU version 2 captured both precision arms. Version 3 passed all
+  30 native first-layer comparisons with minimum cosine above 0.999.
+  [Per-stage evidence](tools/tinyasr-ggml/cpu-zipformer-20270101.json)
+- Continue with the remaining encoder stacks, the Zapformer layer graph
+  and decoding. The first layer consumes the frozen reference activation.
+  The [Korean reference audit](docs/validation/tinyasr-zapformer-layer0.md)
+  verifies the relative lag direction and content scaling before graph porting.
+
+### VAD failure propagation — #815 (implementation verified, 2026-12-29)
+
+- Propagate load/execution failures across all shared VAD backends, Session calls
+  and required streaming stages. Preserve permissive CLI/HTTP fallback and valid silence.
+- Required realtime failures end the affected connection without a successful
+  commit; pending batches are checked before commits and mode changes.
+- Keep both incremental C++ signatures and restore absolute timestamps for one-slice Session VAD.
+- 47 new native regression methods pass under UBSan; 19 adjacent session/binding
+  tests and all six changed C++ translation-unit syntax checks pass.
+- [Baseline reproductions, commands and scope](docs/validation/issue815-vad-failures.md).
+  Tests use the existing suite; no new workflow or issue reply.
+- The January 1 merge review preserves main's MarbleNet probability dispatcher
+  and streaming startup fallback. The reconciled source passed 49 UBSan methods,
+  19 adjacent Session methods, and both dispatcher translation-unit syntax checks.
+
+### TinyASR CPU backend (2027-01-01)
+
+- PR #824 integrates TinyASR Zipformer and Zapformer using the upstream CPU provider.
+  Three packs matched the direct API. The Linux CPU build passed CLI, Session and
+  HTTP tests, including SSE reconstruction, and checked capability declarations
+  against the native roster. [Evidence](docs/validation/tinyasr-cpu.md)
+- Qualify the paragraph companion and other platforms separately. Continue the
+  independent native ggml port with the staged reference traces below.
+
+### TinyASR native ggml frontend (2027-01-01)
+
+- The [converter and full-context references](tools/tinyasr-ggml/README.md)
+  cover English Zipformer and Korean Zapformer. An independent Rust reader
+  verified all 1,375 dequantized weights by shape and digest. Kaggle CPU
+  version 1 compared seven native frontend stages in both precision arms.
+- English packed `conv2` and `convnext` minimum cosine was 0.992098 and
+  0.998367. The F32 reference isolates the packed kernel's activation
+  quantization. Port the encoder layers and decoder against the archived
+  references before qualifying a native recognition path.
+
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
 - Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.

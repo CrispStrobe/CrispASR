@@ -1,0 +1,437 @@
+{
+  "date": "2027-01-01",
+  "scope": "English Zipformer first full-context layer from frozen Rust input",
+  "runner": "Kaggle CPU version 3",
+  "script_sha256": "1875722a40da1fc71ea209ec6bf26e562d36cfa4a9f93214d40866bb52226575",
+  "receipt_sha256": "8f043a7e8ecf7818a6ca75cc349ec2e6d55ec01432e35181c5ca7c39e4145d0b",
+  "reference_run": {
+    "kaggle_cpu_version": 2,
+    "script_sha256": "e626c2e529ff8e5626ab41b7f55815127aabaac3c70682ca9ba4dfb27704971c",
+    "receipt_sha256": "5ed7c8aa2b7cb3c99e02b02601f2c6c0a68ca1f4934964a6b84aea1b7dc08c80",
+    "source_sha256": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+    "upstream_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "pack_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "compressed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "tzf_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+    "converted_sha256": "1faa69de8772b9773e521a350699849c56a7054c6abbb4bca992a38e26e2667e",
+    "encoder0_tensors": 50,
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "rust_flags": "-Clinker=cc -Clink-self-contained=no -Clink-arg=-fuse-ld=bfd -Ccodegen-units=2 -Cpanic=abort"
+  },
+  "revision": "2594cc685088a32b6e3dc5840bc12dc922af974c",
+  "ggml_revision": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "surface_sha256": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+  "probe_binary_sha256": "48453cecf0703bbf625ab13060da64e66a0682190d89f062dc1b6687967c609a",
+  "overlay_sha256": {
+    "tools/kaggle/kaggle_harness.py": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "src/core/tinyasr_frontend.h": "877674162d05b39b7e99f16f1cecc1e23b449a51298076934aa9376ae70dd8fb",
+    "src/core/tinyasr_zipformer.h": "ba69137d76d0c7ec4cc111a27956bcede8d9e15178527504cbd30fb61c7cf27a",
+    "tools/tinyasr-ggml/CMakeLists.txt": "09a126c28705ea848c40ce9ca68c5167dee3971b9f4702742004334642822826",
+    "tools/tinyasr-ggml/zipformer-layer0.cpp": "f72537d555161fbdf7aee11045b878d25640981fd3aad7d88e7fbeb1f122e8f2",
+    "tools/tinyasr-ggml/frontend.cpp": "f07b2f5b3cd4321e40cc3f776c612f21a04cbea552e8d1591087aaaa63c4a4a5",
+    "examples/cli/crispasr_diff.cpp": "a188615b862cf661868ca7ccffd3ffb7cd03466fa76d06e599bda2972f09cf39",
+    "examples/cli/crispasr_diff.h": "6ed5307b613dad49bc89878f9404fb5e0035aa1082e11e9b9650daefc45cb023",
+    "src/core/gguf_loader.cpp": "90c69eaa128860ebc6b034fc7777e12a0442d4cee95336ec5605ee3196045ab7",
+    "src/core/gguf_loader.h": "3ce6503fb9da4c9b7556433a403a0636a8d85c82820ab20fe6ba9a1d5c91d914",
+    "src/core/gguf_file.h": "36e95db3ff71d74ae49cb19e4bcead5c1dd663c677b09361d071dc631086b75b"
+  },
+  "inputs": {
+    "en-ru-uk-encoder0.gguf": {
+      "sha256": "4ec4660a456d294c6857e9b34ccffa5e01a479b5ffdce5d5556c80e984c1095e",
+      "bytes": 4242336
+    },
+    "en-ru-uk-packed-ref.gguf": {
+      "sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+      "bytes": 32525504
+    },
+    "en-ru-uk-layer0-f32-ref.gguf": {
+      "sha256": "7210dccd7df540e18be847367c703e779babfd2060a4ed531f7db6c170990d92",
+      "bytes": 10676960
+    }
+  },
+  "clip": "samples/jfk.wav",
+  "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+  "n_samples": 176000,
+  "frame_count": 1100,
+  "layer0_rows": 546,
+  "l0_input_sha256": "80f0cb4d35980f821ccb5822d9e8a91b26c93eb3bf9b4b2a80458afa07d4c67d",
+  "references": {
+    "packed": {
+      "l0_input": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_pe": {
+        "ggml_shape": [
+          48,
+          1091
+        ],
+        "elements": 52368,
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_qkp": {
+        "ggml_shape": [
+          272,
+          546
+        ],
+        "elements": 148512,
+        "max_abs": 0.022698298,
+        "rms": 0.0023995151,
+        "cos_min": 0.99992526,
+        "cos_mean": 0.9999786,
+        "norm_ratio": 1.0000057
+      },
+      "l0_pos": {
+        "ggml_shape": [
+          16,
+          1091
+        ],
+        "elements": 17456,
+        "max_abs": 2.9802322e-07,
+        "rms": 4.2937533e-08,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_attention": {
+        "ggml_shape": [
+          546,
+          546,
+          4
+        ],
+        "elements": 1192464,
+        "max_abs": 0.0019891262,
+        "rms": 2.7585962e-05,
+        "cos_min": 0.99971539,
+        "cos_mean": 0.99997282,
+        "norm_ratio": 1.000052
+      },
+      "l0_ff1": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.0049912333,
+        "rms": 0.00074947212,
+        "cos_min": 0.99997503,
+        "cos_mean": 0.99999255,
+        "norm_ratio": 1.0000162
+      },
+      "l0_nonlin": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.0077655613,
+        "rms": 0.00092903565,
+        "cos_min": 0.99997294,
+        "cos_mean": 0.99999118,
+        "norm_ratio": 1.0000196
+      },
+      "l0_sa1": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.0073837638,
+        "rms": 0.00094626885,
+        "cos_min": 0.99996549,
+        "cos_mean": 0.99998987,
+        "norm_ratio": 1.0000342
+      },
+      "l0_conv1": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.019137412,
+        "rms": 0.0017271806,
+        "cos_min": 0.99989605,
+        "cos_mean": 0.9999761,
+        "norm_ratio": 1.000018
+      },
+      "l0_ff2": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.020026922,
+        "rms": 0.0023467161,
+        "cos_min": 0.99987739,
+        "cos_mean": 0.99996591,
+        "norm_ratio": 1.000049
+      },
+      "l0_mid": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.018263936,
+        "rms": 0.0019920354,
+        "cos_min": 0.99989092,
+        "cos_mean": 0.99997097,
+        "norm_ratio": 1.0000417
+      },
+      "l0_sa2": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.01775229,
+        "rms": 0.0020035082,
+        "cos_min": 0.99989575,
+        "cos_mean": 0.99997175,
+        "norm_ratio": 1.0000464
+      },
+      "l0_conv2": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.019216865,
+        "rms": 0.0027520875,
+        "cos_min": 0.999888,
+        "cos_mean": 0.99996603,
+        "norm_ratio": 1.0001174
+      },
+      "l0_ff3": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.034341812,
+        "rms": 0.0038946744,
+        "cos_min": 0.99988538,
+        "cos_mean": 0.99995345,
+        "norm_ratio": 1.0002548
+      },
+      "encoder_layer_0": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.010364503,
+        "rms": 0.0015724022,
+        "cos_min": 0.99992627,
+        "cos_mean": 0.99996996,
+        "norm_ratio": 1.000038
+      }
+    },
+    "layer0-f32": {
+      "l0_input": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_pe": {
+        "ggml_shape": [
+          48,
+          1091
+        ],
+        "elements": 52368,
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_qkp": {
+        "ggml_shape": [
+          272,
+          546
+        ],
+        "elements": 148512,
+        "max_abs": 1.4305115e-06,
+        "rms": 9.2151062e-08,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_pos": {
+        "ggml_shape": [
+          16,
+          1091
+        ],
+        "elements": 17456,
+        "max_abs": 2.9802322e-07,
+        "rms": 4.2937533e-08,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0
+      },
+      "l0_attention": {
+        "ggml_shape": [
+          546,
+          546,
+          4
+        ],
+        "elements": 1192464,
+        "max_abs": 3.4719706e-06,
+        "rms": 6.6250223e-08,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999958
+      },
+      "l0_ff1": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 1.0251999e-05,
+        "rms": 1.6784219e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999994
+      },
+      "l0_nonlin": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 9.983778e-06,
+        "rms": 1.9123363e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999869
+      },
+      "l0_sa1": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 1.0102987e-05,
+        "rms": 1.8934953e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999851
+      },
+      "l0_conv1": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 1.5050173e-05,
+        "rms": 2.9666287e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999738
+      },
+      "l0_ff2": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 2.9861927e-05,
+        "rms": 4.343317e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.9999963
+      },
+      "l0_mid": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 2.3305416e-05,
+        "rms": 3.695975e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.9999966
+      },
+      "l0_sa2": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 2.092123e-05,
+        "rms": 3.7998848e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999607
+      },
+      "l0_conv2": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 3.0696392e-05,
+        "rms": 6.4040673e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.9999969
+      },
+      "l0_ff3": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 5.6445599e-05,
+        "rms": 8.5643105e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 0.99999297
+      },
+      "encoder_layer_0": {
+        "ggml_shape": [
+          192,
+          546
+        ],
+        "elements": 104832,
+        "max_abs": 2.2679567e-05,
+        "rms": 3.3857311e-06,
+        "cos_min": 1.0,
+        "cos_mean": 1.0,
+        "norm_ratio": 1.0000002
+      }
+    }
+  },
+  "commands": [
+    "cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_BLAS=OFF",
+    "cmake --build build/tinyasr-graph --target tinyasr-zipformer-layer0-diff",
+    "build/tinyasr-graph/tinyasr-zipformer-layer0-diff en-ru-uk-encoder0.gguf en-ru-uk-packed-ref.gguf",
+    "build/tinyasr-graph/tinyasr-zipformer-layer0-diff en-ru-uk-encoder0.gguf en-ru-uk-layer0-f32-ref.gguf"
+  ],
+  "ggml_architecture": "tinyasr",
+  "encoder_type": "zipformer",
+  "frontend_precision": "packed",
+  "cpu_threads": 2,
+  "comparison": "crispasr_diff::Ref::COS_FIRST_DIM"
+}
