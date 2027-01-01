@@ -6,8 +6,8 @@
   The [exact-head CUDA 12.4 Windows smoke](https://github.com/CrispStrobe/CrispASR/actions/runs/53179710089/job/164680393203)
   compiled the CPU DLL and two CUDA kernels and passed the CPU baseline check.
 - The [CUDA 12.4 package verification](https://github.com/CrispStrobe/CrispASR/actions/runs/53189530258)
-  is running against `73abb1986`. It builds the existing development recipe
-  and checks the unpacked CLI, CPU backend and runner ISA.
+  for `73abb1986` was cancelled during compilation. It produced no package
+  or runtime result.
 - [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
 ### TinyASR subtitle export checks (#837, 2027-01-01)
@@ -17,7 +17,10 @@
   including malformed exports, a missing file on replay and timing drift.
   The production writers emitted two unsplit UTF-8 cues that passed the
   validator in a UBSan output probe.
-- A provider replay with subtitle export and a Subtitle Edit check remain pending.
+- The same beam width now applies to CLI, HTTP and Session in the validator.
+  CLI word text, centiseconds and millisecond offsets are checked against
+  Session across segment boundaries.
+- A provider replay with these checks and a Subtitle Edit check remain pending.
 
 ### TinyASR encoder depthwise optimization (2027-01-01)
 

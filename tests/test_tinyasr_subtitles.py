@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/validation/tinyasr'))
-from surfaces import check_cli, check_subtitles
+from surfaces import check_cli, check_cli_words, check_subtitles, request, session_word_timings
 
 
 class SubtitleChecks(unittest.TestCase):
@@ -16,10 +17,15 @@ class SubtitleChecks(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / 'speech'
         self.segments = [
-            {'text': 'नमस्ते!', 'offsets': {'from': 120, 'to': 950}},
+            {'text': 'नमस्ते!', 'offsets': {'from': 120, 'to': 950},
+             'words': [{'text': 'नमस्ते!', 't0': 12, 't1': 95, 'offsets': {'from': 120, 'to': 950}}]},
             {'text': '', 'offsets': {'from': 950, 'to': 960}},
-            {'text': 'ایک\nدو', 'offsets': {'from': 3723040, 'to': 3725010}},
+            {'text': 'ایک\nدو', 'offsets': {'from': 3723040, 'to': 3725010}, 'words': [
+                {'text': 'ایک', 't0': 372304, 't1': 372401, 'offsets': {'from': 3723040, 'to': 3724010}},
+                {'text': 'دو', 't0': 372401, 't1': 372501, 'offsets': {'from': 3724010, 'to': 3725010}},
+            ]},
         ]
+        self.words = [('नमस्ते!', 12, 95), ('ایک', 372304, 372401), ('دو', 372401, 372501)]
         self.srt = '1\n00:00:00,120 --> 00:00:00,950\nनमस्ते!\n\n2\n01:02:03,040 --> 01:02:05,010\nایک\nدو\n\n'
         self.vtt = 'WEBVTT\n\n00:00:00.120 --> 00:00:00.950\nनमस्ते!\n\n01:02:03.040 --> 01:02:05.010\nایک\nدو\n\n'
         self.path.with_suffix('.srt').write_text(self.srt, encoding='utf-8')
@@ -31,6 +37,7 @@ class SubtitleChecks(unittest.TestCase):
     def test_missing_export_cannot_reuse_old_file(self):
         def export(args, **kwargs):
             self.assertTrue({'-osrt', '-ovtt', '-ojf'}.issubset(args))
+            self.assertEqual(args[args.index('-bs') + 1], '4')
             fresh = args[args.index('-of') + 1]
             data = json.dumps({'transcription': self.segments, 'complete': write_vtt})
             fresh.with_suffix('.json').write_text(data, encoding='utf-8')
@@ -38,7 +45,7 @@ class SubtitleChecks(unittest.TestCase):
             if write_vtt:
                 fresh.with_suffix('.vtt').write_text(self.vtt, encoding='utf-8')
 
-        args = ('cli', 'model', self.path.with_suffix('.wav'), 'hi', 'नमस्ते!  ایک\nدو')
+        args = ('cli', 'model', self.path.with_suffix('.wav'), 'hi', 'नमस्ते!  ایک\nدو', self.words)
         with patch('surfaces.subprocess.run', side_effect=export):
             write_vtt = True
             self.assertEqual(check_cli(*args), 2)
@@ -47,6 +54,40 @@ class SubtitleChecks(unittest.TestCase):
                 check_cli(*args)
             retained = self.path.parent / 'tinyasr-cli-out.json'
             self.assertTrue(json.loads(retained.read_text(encoding='utf-8'))['complete'])
+
+    def test_word_timings_match_across_segment_boundaries(self):
+        words = [SimpleNamespace(text=t, start=a / 100, end=b / 100) for t, a, b in self.words]
+        expected = session_word_timings([SimpleNamespace(words=words)])
+        self.assertEqual(expected, self.words)
+        check_cli_words(self.segments, expected)
+        words[0].end = None
+        with self.assertRaisesRegex(ValueError, 'Session word lacks timing'):
+            session_word_timings([SimpleNamespace(words=words)])
+
+    def test_word_timing_or_text_drift_is_rejected(self):
+        word = self.segments[0]['words'][0]
+        for key, value, error in [
+            ('text', 'नमस्ते', 'differs from Session'),
+            ('t0', 13, 'differs from Session'),
+            ('t0', 12.0, 'Invalid CLI word 1 times'),
+            ('offsets', {'from': 12, 'to': 95}, 'millisecond offsets'),
+        ]:
+            with self.subTest(key=key, value=value):
+                original = word[key]
+                word[key] = value
+                with self.assertRaisesRegex(ValueError, error):
+                    check_cli_words(self.segments, self.words)
+                word[key] = original
+        self.segments[0]['words'].clear()
+        with self.assertRaisesRegex(ValueError, 'CLI has 2 timed words; Session has 3'):
+            check_cli_words(self.segments, self.words)
+
+    def test_http_uses_the_same_beam(self):
+        with patch('surfaces.urllib.request.urlopen') as send:
+            for streaming in (False, True):
+                request('http://127.0.0.1:8080', b'wav', 'hi', streaming=streaming)
+                body = send.call_args.args[0].data
+                self.assertIn(b'name="beam_size"\r\n\r\n4\r\n', body)
 
     def test_bad_json_offsets(self):
         for start, end in [(-10, 950), (120, 110), (121, 950)]:
