@@ -388,8 +388,7 @@ WordPhones word_phones(const std::u32string& word, bool first_in_phrase, bool la
         uint32_t nxt = L.size() > 2 ? L[2].cp : 0;
         if (nxt && is_sun(nxt) && nxt != CP_LAM) {
             i = 2;
-            if (L[2].marks.count(SHADDA) == 0)
-                L[2].marks.insert(SHADDA);
+            L[2].marks.insert(SHADDA);
         } else {
             out.push_back({"l", false});
             i = 2;
@@ -1550,7 +1549,7 @@ std::vector<std::string> en_word_tokens(const std::string& token) {
 
 std::vector<WordT> english_run(const Lexicon& lex, const std::string& run) {
     std::vector<WordT> words;
-    for (std::string raw_token : split_spaces(run)) {
+    for (const std::string& raw_token : split_spaces(run)) {
         if (raw_token.empty())
             continue;
         std::string lowered_raw;
@@ -1592,7 +1591,7 @@ std::vector<WordT> english_run(const Lexicon& lex, const std::string& run) {
 // text._article(): phones and optional flags of the Arabic article before an English word.
 void article_prefix(const std::string& pre, const std::string& al, const std::string& first_phone, bool phrase_initial,
                     WordT& out) {
-    auto push_pairs = [&](std::vector<std::pair<const char*, int>> ph) {
+    auto push_pairs = [&](const std::vector<std::pair<const char*, int>>& ph) {
         for (const auto& p : ph)
             out.push_back({p.first, 0, p.second});
     };

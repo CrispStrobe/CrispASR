@@ -2528,56 +2528,56 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
             }
 
             // Capture large vectors by value for the async provider
-            res.set_chunked_content_provider(
-                "text/event-stream", [pcmf32, rp, &backend, &model_mutex](size_t /*offset*/, httplib::DataSink& sink) {
-                    std::lock_guard<std::mutex> lock(model_mutex);
-                    warn_ignored_asr_context(backend.get(), rp);
-                    std::string last_sent_text;
-                    const bool revises = std::string(backend->name()) == "tinyasr";
+            res.set_chunked_content_provider("text/event-stream", [pcmf32, rp, &backend, &model_mutex](
+                                                                      size_t /*offset*/, httplib::DataSink& sink) {
+                std::lock_guard<std::mutex> lock(model_mutex);
+                warn_ignored_asr_context(backend.get(), rp);
+                std::string last_sent_text;
+                const bool revises = std::string(backend->name()) == "tinyasr";
 
-                    backend->transcribe_streaming(
-                        pcmf32.data(), pcmf32.size(), 0, rp, [&](const std::string& partial, bool is_final) {
-                            if (revises) {
-                                const auto update = core_tinyasr::stream_update(last_sent_text, partial);
-                                if (update.changed) {
-                                    std::string message = "data: {\"text\": \"" + crispasr_json_escape(update.text) + "\"";
-                                    if (update.replace)
-                                        message += ", \"replace\": true";
-                                    message += "}\n\n";
-                                    sink.write(message.data(), message.size());
-                                    last_sent_text = partial;
-                                }
-                                if (is_final) {
-                                    const std::string done = "data: [DONE]\n\n";
-                                    sink.write(done.data(), done.size());
-                                }
-                                return;
-                            }
-                            if (!partial.empty() || is_final) {
-                                std::string diff;
-                                if (partial.size() > last_sent_text.size() &&
-                                    partial.compare(0, last_sent_text.size(), last_sent_text) == 0) {
-                                    diff = partial.substr(last_sent_text.size());
-                                } else {
-                                    diff = partial;
-                                }
-
-                                if (!diff.empty()) {
-                                    std::ostringstream js;
-                                    js << "data: {\"text\": \"" << crispasr_json_escape(diff) << "\"}\n\n";
-                                    std::string chunk = js.str();
-                                    sink.write(chunk.data(), chunk.size());
-                                    last_sent_text = partial;
-                                }
+                backend->transcribe_streaming(
+                    pcmf32.data(), pcmf32.size(), 0, rp, [&](const std::string& partial, bool is_final) {
+                        if (revises) {
+                            const auto update = core_tinyasr::stream_update(last_sent_text, partial);
+                            if (update.changed) {
+                                std::string message = "data: {\"text\": \"" + crispasr_json_escape(update.text) + "\"";
+                                if (update.replace)
+                                    message += ", \"replace\": true";
+                                message += "}\n\n";
+                                sink.write(message.data(), message.size());
+                                last_sent_text = partial;
                             }
                             if (is_final) {
-                                std::string done = "data: [DONE]\n\n";
+                                const std::string done = "data: [DONE]\n\n";
                                 sink.write(done.data(), done.size());
                             }
-                        });
-                    sink.done();
-                    return false; // return false to signal end of stream
-                });
+                            return;
+                        }
+                        if (!partial.empty() || is_final) {
+                            std::string diff;
+                            if (partial.size() > last_sent_text.size() &&
+                                partial.compare(0, last_sent_text.size(), last_sent_text) == 0) {
+                                diff = partial.substr(last_sent_text.size());
+                            } else {
+                                diff = partial;
+                            }
+
+                            if (!diff.empty()) {
+                                std::ostringstream js;
+                                js << "data: {\"text\": \"" << crispasr_json_escape(diff) << "\"}\n\n";
+                                std::string chunk = js.str();
+                                sink.write(chunk.data(), chunk.size());
+                                last_sent_text = partial;
+                            }
+                        }
+                        if (is_final) {
+                            std::string done = "data: [DONE]\n\n";
+                            sink.write(done.data(), done.size());
+                        }
+                    });
+                sink.done();
+                return false; // return false to signal end of stream
+            });
             return;
         }
 
