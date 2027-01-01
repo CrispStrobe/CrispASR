@@ -1323,6 +1323,13 @@ Production CrispASR is unchanged; no third-party source or weights are vendored.
   if a faster draft demonstrates an end-to-end win.
   See [native reference protocol](tools/spec-granite-native/README.md).
 
+### PLaMo 3 Translate 2B CLI routing (#745, 2027-01-01)
+
+- Qualify the official 2B Q4_K_M file. The explicit LLM path generated all
+  11 initial translations. Fix the implicit model-path route that instead
+  loaded the Whisper fallback, then compare the promised standalone command
+  and independent reference tokens on the pinned fixtures.
+
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)
 
 - [x] **XLB02 (P2; done on `claude/zealous-davinci-fciib8`).** `--translate-batch`

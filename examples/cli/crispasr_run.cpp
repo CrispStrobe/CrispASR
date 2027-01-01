@@ -424,8 +424,8 @@ static crispasr::lt_sink::translate_fn crispasr_make_llm_translator(
 // = hy-mt2). The text-to-text counterpart of live translation's LLM path:
 // same translator function, no recogniser.
 static bool crispasr_text_wants_llm_translator(const whisper_params& params) {
-    return !params.text_input.empty() && (crispasr_translate_llm::is_registry_name(params.translate_model) ||
-                                          params.translate_backend == "llm" || params.translate_backend == "chat");
+    return !params.text_input.empty() &&
+           crispasr_translate_llm::is_standalone_text_model(params.translate_model, params.translate_backend);
 }
 
 static int crispasr_run_text_llm_translate(const whisper_params& params) {
