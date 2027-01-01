@@ -86,6 +86,21 @@ wrapper overhead on this CPU. Each clip contributes one transcript, so this
 run adds no corpus WER estimate. CUDA and native full-file recognition remain
 unmeasured.
 
+### CPU scheduler and longer input
+
+Kaggle CPU version 10 paired the fixed SSM arena with a single CPU backend
+scheduler. Both arms used the same loaded weight buffers and graph operators.
+The scheduler reused activation storage, retained every marked layer and
+repopulated inputs before each execution.
+
+All 2,240 stage checks passed across 120 executions, with identical printed
+metrics per fixture. Peak measured RSS fell 71% on the 11-second English clip,
+41% on the 3.255-second Korean clip and 77% on a new 15-second English speech
+prefix. On the prefix, first compute fell from 1,529.93 to 1,067.72 ms, and
+paired warm speedup was 1.041×. The scheduler is available as an opt-in CPU
+encoder diagnostic.
+[Results and reproduction](../../tools/validation/tinyasr/SCHEDULER.md)
+
 ## Reusable runtime optimizations
 
 - **xASR** uses a single depthwise ggml operation per convolution. This is

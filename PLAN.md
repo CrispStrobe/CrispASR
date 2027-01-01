@@ -1,18 +1,3 @@
-### TinyASR Zapformer flash attention diagnostic (2027-01-01)
-
-- Compare a CPU flash-attention arm against the scheduled SSM encoder with
-  materialized attention. Carry query-dependent relative scores as a per-head
-  additive mask and check packed Rust layer outputs before reporting timings.
-
-### TinyASR CPU encoder lifetime allocation (2027-01-01)
-
-- Compare the fused depthwise encoder with and without a single CPU backend
-  scheduler. Share weight storage, preserve every diagnostic checkpoint and
-  refill all input tensors before each execution.
-- Repeat the frozen English and Korean graph comparisons and capture an exact
-  15-second English speech prefix for a longer same-input comparison. Measure
-  process peak RSS, graph storage, build time and cold and warm execution.
-
 ### TinyASR encoder depthwise optimization (2027-01-01)
 
 - Compare the existing per-tap graphs with the fused depthwise operation used
@@ -26,6 +11,25 @@
   inputs, then test allocation reuse or Zapformer attention against the same
   intermediate gates.
   [Measurements](docs/validation/tinyasr-performance.md)
+
+### TinyASR CPU encoder lifetime allocation (2027-01-01)
+
+- Compare the fused depthwise encoder with and without a single CPU backend
+  scheduler. Share weight storage, preserve every diagnostic checkpoint and
+  refill all input tensors before each execution.
+- Repeat the frozen English and Korean graph comparisons and capture an exact
+  15-second English speech prefix for a longer same-input comparison. Measure
+  process peak RSS, graph storage, build time and cold and warm execution.
+- Kaggle CPU version 10 passed all 2,240 stage checks on the two frozen clips
+  and the 15-second prefix. Peak RSS fell by 71%, 41% and 77%, respectively.
+  The scheduler is available as an opt-in encoder diagnostic.
+  [Measurements](tools/validation/tinyasr/SCHEDULER.md)
+
+### TinyASR Zapformer flash attention diagnostic (2027-01-01)
+
+- Compare a CPU flash-attention arm against the scheduled SSM encoder with
+  materialized attention. Carry query-dependent relative scores as a per-head
+  additive mask and check packed Rust layer outputs before reporting timings.
 
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
