@@ -46,6 +46,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .encode_audio(&audio, lang)
         .ok_or("segment shorter than 16 frames")?;
     capture("encoder_output", &encoded, frames);
+    if args.get(3).map(String::as_str) == Some("--encoder-only") {
+        return Ok(());
+    }
     let tokens = m.search(&encoded, frames, lang, DEFAULT_BEAM, false, None);
     let words = text::words(&m.pieces, &tokens, 0.0);
     let transcript = words.into_iter().map(|w| w.w).collect::<Vec<_>>().join(" ");
