@@ -1,5 +1,6 @@
 """Verify the sampled review packet against the earlier development diagnostic."""
 import argparse
+from collections import Counter
 import re
 from pathlib import Path
 
@@ -10,6 +11,24 @@ from verify_arabic_mixed import check, read
 def duplicate_fathatan(word):
     # A final support alif and the preceding consonant share one ending.
     return bool(re.search(r'[ء-ي][ً-ْٰ]*ً[ً-ْٰ]*ا[ً-ْٰ]*ً[ً-ْٰ]*$', word))
+
+
+def review_counts(rows):
+    """Flag forms that can be counted before an editor reviews the context."""
+    counts = Counter()
+    for row in rows:
+        first, second = row['readings']
+        if duplicate_fathatan(first) or duplicate_fathatan(second):
+            counts['duplicate_fathatan'] += 1
+            continue
+        # A supplied fatḥa on lām before the long alif is redundant in
+        # the negative particle. Keep the optional conjunction intact.
+        pair = {first, second}
+        if any(pair == {prefix + 'لا', prefix + 'لَا'} for prefix in ('', 'وَ', 'فَ')):
+            counts['negative_particle_fatha'] += 1
+            continue
+        counts['context_review'] += 1
+    return counts
 
 
 def verify(report, diagnostic):
@@ -36,5 +55,8 @@ if __name__ == '__main__':
     packet = read(parser.parse_args().receipt)
     verify(packet, read(folder/'arabic-balanced-diagnostic-20261229.json'))
     rows = packet['word_review']['sample']
-    duplicates = sum(any(duplicate_fathatan(word) for word in row['readings']) for row in rows)
-    print(f'Epoch one scores verified. Duplicate fatḥatan in {duplicates}/{len(rows)} review pairs.')
+    counts = review_counts(rows)
+    print(f"Epoch one scores verified for {len(rows)} review pairs.")
+    print(f"Duplicate fatḥatan in {counts['duplicate_fathatan']}, "
+          f"optional negative-particle fatḥa in {counts['negative_particle_fatha']}, "
+          f"context review for {counts['context_review']}.")
