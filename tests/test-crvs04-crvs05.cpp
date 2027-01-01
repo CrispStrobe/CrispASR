@@ -260,3 +260,46 @@ TEST_CASE("CRVS05: RIFF WAV encoding for PCM16, PCM24, and IEEE Float32", "[unit
         REQUIRE_FALSE(sanitized.empty());
     }
 }
+
+TEST_CASE("CRVS05: RIFF sizes include padding but data sizes do not", "[unit][crvs05][wav-padding]") {
+    const float samples[] = {1.0f, -1.0f, 0.5f, -0.5f, 0.25f, -0.25f};
+    struct FormatCase {
+        core_wav_fmt::WavSampleFormat fmt;
+        uint32_t bytes_per_sample;
+    };
+    const FormatCase formats[] = {{core_wav_fmt::WavSampleFormat::Pcm16, 2},
+                                  {core_wav_fmt::WavSampleFormat::Pcm24, 3},
+                                  {core_wav_fmt::WavSampleFormat::Float32, 4}};
+    for (const auto& format : formats) {
+        const auto fmt = format.fmt;
+        for (const uint16_t channels : {1, 2}) {
+            for (const size_t frames : {1, 2, 3}) {
+                CAPTURE((int)fmt, channels, frames);
+                const uint32_t data_bytes = (uint32_t)frames * channels * format.bytes_per_sample;
+                const size_t file_bytes = 44 + data_bytes + (data_bytes & 1u);
+                const auto wav = core_wav_fmt::encode_wav_bytes(samples, frames, 24000, channels, fmt);
+                REQUIRE(wav.size() == file_bytes);
+                REQUIRE(core_wav_fmt::estimate_wav_bytes(frames, channels, fmt) == file_bytes);
+                REQUIRE(read_u32_le(wav, 4) == file_bytes - 8);
+                REQUIRE(read_u32_le(wav, 40) == data_bytes);
+                if (data_bytes & 1u)
+                    REQUIRE(wav[44 + data_bytes] == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("CRVS05: sizes and format fields must fit the WAV header", "[unit][crvs05]") {
+    using core_wav_fmt::WavSampleFormat;
+    const float sample = 0.25f;
+    const uint64_t max_size = std::numeric_limits<uint64_t>::max();
+    REQUIRE(core_wav_fmt::estimate_wav_bytes(max_size, 1, WavSampleFormat::Pcm24) == max_size);
+    REQUIRE(
+        core_wav_fmt::encode_wav_bytes(&sample, std::numeric_limits<size_t>::max(), 24000, 1, WavSampleFormat::Pcm24)
+            .empty());
+    // Both checks must reject metadata before reading any extra samples.
+    REQUIRE(core_wav_fmt::encode_wav_bytes(&sample, 1, 24000, 32768, WavSampleFormat::Pcm16).empty());
+    REQUIRE(
+        core_wav_fmt::encode_wav_bytes(&sample, 1, std::numeric_limits<uint32_t>::max(), 1, WavSampleFormat::Float32)
+            .empty());
+}

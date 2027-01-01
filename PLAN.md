@@ -1,3 +1,14 @@
+### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
+
+- Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
+- Fixed RIFF padding for odd PCM24 payloads, dimension validation, rejected
+  encodings before destination truncation, and write/close error accounting.
+  Valid PCM16 output stays byte-identical to the legacy serializer.
+- Validation: 24/24 focused CTest entries passed: 22 Catch2 cases, 11 filesystem
+  methods, and 30 real FFmpeg decoder roundtrips. The filesystem/decoder tests
+  also passed under UBSan. Padding, truncation and failed-write controls fail
+  on the original PR head. No model inference, full backend build or GPU run.
+
 ### Cohere v2 early-abort review — #823 (reviewed 2027-01-01, Codex)
 
 - Preserve the contributor's incremental detector, beam guard and full replay
