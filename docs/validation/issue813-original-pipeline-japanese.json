@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+  "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+  "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+  "scope": "complete native Original CPU from PCM and text: tokenizer, acoustic, coarse CTC, START/END and repair",
+  "head_batch_size": 7,
+  "native_unicode": "17.0",
+  "ctc_frames": 240,
+  "tokens": 46,
+  "words": 14,
+  "exact_matches": {
+    "ctc_frames": true,
+    "blank_and_ids": true,
+    "word_cuts": true,
+    "token_path": true,
+    "original_text": true,
+    "repaired_flags": true
+  },
+  "measurements": {
+    "coarse_seconds": {
+      "shape": [
+        14,
+        2
+      ],
+      "mae": 0.0,
+      "max_abs": 0.0,
+      "mae_limit": 1e-12,
+      "max_limit": 1e-12,
+      "passes": true
+    },
+    "refined_starts_seconds": {
+      "shape": [
+        14
+      ],
+      "mae": 1.8721246825797217e-07,
+      "max_abs": 1.1175870895385742e-06,
+      "mae_limit": 0.0005,
+      "max_limit": 0.002,
+      "passes": true
+    },
+    "final_intervals_seconds": {
+      "shape": [
+        14,
+        2
+      ],
+      "mae": 1.5981847959320055e-07,
+      "max_abs": 1.1175870895385742e-06,
+      "mae_limit": 0.0005,
+      "max_limit": 0.002,
+      "passes": true
+    }
+  },
+  "positive_nonoverlapping_bounded_intervals": true
+}

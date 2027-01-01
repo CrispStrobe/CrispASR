@@ -2693,6 +2693,19 @@ if(NOT MSVC)
     target_compile_options(openvoice2 PRIVATE -O3)
 endif()
 
+# ---------------------------------------------------------------------------
+# tiny-voca-tts — Tiny-Voca v2 TTS (Arabic+English code-switching, 4.54M)
+# ---------------------------------------------------------------------------
+add_library(tiny-voca-tts STATIC tiny_voca_tts.h tiny_voca_tts.cpp core/tiny_voca_text.cpp core/tiny_voca_text.h)
+set_target_properties(tiny-voca-tts PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(tiny-voca-tts PUBLIC .)
+target_compile_features   (tiny-voca-tts PUBLIC cxx_std_17)
+target_link_libraries     (tiny-voca-tts PUBLIC crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
+target_link_libraries     (tiny-voca-tts PRIVATE crispasr-cpu-blas)
+if(NOT MSVC)
+    target_compile_options(tiny-voca-tts PRIVATE -O3)
+endif()
+
 # piper-tts — rhasspy/piper VITS TTS (native ggml runtime)
 # ---------------------------------------------------------------------------
 add_library(piper-tts STATIC piper_tts.h piper_tts.cpp)
@@ -3016,12 +3029,16 @@ add_library(ctc-align STATIC align.h align.cpp)
 add_library(nemotron-fa-core STATIC nemotron_fa_frontend.h nemotron_fa_frontend.cpp
             nemotron_fa_ctc.h nemotron_fa_ctc.cpp
             nemotron_fa_acoustic.h nemotron_fa_acoustic.cpp
-            nemotron_fa_tokenizer.h nemotron_fa_tokenizer.cpp)
+            nemotron_fa_tokenizer.h nemotron_fa_tokenizer.cpp
+            nemotron_fa_features.h nemotron_fa_features.cpp
+            nemotron_fa_heads.h nemotron_fa_heads.cpp
+            nemotron_fa_original.h nemotron_fa_original.cpp)
 set_target_properties(nemotron-fa-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(nemotron-fa-core PUBLIC .)
 target_compile_features(nemotron-fa-core PUBLIC cxx_std_17)
 target_link_libraries(nemotron-fa-core PUBLIC ctc-align Threads::Threads)
-add_library(nemotron-fa-gguf STATIC nemotron_fa_gguf.h nemotron_fa_gguf.cpp)
+add_library(nemotron-fa-gguf STATIC nemotron_fa_gguf.h nemotron_fa_gguf.cpp
+            nemotron_fa_heads_gguf.h nemotron_fa_heads_gguf.cpp)
 set_target_properties(nemotron-fa-gguf PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(nemotron-fa-gguf PUBLIC nemotron-fa-core crispasr-core ggml ggml-base crispasr_link_ggml_cpu)
 
@@ -3041,6 +3058,9 @@ if (CRISPASR_NEMOTRON_FA_TOKENIZER)
     target_include_directories(nemotron-fa-tokenizer-gguf PRIVATE ${NEMOTRON_FA_SENTENCEPIECE_INCLUDE_DIR})
     target_link_libraries(nemotron-fa-tokenizer-gguf PUBLIC nemotron-fa-core crispasr-core ggml ggml-base
                           crispasr_link_ggml_cpu PRIVATE ICU::uc ${NEMOTRON_FA_SENTENCEPIECE_LIBRARY})
+    add_library(nemotron-fa-original-gguf STATIC nemotron_fa_original_gguf.h nemotron_fa_original_gguf.cpp)
+    set_target_properties(nemotron-fa-original-gguf PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(nemotron-fa-original-gguf PUBLIC nemotron-fa-gguf nemotron-fa-tokenizer-gguf)
 endif()
 
 
@@ -3629,6 +3649,9 @@ if (TARGET openvoice2)
 endif()
 if (TARGET piper-tts)
     target_link_libraries(crispasr-lib PUBLIC piper-tts)
+endif()
+if (TARGET tiny-voca-tts)
+    target_link_libraries(crispasr-lib PUBLIC tiny-voca-tts)
 endif()
 if (TARGET funasr)
     target_link_libraries(crispasr-lib PUBLIC funasr)

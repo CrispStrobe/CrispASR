@@ -3188,6 +3188,22 @@ catch_discover_tests(test-fastpitch-params
     PROPERTIES LABELS "unit;fastpitch"
 )
 
+# ─── test-tiny-voca-tts — Tiny-Voca TTS runtime + Arabic/English front end ────
+add_executable(test-tiny-voca-tts
+    test-tiny-voca-tts.cpp
+)
+target_include_directories(test-tiny-voca-tts PRIVATE
+    ${PROJECT_SOURCE_DIR}/src
+)
+target_link_libraries(test-tiny-voca-tts PRIVATE
+    Catch2::Catch2WithMain
+    tiny-voca-tts
+)
+catch_discover_tests(test-tiny-voca-tts
+    TEST_SPEC "[unit]"
+    PROPERTIES LABELS "unit;tiny-voca"
+)
+
 # ─── test-glmasr-params — Catch2 unit tests for glm_asr_context_params defaults
 # and null-guard coverage. No GGUF required. ───────────────────────────────────
 add_executable(test-glmasr-params
@@ -8459,7 +8475,25 @@ add_executable(test-nemotron-fa-tokenizer test-nemotron-fa-tokenizer.cpp)
 target_link_libraries(test-nemotron-fa-tokenizer PRIVATE nemotron-fa-core)
 add_test(NAME nemotron-fa-tokenizer-controls COMMAND test-nemotron-fa-tokenizer)
 set_tests_properties(nemotron-fa-tokenizer-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-features test-nemotron-fa-features.cpp)
+target_link_libraries(test-nemotron-fa-features PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-features-controls COMMAND test-nemotron-fa-features)
+set_tests_properties(nemotron-fa-features-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-features-reference test-nemotron-fa-features-reference.cpp)
+target_link_libraries(test-nemotron-fa-features-reference PRIVATE nemotron-fa-core)
+add_executable(test-nemotron-fa-heads test-nemotron-fa-heads.cpp)
+target_link_libraries(test-nemotron-fa-heads PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-heads-controls COMMAND test-nemotron-fa-heads)
+set_tests_properties(nemotron-fa-heads-controls PROPERTIES LABELS "unit;alignment;nemotron")
+add_executable(test-nemotron-fa-heads-reference test-nemotron-fa-heads-reference.cpp)
+target_link_libraries(test-nemotron-fa-heads-reference PRIVATE nemotron-fa-gguf)
+add_executable(test-nemotron-fa-original test-nemotron-fa-original.cpp)
+target_link_libraries(test-nemotron-fa-original PRIVATE nemotron-fa-core)
+add_test(NAME nemotron-fa-original-controls COMMAND test-nemotron-fa-original)
+set_tests_properties(nemotron-fa-original-controls PROPERTIES LABELS "unit;alignment;nemotron")
 if (CRISPASR_NEMOTRON_FA_TOKENIZER)
+    add_executable(test-nemotron-fa-original-reference test-nemotron-fa-original-reference.cpp)
+    target_link_libraries(test-nemotron-fa-original-reference PRIVATE nemotron-fa-original-gguf)
     add_executable(test-nemotron-fa-unicode test-nemotron-fa-unicode.cpp)
     target_link_libraries(test-nemotron-fa-unicode PRIVATE nemotron-fa-tokenizer-gguf)
     add_test(NAME nemotron-fa-unicode-controls COMMAND test-nemotron-fa-unicode)

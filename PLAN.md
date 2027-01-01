@@ -1,3 +1,88 @@
+### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
+
+- PR: https://github.com/CrispStrobe/CrispASR/pull/832 (branch `feat/tiny-voca-tts-20261231`).
+
+- Source `oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0, 4.54M params,
+  24 kHz, voices `arcs_male`/`arcs_female`, 86-symbol Arabic+English IPA
+  inventory), built on Muhammed Nazeem's Tiny-Voca v2 architecture. Verified
+  from the Hugging Face reference code: **not VITS** — a feed-forward
+  transformer (4 encoder / 2 prosody / 5 acoustic rotary+conv+FFN blocks) with
+  a pitch-driven source-filter head (harmonic pulse train + gaussian noise
+  shaped by complex-cepstrum STFT filters). `config.json` from the
+  safetensors metadata: 192 ch, 4 heads, FF 640, hop 256, synth FFT 512/128,
+  noise FFT 256/64, cepstra 80+16/32, `voicing_gate=true`, `pulsed_noise=false`,
+  duration calibration phone +0.008 / pause 0.0. ONNX inputs `tokens, stress,
+  voice, speed, pitch_shift, pitch_range`; outputs `audio, durations`.
+- Landed on branch `feat/tiny-voca-tts-20261231`:
+  - `models/convert-tiny-voca-to-gguf.py` — safetensors/.pt → GGUF (arch
+    `tiny-voca`), bakes the 86 symbols, voices and dizione's 124,926-word
+    English lexicon (`phonemizer/lexicon.tsv`, every phone already in the
+    inventory) and an optional CATT-derived Arabic vowel glossary
+    (`tools/tiny_voca_ar_glossary.tsv`, 19,829 words, from top-20k
+    FrequencyWords AR + curated; `tools/gen_tiny_voca_ar_glossary.py`). Verifies
+    all 184 tensors bit-exact on read-back.
+  - `src/tiny_voca_tts.{h,cpp}` + `src/core/tiny_voca_text.{h,cpp}` — CPU
+    runtime and text front end; CLI adapter, factory/filename/arch-map/caps
+    wiring, session C ABI (open/synthesize/speaker id+name/n_speakers/seed/
+    sample rate/available-backends/free), python binding docstrings.
+  - `tools/reference_backends/tiny_voca_tts.py` — PyTorch reference dumper +
+    per-stage comparator.
+  - `tests/test-tiny-voca-tts.cpp` — params/null guards, front-end tokens
+    against reference `tiny_voca.text.phonemize` (vowelled Arabic MSA rules,
+    article+English assimilation, tanween, punctuation, 5G digits, glossary
+    prefix split), and a model test gated on `CRISPASR_TINY_VOCA_GGUF`.
+  - `tools/tts_asr_roundtrip.py` sanity run and docs (README table, docs/tts.md,
+    docs/architecture.md#tiny-voca, docs/environment-variables.md, feature
+    matrix regenerated).
+- Measured local parity (M1 CPU, tokens from the reference front end, noise
+  pinned to seed 0, 177 frames / 45,312 samples): hidden 1.43e-06, prosody
+  4.77e-06, acoustic 9.06e-06, voicing 4.77e-07, audio max abs 4.77e-05,
+  cos 0.99999999; durations exact.
+- Approximations (documented in docs/tts.md): no neural CATT diacritizer in
+  C++ (CATT-derived word glossary + prefix split + default vowel rule;
+  pre-vowelled input runs the exact reference MSA rules); dizione's
+  sentence-level function-word de-stressing, homograph/morphology and
+  date/money/unit normalizers are not ported (digits become English cardinals
+  inside English names, Arabic cardinals elsewhere).
+- Quantize/diff phase (2026-12-31, same PR): `crispasr-quantize` built and run
+  for q8_0/q6_k/q5_k/q4_k/q4_0 (q6_k falls back to q8_0; q5_k to q5_0; q4_k to
+  q4_0 because every row is 192/640 wide). Measured on the pinned probe +
+  both voices + Moonshine English roundtrip + Jais-ASR: Q8_0 9.40 MB, acoustic
+  cos 0.99998, EN ASR 0/110, Jais equal, waveform cos 0.707 (phase drift);
+  unguarded Q4_0 7.22 MB acoustic cos 0.70, 5 drifted durations, EN ASR 1/110;
+  minimal high-precision set = 44 block matmuls F16 + 8 small matrices F32
+  (13.59 MB, exact durations, waveform cos 0.9993 male/0.9998 female, EN ASR
+  0/110, Jais equal to F32), now a guard in `examples/crispasr-quantize/main.cpp`
+  for arch tiny-voca; runtime dequantises quantized tensors to F32 at load.
+  Evidence + JSON: docs/validation/tiny-voca-20261231.md#quantization,
+  docs/validation/tiny-voca-quant-20261231.json.
+- Published (2026-12-31, follow-up lane `feat/tiny-voca-hf-publish-20261231`,
+  PR https://github.com/CrispStrobe/CrispASR/pull/833):
+  `cstr/tiny-voca-GGUF` revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`
+  (public; uploaded private, read back + SHA-256 checked, then public) with
+  `tiny-voca-f16.gguf` (13,222,624 B, sha256 `1925f109…5b416e`, default),
+  `tiny-voca-q4_0.gguf` (13,589,088 B, sha256 `74e38dc7…bbcd7b`, guard recipe)
+  and `tiny-voca-f32.gguf` (22,239,776 B, sha256 `8cec8315…2bf089`, reference);
+  card `hf_readmes/tiny-voca-GGUF.md` + upstream LICENSE/NOTICE/UPSTREAM.md/
+  manifest.json. All three reproduce byte-for-byte from upstream
+  `model.safetensors` (revision `3b44d63e…09e807`) on merged main `d5bdac3cd`.
+  Registry: `tiny-voca` (F16 default) + aliases `tiny-voca-f16`,
+  `tiny-voca-q4_0`, `tiny-voca-f32` pinned to that revision, published quants
+  allowlisted (`--model-quant f16|q4_0|f32`; q8_0 refused), `CAP_AUTO_DOWNLOAD`
+  added (`src/core/backend_caps_table.h` regenerated). Online smoke: `-m auto`,
+  each alias and `--model-quant q4_0` downloaded with matching SHA-256 and
+  synthesized; `tts_asr_roundtrip.py` on the downloaded F16 read 0/110 English
+  words with both moonshine-tiny and parakeet-tdt-0.6b-v3 q4_k. Evidence:
+  docs/validation/tiny-voca-20261231.md#publication-hugging-face--registry-20261231;
+  regression manifest entry `tiny-voca-f16-en`. Q8_0/Q6_K, Q5_K and unguarded
+  Q4_0/Q4_K stay unpublished (lossy).
+- Open: reuse CrispEmbed Ichkil/crisp-tashkeel instead of the glossary; ggml
+  graph path for GPU (runtime is CPU-only today; quantized files dequantise to
+  F32 at load, so they are a disk-size win only); hosted CI consumer test of
+  the tiny-voca auto-download path (local online smoke only); multi-split
+  sentence parity against the reference tokenizer for arbitrary texts; larger
+  ASR-roundtrip sweep on Kaggle/Colab if desired.
+
 ### Whisper full JSON token boundaries — #829 (2026-12-31, Codex)
 
 - The legacy Whisper `-ojf` writer now shares the #475 UTF-8 carry logic.
@@ -118,11 +203,99 @@
   English/Japanese clips, including repeats, silence, infeasible paths and
   clipping. Fail explicitly on incomplete input; preserve original text
   and offsets. No quantization until unquantized reference parity.
+- **NFA03 feature follow-up claim (2026-12-30, Codex):** independently
+  port the 10 ms / 91-channel acoustic timeline shared by the Original START
+  and END heads. Reuse existing Qwen acoustic filter bank/FFT primitives;
+  qualify unnormalized timeline against the pinned source on English and
+  Japanese PCM and synthetic edge cases before head inference.
+  Implemented the shared PCM timeline and raw START batch (first-content
+  center/peak, context means and masks, blank/token curves). Strict standalone
+  controls and ASan/UBSan pass. On exact JFK PCM/captured original CTC states,
+  all eight arrays pass pinned acoustic.py plus independent NumPy equations:
+  feature max abs 2.87e-6, curves 1.20e-7, context and integer/mask outputs
+  exact; full timeline includes high-dynamic-range spectral flux (combined
+  per-element tolerance). Direct upstream local_features PyTorch comparison
+  on matching JFK and pinned FLEURS Japanese passed (see joint gate below).
+  No production dispatch.
+  [Local receipt](docs/validation/issue813-local-start-features-numpy.json).
+- **NFA03 END and preparation follow-up claim (2026-12-30, Codex):** while
+  the raw START hosted gate runs, port single-window repair, numerically
+  explicit BF16/FP16 preparation and bounded END feature assembly including
+  its unrounded flux side channel, candidate mask and neighbor context.
+  Test using captured Original acoustic states plus frozen reference START
+  offsets; no head inference or full V2 claim.
+  Implemented native source-style single-window interval repair, START
+  BF16/FP16 preparation and END 77x98 windows, 4x1280 context, float32 flux,
+  and 61-candidate physical bound masks. Strict and ASan/UBSan controls pass,
+  including ties, overflow avoidance and overlap/boundary rejection. Exact
+  JFK capture plus independent NumPy END equations passed all 12 arrays;
+  END audio max absolute 9.77e-4 (one half bin), flux 2.87e-6,
+  repair, context, bounds, masks and separately isolated START rounding exact.
+  The local normalizer was synthetic; direct pinned PyTorch feature and
+  real checkpoint normalizer gate passed on both fixtures (see below).
+  [Local receipt](docs/validation/issue813-local-end-features-numpy.json).
+- **NFA03 head inference follow-up claim (2026-12-30, Codex):** port the
+  pinned Original START attention/conv scorer and END dilated-convolution
+  scorer using a native F32 matrix kernel and strict checkpoint shapes;
+  isolate logits using captured high-level inputs, then separately compare
+  original repaired intervals. Qualify CPU only; no V2 hybrid or dispatch.
+  Implemented single-scale START masked Conv1d/GELU, projected context and
+  three audio attention blocks, peak and query scoring; END normalization,
+  three Conv1d blocks including dilation, context and candidate scoring;
+  stable physically masked expectation and fallback. Separate 50-tensor
+  GGUF provider validates exact shapes and uses shared CPU matmul with
+  convolution views. Strict compilation, synthetic convolution/attention
+  padding and mask tests, complete zero-weight head and decode controls,
+  ASan/UBSan, and GGML header compile pass locally. Actual pinned weights
+  and logits now pass [run 52855099785](https://github.com/CrispStrobe/CrispASR/actions/runs/52855099785):
+  40/40 complete START/END feature/preparation comparisons and 12/12 head
+  logits/timestamp comparisons across both fixtures; all 36 intervals
+  nonoverlapping, positive and duration-bounded. Maximum final endpoint
+  error 8.86e-7 s JFK, 8.14e-7 s Japanese. START normalization is exact
+  using native raw arrays; END acoustic features differ by at most one half
+  bin (9.77e-4); candidates, repair and bounds exact. Head windows receive
+  captured upstream CTC path/states, not native acoustic inputs. Downloaded
+  and SHA256-verified artifact 18286746017; retained [English features](docs/validation/issue813-features-jfk.json),
+  [Japanese features](docs/validation/issue813-features-japanese.json),
+  [English heads](docs/validation/issue813-heads-jfk.json),
+  [Japanese heads](docs/validation/issue813-heads-japanese.json).
+  Hosted numerical and build/controls passed; only exact clang-format
+  patch required. Original native pipeline integration and V2 hybrid remain
+  separate. Tokenizer PR #822 merged 2026-12-31.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
   reference. Qualify CPU/device variants separately; do not inherit full
   V2 scores for the partial port.
+- **NFA04 Original pipeline claim (2026-12-31, Codex):** independently
+  join native SentencePiece, acoustic/CTC inference, START/END feature and
+  head execution, repair and explicit-unit output in a transactional
+  internal CPU provider. Preserve neighbor pools across head batches,
+  original text/CTC/refined timestamps and original head/repair options;
+  test invalid inputs and chunking. Hosted gate must begin with PCM and
+  text plus the verified GGUF only (no upstream logits, hidden, IDs or
+  paths fed into native execution); compare both existing fixtures to the
+  captured Original. No production dispatch, quantization or V2 claim.
+  Implemented original_align_encoded and original_align (generic) plus
+  opt-in gguf_original provider composing the actual weights/tokenizer and
+  ICU cleaner. Full model-independent controls pass: preserved original
+  strings, exact CTC paths, one/multi-batch identical results, real neighbor
+  pools across chunk boundaries, separate START/END/raw controls, invalid
+  paths and transactional failures; invalid text stops before the encoder.
+  Hosted probe accepts only PCM, UTF-8 units and pinned GGUF, uses batch
+  size seven, checks IDs/cuts/CTC paths and repair flags exactly, compares
+  refined/final seconds with existing Original capture and checks physical
+  interval invariants. Hosted run 52941669843 passed all functional steps,
+  including the complete native Original pipeline on both speech fixtures.
+  Exact IDs/cuts/CTC paths/text/repair flags on 35 English and 46 Japanese
+  tokens; 36 positive, bounded, nonoverlapping words. Final interval max
+  error 2.80762 microseconds JFK and 1.11759 microseconds Japanese, from
+  PCM plus text only (implementation parity, not accuracy ground truth).
+  [English](docs/validation/issue813-original-pipeline-jfk.json) and
+  [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
+  receipts from SHA-256 verified artifact 18320418366. The only job failure
+  was five-file clang-format; applied its exact patch and blob-verified.
+  Confirmation run pending. No CUDA BF16, V2, or public dispatch claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
