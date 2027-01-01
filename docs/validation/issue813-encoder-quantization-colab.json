@@ -1,0 +1,544 @@
+{
+  "schema": 1,
+  "date_utc": "2027-01-01",
+  "pull_request": 841,
+  "source_commit": "7f9ff142eb3dda9770b8e273a8768e5f309152a8",
+  "hybrid_dispatch_ancestor": "a8301a7f1de095a5bdb304172f494926835c8750",
+  "scope": "Original F32 and encoder-only Q8_0/Q4_K parity on two CPU speech fixtures; Original and inherited Hybrid F32 CLI/C ABI checks in the #841 build.",
+  "provider": "Colab CPU",
+  "result": "pass",
+  "stages_passed": 47,
+  "stages_failed": 0,
+  "build_jobs": 4,
+  "elapsed_seconds": 863.7,
+  "receipt_archive_sha256": "dfbd4e112ffd559f9c189c199f4543f6ca6781716cc09765754e06fb53e5ca3a",
+  "runner_sha256": "7cf39449504a968d66ae6543ad78b997e1ad47a4f9bf5759252155c26ef41a4f",
+  "previous_colab_attempts": [
+    {
+      "failed_step": "venv",
+      "exit_status": 1,
+      "cause": "Python venv failed when its ensurepip --upgrade --default-pip subprocess returned 1.",
+      "native_checkpoint_cases_run": 0,
+      "receipt_archive_sha256": "4d44170994a45d73a7500b7f47a71e8c4aa0b984df4a47facc55ba0f63f9f7de",
+      "runner_sha256": "74a61c92b7d4e9432f302658789110741472f37a9b560f169183b60d8cecec6e"
+    },
+    {
+      "failed_step": "align-only-units",
+      "exit_status": 8,
+      "cause": "The native build completed. The CTest alignment filter with the unit label selected zero cases.",
+      "native_checkpoint_cases_run": 0,
+      "receipt_archive_sha256": "0236e70943be591aac12ca586aae7773cf6eba71711271725d451de3c5656eb5",
+      "runner_sha256": "ddc20436e667619bed8d8ea9585b77fff16f64599eedc61a4544bae7174a744b"
+    }
+  ],
+  "prior_github_reference": {
+    "run_id": 53114602171,
+    "source_commit": "901da63729bfa08beb9d29b7e7e6e377ae798598",
+    "artifact_id": 18392426544,
+    "artifact_sha256": "3b8e6d9467bf4093b106c722f95602fa39103ce82bc1a11d5d12447082caee49",
+    "encoder_candidate_audit_result": "Both recipes stopped on the frontend.fb rank difference before numerical comparison.",
+    "retained_inputs": "Original F32 and Hybrid F32 CPU comparison receipts for the same two fixtures."
+  },
+  "pinned_inputs": {
+    "checkpoint_revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+    "companion_wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+    "source_file_sha256": {
+      "adaptive_fusion.pt": "0c4d57c5ebbeacc8acc165ff29cac26291413f15b12e05e1e1b08d38b1d8e169",
+      "config.json": "671882895b3711f93b2e88149e11271f4591680e2756976a43a2967992c946c7",
+      "dense_boundary.pt": "f8665ac8f696cdec449a69128f62e1cdde19f40603d7bd8ecdddbe138cb3a11d",
+      "end_local_head.safetensors": "820e7e3962601aeb49d513c7d6f59e1f4678bb7e3651697a81acc6960ca47f28",
+      "model.safetensors": "9539a264af1316d31e9b48baca76002acc80851bc9da1d4fd0c1ddd59d5e6eeb",
+      "start_local_head.safetensors": "05b3031fabcd7a3966e8aea16a93be7d425e7882167cba494ba49088b10f6318"
+    },
+    "fixture_audio_sha256": {
+      "english": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "japanese": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f"
+    }
+  },
+  "output_gguf_sha256": {
+    "original-f32.gguf": "103a06c23f08f7ad3ff76965bed07fdb327ad780a507045b0477e2bc977c3941",
+    "hybrid-f32.gguf": "ae10df3b862e56c3f05277a692753f3137c79925c4d4b16f5022a779b00490ba",
+    "encoder-q8_0.gguf": "75c9afb6843fb25673a7197ccf51203ac1c0bf67c237900fad89d59d70173e22",
+    "encoder-q4_k.gguf": "3b9ca75e1179b4f2fa5262b5551c0d0a1a33c1c3398744bd6011d6173dc4db45"
+  },
+  "built_executable_and_library_sha256": {
+    "crispasr": "f108a766ba8bf73f3a4b83d70f3579f46f891ce64faf9e98d998a43a97651615",
+    "test-nemotron-fa-dispatch-reference": "31ae04b858d9fc0eb6dce225342045b452e20b53af01f882cf0db1886d9a6b89",
+    "crispasr-quantize": "f7a2eb096b516c7c0069e98e27370b6be27365f9b132b2dcfb1c0543fdc8e77b",
+    "test-nemotron-fa-original-reference": "509ced617228beea32957bbe97fde111b6964479aa94f96fe01923d9c46173a4",
+    "libcrispasr.so": "4106607584532cbd5ef3029eb1ec7575cbacb2c759c174b2980b06fd8e8fd8da"
+  },
+  "alignment_units": {
+    "registered_align_only_cases": 15,
+    "cases_labeled_live": 15,
+    "cases_matching_unit_label": 0,
+    "unit_source_cases_labeled_live": 12,
+    "direct_catch2_filter": "[unit][align]",
+    "direct_catch2_names": [
+      "align-only: JSON segment parsing (#317)",
+      "align-only: Nemotron metadata overrides legacy filename routing",
+      "align-only: Qwen3 forced-aligner dispatch by filename (#579 Ultra)",
+      "align-only: Qwen3 timestamp repair matches Python blueprint",
+      "align-only: SRT cue parsing",
+      "align-only: Ultra entry rejects invalid input without changing output",
+      "align-only: crispasr_align_words null/empty safety",
+      "align-only: crispasr_aligner_free_cache does not crash when empty",
+      "align-only: display units restore punctuation without adding timestamp slots",
+      "align-only: each segment gets its own audio interval",
+      "align-only: group aligned words into segments",
+      "align-only: tokenise_align_words"
+    ],
+    "direct_catch2_test_cases": {
+      "passed": 12,
+      "failed": 0,
+      "fail-but-ok": 0,
+      "skipped": 0
+    }
+  },
+  "python_binding": {
+    "mock_cases_passed": 1,
+    "linked_header_exports_resolved": 323,
+    "scope": "Python wrapper control and public export census against the #841 build."
+  },
+  "original_f32_parity": {
+    "english": {
+      "schema": 1,
+      "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+      "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+      "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "scope": "complete native Original CPU from PCM and text: tokenizer, acoustic, coarse CTC, START/END and repair",
+      "head_batch_size": 7,
+      "native_unicode": "15.1",
+      "ctc_frames": 276,
+      "tokens": 35,
+      "words": 22,
+      "exact_matches": {
+        "ctc_frames": true,
+        "blank_and_ids": true,
+        "word_cuts": true,
+        "token_path": true,
+        "original_text": true,
+        "repaired_flags": true
+      },
+      "measurements": {
+        "coarse_seconds": {
+          "shape": [
+            22,
+            2
+          ],
+          "mae": 0.0,
+          "max_abs": 0.0,
+          "mae_limit": 1e-12,
+          "max_limit": 1e-12,
+          "passes": true
+        },
+        "refined_starts_seconds": {
+          "shape": [
+            22
+          ],
+          "mae": 2.4375251742289355e-07,
+          "max_abs": 2.944841980934143e-06,
+          "mae_limit": 0.0005,
+          "max_limit": 0.002,
+          "passes": true
+        },
+        "final_intervals_seconds": {
+          "shape": [
+            22,
+            2
+          ],
+          "mae": 3.2344833004637297e-07,
+          "max_abs": 3.814697265625e-06,
+          "mae_limit": 0.0005,
+          "max_limit": 0.002,
+          "passes": true
+        }
+      },
+      "positive_nonoverlapping_bounded_intervals": true
+    },
+    "japanese": {
+      "schema": 1,
+      "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+      "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+      "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+      "scope": "complete native Original CPU from PCM and text: tokenizer, acoustic, coarse CTC, START/END and repair",
+      "head_batch_size": 7,
+      "native_unicode": "15.1",
+      "ctc_frames": 240,
+      "tokens": 46,
+      "words": 14,
+      "exact_matches": {
+        "ctc_frames": true,
+        "blank_and_ids": true,
+        "word_cuts": true,
+        "token_path": true,
+        "original_text": true,
+        "repaired_flags": true
+      },
+      "measurements": {
+        "coarse_seconds": {
+          "shape": [
+            14,
+            2
+          ],
+          "mae": 0.0,
+          "max_abs": 0.0,
+          "mae_limit": 1e-12,
+          "max_limit": 1e-12,
+          "passes": true
+        },
+        "refined_starts_seconds": {
+          "shape": [
+            14
+          ],
+          "mae": 1.3580678829124997e-07,
+          "max_abs": 9.98377799987793e-07,
+          "mae_limit": 0.0005,
+          "max_limit": 0.002,
+          "passes": true
+        },
+        "final_intervals_seconds": {
+          "shape": [
+            14,
+            2
+          ],
+          "mae": 1.326851280910749e-07,
+          "max_abs": 9.98377799987793e-07,
+          "mae_limit": 0.0005,
+          "max_limit": 0.002,
+          "passes": true
+        }
+      },
+      "positive_nonoverlapping_bounded_intervals": true
+    }
+  },
+  "f32_shared_dispatch": {
+    "english": {
+      "original": {
+        "schema": 1,
+        "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+        "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+        "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+        "scope": "opt-in Original CPU C ABI and CLI, centisecond grid",
+        "words": 22,
+        "exact_matches": {
+          "original_words": true,
+          "cli_equals_abi": true,
+          "no_character_predictions": true,
+          "companion_rejected": true
+        },
+        "physical_intervals": true,
+        "abi_offset_cache_thread_grouping_and_invalid_controls": true,
+        "endpoint_mae_seconds": 0.0029437763835726753,
+        "endpoint_max_abs_seconds": 0.004914710998535021,
+        "max_limit_seconds": 0.0071
+      },
+      "hybrid": {
+        "schema": 1,
+        "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+        "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+        "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+        "scope": "explicit Hybrid F32 CPU diagnostic C ABI and CLI, centisecond grid",
+        "words": 22,
+        "exact_matches": {
+          "original_words": true,
+          "cli_equals_abi": true,
+          "no_character_predictions": true,
+          "companion_rejected": true,
+          "wrong_companion_rejected": true,
+          "metadata_only_companion_rejected": true,
+          "ultra_conflict_rejected": true,
+          "non_align_only_rejected": true,
+          "auto_original_rejected": true,
+          "missing_companion_rejected": true
+        },
+        "physical_intervals": true,
+        "abi_offset_cache_thread_grouping_and_invalid_controls": true,
+        "endpoint_mae_seconds": 0.0019201957854357186,
+        "endpoint_max_abs_seconds": 0.004779296874998451,
+        "max_limit_seconds": 0.0071
+      }
+    },
+    "japanese": {
+      "original": {
+        "schema": 1,
+        "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+        "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+        "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+        "scope": "opt-in Original CPU C ABI and CLI, centisecond grid",
+        "words": 14,
+        "exact_matches": {
+          "original_words": true,
+          "cli_equals_abi": true,
+          "no_character_predictions": true,
+          "companion_rejected": true
+        },
+        "physical_intervals": true,
+        "abi_offset_cache_thread_grouping_and_invalid_controls": true,
+        "endpoint_mae_seconds": 0.0030325870339625066,
+        "endpoint_max_abs_seconds": 0.004953655898570997,
+        "max_limit_seconds": 0.0071
+      },
+      "hybrid": {
+        "schema": 1,
+        "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+        "wheel_sha256": "3ebb66bbd23bb3fbfb9cdaf132d153473a6e1fb895566f20d833718eb8121569",
+        "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+        "scope": "explicit Hybrid F32 CPU diagnostic C ABI and CLI, centisecond grid",
+        "words": 14,
+        "exact_matches": {
+          "original_words": true,
+          "cli_equals_abi": true,
+          "no_character_predictions": true,
+          "companion_rejected": true,
+          "wrong_companion_rejected": true,
+          "metadata_only_companion_rejected": true,
+          "ultra_conflict_rejected": true,
+          "non_align_only_rejected": true,
+          "auto_original_rejected": true,
+          "missing_companion_rejected": true
+        },
+        "physical_intervals": true,
+        "abi_offset_cache_thread_grouping_and_invalid_controls": true,
+        "endpoint_mae_seconds": 0.0025777002402714694,
+        "endpoint_max_abs_seconds": 0.004797363281250355,
+        "max_limit_seconds": 0.0071
+      }
+    }
+  },
+  "encoder_quantization": {
+    "schema": 1,
+    "scope": "native Original candidate vs native F32; no ground-truth accuracy claim",
+    "audit": {
+      "q8_0": {
+        "quantized": 128,
+        "protected_byte_identical": 454,
+        "elements": 629145600,
+        "protected_rank_canonicalizations": {
+          "frontend.fb": {
+            "source_gguf_dims": [
+              257,
+              128,
+              1
+            ],
+            "candidate_gguf_dims": [
+              257,
+              128
+            ]
+          },
+          "end.score.3.weight": {
+            "source_gguf_dims": [
+              128,
+              1
+            ],
+            "candidate_gguf_dims": [
+              128
+            ]
+          }
+        },
+        "weight_rmse": 0.00017862461655129562,
+        "weight_max_abs": 0.00726318359375,
+        "f32_bytes": 2751274944,
+        "candidate_bytes": 903159904,
+        "passes": true
+      },
+      "q4_k": {
+        "quantized": 128,
+        "protected_byte_identical": 454,
+        "elements": 629145600,
+        "protected_rank_canonicalizations": {
+          "frontend.fb": {
+            "source_gguf_dims": [
+              257,
+              128,
+              1
+            ],
+            "candidate_gguf_dims": [
+              257,
+              128
+            ]
+          },
+          "end.score.3.weight": {
+            "source_gguf_dims": [
+              128,
+              1
+            ],
+            "candidate_gguf_dims": [
+              128
+            ]
+          }
+        },
+        "weight_rmse": 0.002354297352514817,
+        "weight_max_abs": 0.074859619140625,
+        "f32_bytes": 2751274944,
+        "candidate_bytes": 588587104,
+        "passes": true
+      }
+    },
+    "fixtures": {
+      "english": {
+        "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+        "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+        "words": 22,
+        "candidates": {
+          "q8_0": {
+            "exact": {
+              "frames": true,
+              "blank": true,
+              "unicode": true,
+              "words": true,
+              "cuts": true,
+              "cleaned": true,
+              "token_ids": true
+            },
+            "exact_token_path": false,
+            "changed_token_spans": 1,
+            "changed_repair_flags": 0,
+            "final": {
+              "mae_s": 0.0006173784340816562,
+              "max_s": 0.009222160339355412,
+              "p95_s": 0.0036342590332031624
+            },
+            "coarse": {
+              "mae_s": 0.0009090909090908897,
+              "max_s": 0.03999999999999915,
+              "p95_s": 0.0
+            },
+            "refined_start": {
+              "mae_s": 0.000505111919377299,
+              "max_s": 0.008935549259184938,
+              "p95_s": 0.0006325216963887211
+            },
+            "quality_gate": {
+              "mae_s": 0.01,
+              "max_s": 0.04
+            },
+            "positive_nonoverlapping_bounded_intervals": true,
+            "elapsed_s": 2.0532052940000085,
+            "baseline_elapsed_s": 2.1667605879999883,
+            "passes": true
+          },
+          "q4_k": {
+            "exact": {
+              "frames": true,
+              "blank": true,
+              "unicode": true,
+              "words": true,
+              "cuts": true,
+              "cleaned": true,
+              "token_ids": true
+            },
+            "exact_token_path": false,
+            "changed_token_spans": 3,
+            "changed_repair_flags": 0,
+            "final": {
+              "mae_s": 0.0021836699575016275,
+              "max_s": 0.027419647216796683,
+              "p95_s": 0.007481629943847561
+            },
+            "coarse": {
+              "mae_s": 0.0018181818181818197,
+              "max_s": 0.040000000000000924,
+              "p95_s": 0.0
+            },
+            "refined_start": {
+              "mae_s": 0.0008821423275565172,
+              "max_s": 0.003299285620450121,
+              "p95_s": 0.0027307390701025716
+            },
+            "quality_gate": {
+              "mae_s": 0.02,
+              "max_s": 0.08
+            },
+            "positive_nonoverlapping_bounded_intervals": true,
+            "elapsed_s": 1.877393482999878,
+            "baseline_elapsed_s": 2.1667605879999883,
+            "passes": true
+          }
+        }
+      },
+      "japanese": {
+        "audio_sha256": "717d69b3f1046b35bd38f0daa995e9c1c6d8333afd16eeb1764bb8d98d98845f",
+        "revision": "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1",
+        "words": 14,
+        "candidates": {
+          "q8_0": {
+            "exact": {
+              "frames": true,
+              "blank": true,
+              "unicode": true,
+              "words": true,
+              "cuts": true,
+              "cleaned": true,
+              "token_ids": true
+            },
+            "exact_token_path": true,
+            "changed_token_spans": 0,
+            "changed_repair_flags": 0,
+            "final": {
+              "mae_s": 8.606836984732207e-05,
+              "max_s": 0.0002423478290438652,
+              "p95_s": 0.0002276196930560026
+            },
+            "coarse": {
+              "mae_s": 0.0,
+              "max_s": 0.0,
+              "p95_s": 0.0
+            },
+            "refined_start": {
+              "mae_s": 0.00010684315514351641,
+              "max_s": 0.0002423478290438652,
+              "p95_s": 0.00023299502208828926
+            },
+            "quality_gate": {
+              "mae_s": 0.01,
+              "max_s": 0.04
+            },
+            "positive_nonoverlapping_bounded_intervals": true,
+            "elapsed_s": 1.7224184009999135,
+            "baseline_elapsed_s": 1.8899071430000731,
+            "passes": true
+          },
+          "q4_k": {
+            "exact": {
+              "frames": true,
+              "blank": true,
+              "unicode": true,
+              "words": true,
+              "cuts": true,
+              "cleaned": true,
+              "token_ids": true
+            },
+            "exact_token_path": true,
+            "changed_token_spans": 0,
+            "changed_repair_flags": 0,
+            "final": {
+              "mae_s": 0.0008216714818429782,
+              "max_s": 0.007163855552673404,
+              "p95_s": 0.0017399032522924516
+            },
+            "coarse": {
+              "mae_s": 0.0,
+              "max_s": 0.0,
+              "p95_s": 0.0
+            },
+            "refined_start": {
+              "mae_s": 0.0007124085345172457,
+              "max_s": 0.0018167935777455568,
+              "p95_s": 0.0015602292842231689
+            },
+            "quality_gate": {
+              "mae_s": 0.02,
+              "max_s": 0.08
+            },
+            "positive_nonoverlapping_bounded_intervals": true,
+            "elapsed_s": 1.4537738750000244,
+            "baseline_elapsed_s": 1.8899071430000731,
+            "passes": true
+          }
+        }
+      }
+    },
+    "passes": true
+  }
+}
