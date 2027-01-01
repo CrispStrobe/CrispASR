@@ -1972,6 +1972,7 @@ target_link_libraries(test-align-only PRIVATE
 )
 catch_discover_tests(test-align-only
     TEST_SPEC "[unit][align]"
+    TEST_LIST test-align-only_UNIT_TESTS
     PROPERTIES
         LABELS unit
         SKIP_RETURN_CODE 4
@@ -1979,6 +1980,7 @@ catch_discover_tests(test-align-only
 )
 catch_discover_tests(test-align-only
     TEST_SPEC "[live][align]"
+    TEST_LIST test-align-only_LIVE_TESTS
     PROPERTIES
         LABELS live
         SKIP_RETURN_CODE 4
