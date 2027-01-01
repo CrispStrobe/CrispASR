@@ -124,7 +124,8 @@ controlled comparison.
 The model-free check matched all 27 tensor shape/hash records against the
 retained inventory, checked three archive hashes and the English encoder
 dimensions and language slot, and verified the six forced context descriptions.
-Decoder execution, native parity and EOU probabilities remain unmeasured.
+The numerical teacher-forced check follows below. Native parity and EOU
+probabilities remain separate validation boundaries.
 
 ## Optional teacher-forced capture
 
@@ -161,4 +162,17 @@ Both decoder precision overlays passed `rustc --emit=metadata` on the exact
 pinned Rust tree. The three model-free decoder layout tests and seven existing
 reference tests passed. The staged Rust files were byte-identical before and
 after the change for default, frontend F32, layer-zero packed, layer-zero F32,
-and encoder-wide F32 modes. The teacher-forced decoder capture remains unrun.
+and encoder-wide F32 modes.
+
+Kaggle CPU version 7 ran both teacher-forced arms from
+`49a5fac23f4e4a10781bdfc5739d117a2564c338`. Each archive contains 64 tensors
+and shares the exact three encoder rows and order of all 1,056 English
+candidate IDs. The 16-tensor dequantized predictor and joiner subset matched
+the independently verified v1 tensor inventory.
+
+The packed and F32-decoder arms agreed on all 18 token argmaxes and all
+18 duration argmaxes. Grouped convolution outputs were byte-identical.
+Maximum absolute differences were 0.2362299 for token logits, 0.1202812 for
+duration logits and 0.06211287 for the LSTM gates. This compares upstream
+arithmetic from frozen encoder rows. It supplies the fixture for native
+predictor and joiner work. [Exact inputs and results](../../tools/tinyasr-ggml/cpu-decoder-reference-20270101.json)
