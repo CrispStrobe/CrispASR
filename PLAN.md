@@ -1,3 +1,11 @@
+### TinyASR English teacher-forced decoder traces (2027-01-01)
+
+- Capture the grouped convolution and gated LSTM predictor separately from
+  the ordered token and TDT duration logits. Use three already-frozen English
+  encoder frames and six forced contexts, with packed and F32-decoder arms.
+- Qualify blank initialization and state updates before native search.
+  [Boundary and fixture](docs/validation/tinyasr-en-decoder-boundary.md)
+
 ### TinyASR full Zipformer encoder (2027-01-01)
 
 - Extend the proven layer graph to the six recorded English stacks. The
