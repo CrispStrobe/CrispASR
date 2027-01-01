@@ -139,6 +139,20 @@ nonzero language selection, a shipping quantization policy or GPU parity.
 
 ## Optional first-layer trace
 
+Build `tinyasr-zipformer-layer0-diff` to compare the native full-context
+first Zipformer layer. Give it the F32 GGUF weights for the first English
+layer and a reference archive containing `l0_input`, the intermediate
+stages below and `encoder_layer_0`. The input comes from the trace, so this
+check isolates the layer from frontend drift. Compare with the packed and
+the F32-layer arms using the same input. The attention and both depthwise
+convolutions use standard ggml operations. This is a standalone diagnostic
+for the pinned English pack, with a CPU runner and no streaming cache.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-layer0-diff
+build/tinyasr-graph/tinyasr-zipformer-layer0-diff en-ru-uk-encoder0.gguf en-ru-uk-layer0-f32-ref.gguf
+```
+
 The default archive contains every layer's **output**. To diagnose a divergence
 within layer zero, request `layer0` explicitly. The following commands reuse
 the source checkout and English model from above. They hold the incoming
