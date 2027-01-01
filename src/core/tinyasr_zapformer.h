@@ -57,6 +57,8 @@ inline std::vector<float> zapformer_relative_encoding(int64_t frames) {
     return basis;
 }
 
+enum class ZapformerAttention { materialized, flash };
+
 struct ZapformerLayerShape {
     int width;
     int heads;
@@ -76,7 +78,8 @@ inline ggml_tensor* zapformer_rms_norm(ggml_context* graph, ggml_tensor* x, ggml
 // Full-context layer. The caller supplies the projected and scaled stack input.
 inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_layer(
     ggml_context* graph, ggml_tensor* input, ggml_tensor* pe, const FindWeight& find, const std::string& prefix,
-    const ZapformerLayerShape& shape, DepthwiseKernel depthwise = DepthwiseKernel::taps) {
+    const ZapformerLayerShape& shape, DepthwiseKernel depthwise = DepthwiseKernel::taps,
+    ZapformerAttention attention_kernel = ZapformerAttention::materialized) {
     const auto [width, heads, query, position, value, kernel] = shape;
     if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
         position > 1024 || value < 1 || value > 1024 || kernel < 0 || kernel > 255)
@@ -139,7 +142,6 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
     auto* lag_scores =
         ggml_view_3d(graph, relative_scores, frames, frames, heads, relative_scores->nb[1] - relative_scores->nb[0],
                      relative_scores->nb[2], (frames - 1) * relative_scores->nb[0]);
-    auto* attention = ggml_soft_max(graph, ggml_add(graph, ggml_mul_mat(graph, k, q), ggml_cont(graph, lag_scores)));
 
     auto* vg = linear(ff1, "self_attn.vg_in_proj", 3 * value_width);
     auto* v =
@@ -147,9 +149,20 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
     auto* gated_mean =
         ggml_mul(graph, mean_over_time(v), weight("self_attn.weighted_mean.weights", {value_width, 1, 1, 1}));
     auto* by_head = ggml_reshape_3d(graph, v, value, heads, frames);
-    by_head = ggml_cont(graph, ggml_permute(graph, by_head, 1, 2, 0, 3));
-    auto* weighted = ggml_mul_mat(graph, by_head, attention);
-    weighted = ggml_cont(graph, ggml_permute(graph, weighted, 0, 2, 1, 3));
+    ggml_tensor* attention = nullptr;
+    ggml_tensor* weighted;
+    if (attention_kernel == ZapformerAttention::flash) {
+        // The F16 additive mask keeps each head's query-dependent lag scores.
+        // K already includes the original dot-product scale.
+        auto* relative_bias = ggml_cast(graph, lag_scores, GGML_TYPE_F16);
+        auto* values = ggml_permute(graph, by_head, 0, 2, 1, 3);
+        weighted = ggml_flash_attn_ext(graph, q, k, values, relative_bias, 1.0f, 0.0f, 0.0f);
+    } else {
+        attention = ggml_soft_max(graph, ggml_add(graph, ggml_mul_mat(graph, k, q), ggml_cont(graph, lag_scores)));
+        by_head = ggml_cont(graph, ggml_permute(graph, by_head, 1, 2, 0, 3));
+        weighted = ggml_mul_mat(graph, by_head, attention);
+        weighted = ggml_cont(graph, ggml_permute(graph, weighted, 0, 2, 1, 3));
+    }
     auto* summary = ggml_add(graph, ggml_reshape_2d(graph, weighted, value_width, frames), gated_mean);
     summary = ggml_mul(graph, summary, ggml_sigmoid(graph, channels(vg, 2 * value_width, value_width)));
     auto* sa1 = ggml_add(graph, ff1, linear(summary, "self_attn.out_proj", width));

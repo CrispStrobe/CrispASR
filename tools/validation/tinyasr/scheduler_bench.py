@@ -171,19 +171,23 @@ def parse_repeats(stdout, counts, arm):
     )
 
 
-def compare(executable, model, reference, counts, affinity, checkpoint):
+def compare(executable, model, reference, counts, affinity, checkpoint, *, attention=False):
+    arms = ("materialized", "flash") if attention else ("arena", "sched")
     runs = []
     for pair in range(-1, 4):
-        for arm in (("sched", "arena") if pair in (1, 3) else ("arena", "sched")):
+        for arm in (arms[::-1] if pair in (1, 3) else arms):
             cmd = [executable, model, reference, "--depthwise=ssm", "--benchmark", "--verify-repeats"]
-            if arm == "sched":
+            allocator = "sched" if attention else arm
+            if allocator == "sched":
                 cmd.append("--allocator=sched")
+            if arm == "flash":
+                cmd.append("--attention=flash")
             stdout, process = run(cmd, affinity)
-            row = parse_repeats(stdout, counts, arm)
+            row = parse_repeats(stdout, counts, allocator)
             runs.append(dict(pair=pair, arm=arm, process=process, **row))
             checkpoint(runs)
     summary = {}
-    for arm in ("arena", "sched"):
+    for arm in arms:
         measured = [r for r in runs if r["pair"] >= 0 and r["arm"] == arm]
         require(len(measured) == 4, "incomplete pairs")
         measurements = {
@@ -198,8 +202,10 @@ def compare(executable, model, reference, counts, affinity, checkpoint):
     passed = all(r["repeatable"] and not any(r["below_gate"]) for r in runs)
     if passed:
         pairs = [{r["arm"]: r["hot_median_ms"] for r in runs if r["pair"] == pair} for pair in range(4)]
-        ratios = [pair["arena"] / pair["sched"] for pair in pairs]
-        summary.update(paired_arena_over_sched=ratios, paired_ratio=stats(ratios))
+        baseline, candidate = arms
+        ratios = [pair[baseline] / pair[candidate] for pair in pairs]
+        summary[f"paired_{baseline}_over_{candidate}"] = ratios
+        summary["paired_ratio"] = stats(ratios)
     return dict(quality_pass=passed, runs=runs, summary=summary)
 
 
@@ -210,7 +216,13 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--tzf", type=Path, help="capture the 15 s reference using this pinned TZF model")
     parser.add_argument("--source", type=Path, default=ROOT / "samples/multispeaker.wav")
+    parser.add_argument(
+        "--compare-attention",
+        action="store_true",
+        help="compare scheduled materialized and flash attention on the Korean clip",
+    )
     args = parser.parse_args()
+    require(not args.compare_attention or args.case == "ko", "attention comparison requires the Korean pack")
     english = args.case != "ko"
     name = "cpu-encoder-20270101.json" if english else "cpu-zapformer-encoder-20270101.json"
     frozen = json.loads((ROOT / "tools/tinyasr-ggml" / name).read_text())
@@ -239,7 +251,15 @@ def main():
 
     save([])
     report.update(
-        compare(args.probe, args.model, args.reference, counts, report["machine"]["affinity"], save)
+        compare(
+            args.probe,
+            args.model,
+            args.reference,
+            counts,
+            report["machine"]["affinity"],
+            save,
+            attention=args.compare_attention,
+        )
     )
     save(report["runs"])
 

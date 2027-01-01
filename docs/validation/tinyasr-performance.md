@@ -101,6 +101,16 @@ paired warm speedup was 1.041×. The scheduler is available as an opt-in CPU
 encoder diagnostic.
 [Results and reproduction](../../tools/validation/tinyasr/SCHEDULER.md)
 
+### Zapformer flash attention
+
+On the frozen Korean clip, Kaggle CPU version 11 compared scheduled SSM with
+materialized attention and the same graph with flash attention. The flash path
+preserves the query-dependent relative scores in an F16 additive mask for each
+head. Both arms passed all 960 checks, and each arm's printed metrics agreed
+across executions. Paired warm speedup was 1.044×, with similar peak RSS and
+first compute. The flash arm remains opt-in.
+[Results and reproduction](../../tools/validation/tinyasr/ATTENTION.md)
+
 ## Reusable runtime optimizations
 
 - **xASR** uses a single depthwise ggml operation per convolution. This is
