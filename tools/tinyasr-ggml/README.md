@@ -136,3 +136,55 @@ F32 and both Rust arms produced the same activations on this host.
 These results isolate a precision difference on two short samples. Both
 clips use language slot zero. They do not establish full native recognition,
 nonzero language selection, a shipping quantization policy or GPU parity.
+
+## Optional first-layer trace
+
+The default archive contains every layer's **output**. To diagnose a divergence
+within layer zero, request `layer0` explicitly. The following commands reuse
+the source checkout and English model from above. They hold the incoming
+packed frontend fixed. The second pass expands the first layer's weights
+with the upstream reader before kernel selection. All later layers retain
+the original arithmetic.
+
+```sh
+for layer in packed f32; do
+    TINYASR_LANGUAGE=en TINYASR_REFERENCE_FRONTEND=packed \
+        TINYASR_REFERENCE_LAYER0="$layer" \
+        python tools/dump_reference.py --backend tinyasr --stages layer0 \
+            --model-dir build/tinyasr/en-ru-uk.tzf --audio samples/jfk.wav \
+            --output "build/tinyasr/en-layer0-$layer.gguf"
+done
+```
+
+For the Korean pack substitute `ko`, `ko.tzf` and `ko.wav`. Keep the original
+packed trace as the comparison target. Before interpreting the first-layer
+diagnostic compare `encoder_input` and `l0_input` across precision modes.
+They should be identical when the frontend setting and platform are fixed.
+
+The two models share the layout of projected query, key and relative position
+channels in `l0_qkp`. Both use the relative lag index `T-1-query+key`.
+`l0_pe` records the position basis, `l0_pos` the projected basis, and
+`l0_attention` the full-context probabilities in ggml order
+`[key,query,head]`. Each feed-forward, self-attention and convolution checkpoint
+below includes its residual addition.
+
+- **Zipformer** starts from `encoder_input` directly. The English clip has
+  546 rows of 192 channels. `l0_qkp` contains 128 query, 128 key and 16
+  position channels, with four heads. The positional projection maps 48
+  channels to 16. The same attention probabilities serve the nonlinear
+  branch (head zero only) and both value projections. Follow `l0_ff1`,
+  `l0_nonlin`, `l0_sa1`, `l0_conv1`, `l0_ff2`, `l0_mid`, `l0_sa2`,
+  `l0_conv2`, `l0_ff3`, then `encoder_layer_0` after BiasNorm and bypass.
+  The two convolutions use zero causal history and whole-segment edges.
+- **Zapformer** repeats the last frame to the maximum downsampling multiple
+  and applies a stack projection and input scale before `l0_input` (160 rows
+  of 256 channels for the Korean clip). `l0_qkp_input` is RMS-normalized
+  before projection. Only content scores get the inverse square-root scale.
+  Values and gates in `l0_vg` come from `l0_ff1`. Observe `l0_sa1`,
+  `l0_conv1`, `l0_ff2`, and `l0_norm` before the final clamp. Its causal
+  means, angular basis and sequence normalization require a separate graph.
+
+The CPU measurements above predate these optional hooks. No F16 storage
+sensitivity was measured by comparing the two upstream execution modes.
+Keep the F32 baseline for a controlled comparison before adding any
+tensor-specific rules to a quantizer.

@@ -1,3 +1,10 @@
+### TinyASR first encoder layer (diagnostic source, 2027-01-01)
+
+- Added optional `--stages layer0` hooks to the upstream Zipformer and
+  Zapformer traces. A separate layer-zero precision switch holds frontend
+  precision fixed. Source type checks and five model-free tests pass.
+  The new hooks still require a hosted run against real packs.
+
 ### TinyASR native ggml frontend (2027-01-01)
 
 - The [converter and full-context references](tools/tinyasr-ggml/README.md)

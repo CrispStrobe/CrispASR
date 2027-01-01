@@ -99,6 +99,39 @@ class Trace(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "encoder_layer_0"):
                 REFERENCE["read_trace"](work, audio, {"encoder_layers"})
 
+    def test_first_layer_attention_layout(self):
+        # Both routes must yield head, query, key; the two flattened inputs
+        # arrive in different forms. Keep entries distinct to catch transposes.
+        scores = np.arange(18, dtype="<f4").reshape(2, 3, 3)
+        pos = np.arange(20, dtype="<f4").reshape(5, 4)
+        for zap in (False, True):
+            with self.subTest(zap=zap), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+
+                def capture(name, array):
+                    (work / f"{name}.bin").write_bytes(struct.pack("<Q", len(array)) + array.tobytes())
+
+                (work / "transcript.txt").write_text("ok", encoding="utf-8")
+                for name in ["encoder_input", "l0_input", "l0_qkp", "l0_pe", "l0_ff1", "l0_sa1",
+                             "encoder_layer_0", "encoder_layer_1"]:
+                    capture(name, np.ones((3, 4), dtype="<f4"))
+                capture("language_id", np.zeros(1, dtype="<f4"))
+                if zap:
+                    capture("l0_pos_t", pos.T)
+                    capture("l0_head_1", scores[1])
+                    capture("l0_head_0", scores[0])
+                else:
+                    capture("l0_pos", pos)
+                    capture("l0_attention", scores)
+                data = REFERENCE["read_trace"](work, np.zeros(80), {"layer0"})
+                np.testing.assert_array_equal(data["l0_attention"], scores)
+                np.testing.assert_array_equal(data["l0_pos"], pos)
+                self.assertIn("encoder_layer_0", data)
+                self.assertNotIn("encoder_layer_1", data)
+                self.assertNotIn("l0_head_1", data)
+                self.assertNotIn("l0_pos_t", data)
+                self.assertNotIn("layer0", REFERENCE["DEFAULT_STAGES"])
+
     def test_unpinned_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
