@@ -3,8 +3,9 @@
 - Extend the proven layer graph to the six recorded English stacks. The
   encoder probe checks all 15 layer outputs and final encoder output against
   the frozen Rust trace, starting from the same encoder input.
-- Run the packed comparison first. The separate F32 encoder reference holds
-  the frontend fixed if the packed comparison exposes a precision difference.
+- Kaggle CPU version 4 passed all 16 comparisons above 0.999 minimum cosine.
+  Final encoder output was 0.99979562. The next native dependency is the
+  pack's predictor and decoder. [Evidence](tools/tinyasr-ggml/cpu-encoder-20270101.json)
 
 ### TinyASR first encoder layer (diagnostic source, 2027-01-01)
 

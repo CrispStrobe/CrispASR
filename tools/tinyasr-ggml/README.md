@@ -205,6 +205,16 @@ subset. This standalone CPU probe reserves a 1.5 GiB graph arena and
 the English F32 weights add about 253 MB. Use the hosted CPU workflow
 for this check.
 
+Kaggle CPU version 4 built the graph at
+`41ea80d808ffae4d344442284e4a9981f302ebaa` and compared all 15 layers and
+the final output with the pinned packed Rust trace. Every stage was
+finite and shape-matched. The lowest per-row cosine was 0.99975592 at
+layer 14. The final `[512,273]` output reached 0.99979562 minimum cosine
+with maximum absolute difference 0.011482574, RMS error 0.0012952748 and
+norm ratio 0.99998635. The run did not need the conditional F32 encoder
+reference. It consumed the recorded encoder input to isolate encoder
+arithmetic from the frontend. [Per-stage receipt](cpu-encoder-20270101.json)
+
 The default archive contains every layer's **output**. To diagnose a divergence
 within layer zero, request `layer0` explicitly. The following commands reuse
 the source checkout and English model from above. They hold the incoming
