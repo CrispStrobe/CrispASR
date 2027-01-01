@@ -124,8 +124,25 @@ def metrics(fields):
     return result
 
 
+def parse_stages(output, counts):
+    stages = {}
+    for line in output.splitlines():
+        p = line.split()
+        if "cos_min=" in line:
+            name = p[0]
+            require(name not in stages and counts.get(name) == int(p[1]), f"unexpected stage or size {name}")
+            row = metrics(p[2:])
+            require(
+                {"cos_min", "cos_mean", "rms", "max_abs", "norm_ratio"} <= row.keys(), "missing stage metrics"
+            )
+            stages[name] = dict(elements=int(p[1]), **row)
+    require(list(stages) == list(counts), "incomplete graph comparison")
+    return stages
+
+
 def parse_graph(output, counts):
-    stages, setup, compute = {}, {}, []
+    stages = parse_stages(output, counts)
+    setup, compute = {}, []
     for line in output.splitlines():
         p = line.split()
         if not p:
@@ -138,15 +155,6 @@ def parse_graph(output, counts):
             else:
                 require(not setup, "duplicate setup")
                 setup = fields
-        elif "cos_min=" in line:
-            name = p[0]
-            require(name not in stages and counts.get(name) == int(p[1]), f"unexpected stage or size {name}")
-            row = metrics(p[2:])
-            require(
-                {"cos_min", "cos_mean", "rms", "max_abs", "norm_ratio"} <= row.keys(), "missing stage metrics"
-            )
-            stages[name] = dict(elements=int(p[1]), **row)
-    require(list(stages) == list(counts), "incomplete graph comparison")
     require(len(compute) == 4 and min(compute) > 0, "expected one cold and three hot executions")
     require(
         all(setup[k] > 0 for k in ("load_ms", "build_ms", "nodes", "graph_bytes")), "missing build evidence"
@@ -166,9 +174,15 @@ def compare_graphs(executable, model, reference, counts, affinity, checkpoint):
     for pair in range(-1, 4):
         order = ["ssm", "taps"] if pair in (1, 3) else ["taps", "ssm"]
         for variant in order:
-            cmd = [executable, model, reference, "--benchmark"]
-            if variant == "ssm":
-                cmd.append("--depthwise=ssm")
+            cmd = [
+                executable,
+                model,
+                reference,
+                "--benchmark",
+                f"--depthwise={variant}",
+                "--allocator=arena",
+                "--attention=materialized",
+            ]
             stdout, process = run(cmd, affinity)
             result = parse_graph(stdout, counts)
             runs.append(dict(pair=pair, variant=variant, process=process, **result))

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/tinyasr_attention.h"
 #include "core/tinyasr_depthwise.h"
 #include "core/tinyasr_frontend.h"
 
@@ -57,8 +58,6 @@ inline std::vector<float> zapformer_relative_encoding(int64_t frames) {
     return basis;
 }
 
-enum class ZapformerAttention { materialized, flash };
-
 struct ZapformerLayerShape {
     int width;
     int heads;
@@ -79,7 +78,7 @@ inline ggml_tensor* zapformer_rms_norm(ggml_context* graph, ggml_tensor* x, ggml
 inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_layer(
     ggml_context* graph, ggml_tensor* input, ggml_tensor* pe, const FindWeight& find, const std::string& prefix,
     const ZapformerLayerShape& shape, DepthwiseKernel depthwise = DepthwiseKernel::taps,
-    ZapformerAttention attention_kernel = ZapformerAttention::materialized) {
+    AttentionKernel attention_kernel = AttentionKernel::materialized) {
     const auto [width, heads, query, position, value, kernel] = shape;
     if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
         position > 1024 || value < 1 || value > 1024 || kernel < 0 || kernel > 255)
@@ -151,14 +150,14 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
     auto* by_head = ggml_reshape_3d(graph, v, value, heads, frames);
     ggml_tensor* attention = nullptr;
     ggml_tensor* weighted;
-    if (attention_kernel == ZapformerAttention::flash) {
+    if (attention_kernel == AttentionKernel::flash) {
         // The F16 additive mask keeps each head's query-dependent lag scores.
         // K already includes the original dot-product scale.
         auto* relative_bias = ggml_cast(graph, lag_scores, GGML_TYPE_F16);
         auto* values = ggml_permute(graph, by_head, 0, 2, 1, 3);
         weighted = ggml_flash_attn_ext(graph, q, k, values, relative_bias, 1.0f, 0.0f, 0.0f);
     } else {
-        attention = ggml_soft_max(graph, ggml_add(graph, ggml_mul_mat(graph, k, q), ggml_cont(graph, lag_scores)));
+        attention = relative_softmax(graph, k, q, lag_scores, attention_kernel == AttentionKernel::fused_softmax);
         by_head = ggml_cont(graph, ggml_permute(graph, by_head, 1, 2, 0, 3));
         weighted = ggml_mul_mat(graph, by_head, attention);
         weighted = ggml_cont(graph, ggml_permute(graph, weighted, 0, 2, 1, 3));

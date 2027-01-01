@@ -27,7 +27,9 @@ class SchedulerChecks(unittest.TestCase):
             def fake(cmd, affinity):
                 self.assertIn("--verify-repeats", cmd)
                 self.assertIn("--depthwise=ssm", cmd)
+                self.assertIn("--attention=materialized", cmd)
                 sched = "--allocator=sched" in cmd
+                self.assertEqual(not sched, "--allocator=arena" in cmd)
                 return sample(sched, changed if sched else None), dict(peak_rss_kib=512)
 
             with patch.object(scheduler, "run", side_effect=fake):
@@ -51,7 +53,8 @@ class SchedulerChecks(unittest.TestCase):
             self.assertIn("--allocator=sched", cmd)
             self.assertIn("--depthwise=ssm", cmd)
             self.assertIn("--verify-repeats", cmd)
-            self.assertEqual(len(cmd), 8 if "--attention=flash" in cmd else 7)
+            self.assertEqual(len(cmd), 8)
+            self.assertEqual("--attention=materialized" in cmd, "--attention=flash" not in cmd)
             return sample(True), dict(peak_rss_kib=512)
 
         with patch.object(scheduler, "run", side_effect=fake) as probe:
@@ -70,6 +73,54 @@ class SchedulerChecks(unittest.TestCase):
             ["--attention=flash" in c.args[0] for c in probe.call_args_list], [a == "flash" for a in arms]
         )
         self.assertEqual([1.0] * 4, result["summary"]["paired_materialized_over_flash"])
+
+    def test_defaults_and_fused_softmax(self):
+        for mismatch in [False, True]:
+
+            def fake(cmd, affinity):
+                if "--benchmark" in cmd:
+                    self.assertIn(
+                        cmd[3:],
+                        [
+                            ["--benchmark", "--verify-repeats"],
+                            ["--benchmark", "--verify-repeats", "--attention=fused-softmax"],
+                        ],
+                    )
+                    return sample(True), dict(peak_rss_kib=512)
+                line = sample(True).splitlines()[-1]
+                if mismatch and "--depthwise=ssm" in cmd:
+                    line = line.replace("0.9995", "0.9996")
+                return line, dict(peak_rss_kib=512)
+
+            with patch.object(scheduler, "run", side_effect=fake) as probe:
+                result = scheduler.compare(
+                    "probe",
+                    "model",
+                    "reference",
+                    {"encoder_output": 5},
+                    [0, 1],
+                    lambda runs: None,
+                    softmax_case="ko",
+                )
+            self.assertEqual(14, probe.call_count)
+            self.assertEqual(["probe", "model", "reference"], probe.call_args_list[0].args[0])
+            self.assertEqual(
+                ["--depthwise=ssm", "--allocator=sched", "--attention=materialized"],
+                probe.call_args_list[1].args[0][3:],
+            )
+            self.assertEqual(
+                ["--depthwise=taps", "--allocator=arena", "--attention=materialized"],
+                probe.call_args_list[2].args[0][3:],
+            )
+            self.assertEqual(["--attention=flash"], probe.call_args_list[3].args[0][3:])
+            self.assertEqual(not mismatch, result["quality_pass"])
+            self.assertEqual(not mismatch, "paired_ratio" in result["summary"])
+            self.assertEqual(5, sum("--attention=fused-softmax" in c.args[0] for c in probe.call_args_list))
+        with patch.object(scheduler, "run", side_effect=fake) as probe:
+            scheduler.check_defaults(
+                "probe", "model", "reference", {"encoder_output": 5}, [0, 1], "multispeaker-15s"
+            )
+        self.assertEqual(2, probe.call_count)
 
     def test_invalid_blocks(self):
         valid = sample()

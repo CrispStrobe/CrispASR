@@ -7,9 +7,8 @@
   API on identical audio and decoding settings.
 - Kaggle CPU v9 passed all encoder comparisons and the two provider timing
   pairs of arms. Fused convolution reduced peak RSS by 34% English and 16%
-  Korean. The per-tap path stays the diagnostic default. Next qualify longer
-  inputs, then test allocation reuse or Zapformer attention against the same
-  intermediate gates.
+  Korean. Versions 10–12 continued with allocation reuse, larger inputs and
+  Zapformer attention checks.
   [Measurements](docs/validation/tinyasr-performance.md)
 
 ### TinyASR CPU encoder lifetime allocation (2027-01-01)
@@ -22,7 +21,6 @@
   process peak RSS, graph storage, build time and cold and warm execution.
 - Kaggle CPU version 10 passed all 2,240 stage checks on the two frozen clips
   and the 15-second prefix. Peak RSS fell by 71%, 41% and 77%, respectively.
-  The scheduler is available as an opt-in encoder diagnostic.
   [Measurements](tools/validation/tinyasr/SCHEDULER.md)
 
 ### TinyASR Zapformer flash attention diagnostic (2027-01-01)
@@ -34,6 +32,19 @@
   speedup was 1.044× with unchanged peak RSS at the measured scale. Keep the
   flash path opt-in for the scheduled CPU encoder.
   [Measurements](tools/validation/tinyasr/ATTENTION.md)
+
+### TinyASR CPU probe defaults and fused attention softmax (2027-01-01)
+
+- Select the validated SSM and CPU scheduler arms in the diagnostic by default.
+  Keep explicit tap and arena controls for reproducible paired comparisons.
+- Check the default entry point on the two frozen clips and the 15-second
+  English trace. Compare F32 additive-bias softmax with the materialized
+  add and softmax on the same fixtures.
+- Kaggle CPU version 12 passed all 2,416 checks, including the unflagged
+  command and explicit controls. SSM and the CPU scheduler are the default.
+  Fused softmax matched quality and showed no consistent resource benefit,
+  so materialized attention remains selected.
+  [Measurements](tools/validation/tinyasr/DEFAULTS.md)
 
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 

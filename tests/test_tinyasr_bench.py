@@ -29,6 +29,10 @@ class TinyASRBenchmark(unittest.TestCase):
                     "probe", "model", "reference", {"encoder_output": 5}, [0, 1], lambda runs: None
                 )
                 self.assertEqual(10, run.call_count)
+                for call, row in zip(run.call_args_list, result["runs"]):
+                    self.assertIn("--allocator=arena", call.args[0])
+                    self.assertIn("--depthwise=" + row["variant"], call.args[0])
+                    self.assertIn("--attention=materialized", call.args[0])
                 self.assertEqual(
                     ["taps", "ssm", "ssm", "taps"] * 2, [r["variant"] for r in result["runs"][2:]]
                 )
