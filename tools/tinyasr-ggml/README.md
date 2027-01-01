@@ -266,7 +266,22 @@ below includes its residual addition.
   `l0_conv1`, `l0_ff2`, and `l0_norm` before the final clamp. Its causal
   means, angular basis and sequence normalization require a separate graph.
 
-The CPU measurements above predate these optional hooks. No F16 storage
-sensitivity was measured by comparing the two upstream execution modes.
-Keep the F32 baseline for a controlled comparison before adding any
-tensor-specific rules to a quantizer.
+The packed reference measures agreement with the published model's arithmetic.
+The expanded F32 layer reference isolates the native graph's arithmetic.
+
+## Full Zapformer encoder comparison
+
+The Korean graph takes the recorded language-conditioned encoder input.
+It repeats the final frame to fill the stack grouping, projects and scales
+each group, accumulates the learned layer bypasses, and reuses the stack
+projection transposed to return to the original frame layout. It groups
+and trims the final output and applies the encoder RMS normalization.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zapformer-encoder-diff
+build/tinyasr-graph/tinyasr-zapformer-encoder-diff ko.gguf ko-packed-ref.gguf
+```
+
+Use the full converter output with a reference from the same pack.
+The hosted CPU probe compares all 23 layer outputs and the final encoder
+output. The graphs for the predictor and search are separate.
