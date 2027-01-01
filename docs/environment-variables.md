@@ -1708,6 +1708,17 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   without it a `.wav` voice reference is still rejected with `-2`, preserving the
   historical behaviour until the decoded-output roundtrip has validated the path.
 
+### Tiny-Voca TTS
+
+The Arabic + English code-switching TTS backend (`tiny-voca`). No gate changes
+model behaviour; the switches are timing and the parity harness.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CRISPASR_TINY_VOCA_BENCH` | unset | `1` prints per-stage milliseconds on stderr (encoder, duration, expand+prosody, acoustic, vocoder). |
+| `CRISPASR_TINY_VOCA_DUMP` | unset | Directory for float32 per-stage dumps (`hidden.f32`, `prosody.f32`, `acoustic.f32`, `voicing.f32`, `pulses.f32`, `f0.f32`, `harm.f32`, `noise_wave.f32`, `wave.f32`, `noise.f32`). Used by `tools/reference_backends/tiny_voca_tts.py compare`. |
+| `CRISPASR_TINY_VOCA_NOISE_FILE` | unset | Read the gaussian noise stream (`frames*hop` float32 samples) from this file instead of the seeded RNG. Parity harness only; mismatched length is reported and ignored. |
+
 ### TitaNet speaker
 
 - `CRISPASR_TITANET_BENCH`

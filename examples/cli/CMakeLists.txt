@@ -64,6 +64,7 @@ add_executable(${TARGET}
     crispasr_backend_csm.cpp
     crispasr_backend_parler.cpp
     crispasr_backend_fastpitch.cpp
+    crispasr_backend_tiny_voca.cpp
     crispasr_backend_bananamind_tts.cpp
     crispasr_backend_bark.cpp
     crispasr_backend_dia.cpp
@@ -100,6 +101,7 @@ add_executable(${TARGET}
     crispasr_backend_moonshine_streaming.cpp
     crispasr_backend_gemma4_e2b.cpp
     crispasr_backend_omniasr.cpp
+    crispasr_backend_tinyasr.cpp
     crispasr_backend_mimo_asr.cpp
     crispasr_backend_ark_asr.cpp
     crispasr_backend_miotts.cpp
@@ -446,6 +448,7 @@ target_link_libraries(${TARGET} PRIVATE
     piper-tts
     speecht5-tts
     fastpitch-tts
+    tiny-voca-tts
     bananamind-tts
     bark-tts
     dia-tts

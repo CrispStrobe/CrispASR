@@ -428,6 +428,9 @@ public:
     // names English otherwise, and a model that is told the wrong language may answer in it.
     virtual bool language_optional() const { return false; }
 
+    // Request-time validation for backends whose model declares its supported languages.
+    virtual std::string language_error(const std::string&) const { return {}; }
+
     // sole_language() for a model that is not loaded yet: the CLI's guard
     // against an unsatisfiable `-l` runs before init(). A backend whose
     // checkpoints differ in language coverage answers it from the model file

@@ -22,10 +22,11 @@ Check at least 98% native versus PyTorch decision agreement on the first twelve 
 
 ## Reproduce
 
-For byte-identical version 4 and 5 scripts, use CrispASR commit `ae573b5b6ce0943962e652bdffd11f965e04a96f`. Use the [CrispEmbed text codec](https://github.com/CrispStrobe/CrispEmbed/blob/ba12e3c33620a25e5b467a0385c1d2147903002a/tools/diacritics/train/arabic_text.py) from the cited commit.
+For byte-identical version 4 and 5 scripts, use CrispASR commit `ae573b5b6ce0943962e652bdffd11f965e04a96f`. Prepare a detached CrispEmbed worktree at the pinned revision. The packer checks the codec bytes, and later modes also check the scoring code and engine from that checkout. CrispEmbed main now defines the codec in `arabic.py`.
 
 ```sh
-python3 tools/validation/pack_arabic_adapt.py arabic_text.py arabic-prose.py
+git -C ../CrispEmbed worktree add --detach ../CrispEmbed-arabic-pinned ba12e3c33620a25e5b467a0385c1d2147903002a
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py arabic-prose.py
 python3 -B -m unittest discover -s tools/validation -p 'test_arabic_*.py'
 ```
 
@@ -56,7 +57,7 @@ On the 123 later prompts combined, exact matches rose from 143 to 166 of 325. In
 Use the same codec path inside the pinned CrispEmbed checkout so the packer can also verify its adjacent engine and scoring sources. Mount the trial GGUF as `arabic-prose-trial.gguf` alongside the two original Thaqalayn CSV editions specified in [the evaluator](../../tools/validation/arabic_classical.py), retaining their credits. Keep the original reader inputs mounted.
 
 ```sh
-python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py classical.py \
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py classical.py \
     --classical 88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf
 ```
 
@@ -84,7 +85,7 @@ The modern development measure counts supplied marks on Defoe. The classical mea
 Reject epochs below the original pilot on either development measure. Maximize the mean of the two accuracies among eligible epochs, choosing the earliest tie. Epoch zero preserves the original bytes. Only a selected continuation runs the paired classical evaluation. Neither the Crane scores, the Nahw answers nor the two classical evaluation scores enter selection.
 
 ```sh
-python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed/tools/diacritics/train/arabic_text.py mixed.py --mixed
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py mixed.py --mixed
 # After the private Kaggle CPU run, verify the downloaded files.
 python3 -B tools/validation/verify_arabic_mixed.py OUTPUT_DIRECTORY
 ```
@@ -168,3 +169,73 @@ The [version 9 receipt](arabic-protected-adapt-20261229.json) records 5,190 prot
 The smallest deficit fell from 42 to 33 exact words. At epoch two protection recovered 24 exact words relative to the balanced run at the same epoch, at a cost of 427 modern marks. Relative to the pilot, the protected run matched 927 additional modern marks and 54 additional supplied classical marks. It lost 48 internal blank matches and one final blank match. Whole words still fell short because those changes occurred in different words.
 
 The verifier confirmed that epoch zero won and the GGUF was byte-identical to the pilot. No trained epoch received native held-out evaluation. These single-seed development results support reviewing blank disagreements against the edition and intended speech reading before further tuning. Keep the existing selection criterion and published defaults.
+
+## Review of added internal marks
+
+For the byte-identical version 10 script use CrispASR commit `f63e94f31648407dfb8fcba28c680a84537fbe27`. Kaggle CPU version 10 replayed the balanced run through epoch one. It reproduced 43,804 of 50,795 supplied modern marks and 5,679 of 7,258 exact classical words. All paired counts matched version 8. The sampler took the lowest 24 SHA-256 ranks among the 73 exact losses caused solely by adding internal marks, with the rank computed from the development window and position. The order of the two readings varies by item. The receipt includes context from the edition so each word can be read in place.
+
+One preliminary editorial review found four patterns. The numbers count word occurrences. Several forms recur in nearby sentences. This sample measures the selected error category at one epoch.
+
+| Observations | Occurrences | Examples and interpretation |
+|---|---:|---|
+| Explicit fatḥa before long alif in the negative particle | 14 | `وَلا` → `وَلَا`. Same reading of the negative particle in context. |
+| Duplicate fatḥatan | 5 | `نَفْساً` → `نَفْسًاً` and `أَبَداً` → `أَبَدًاً`. The adaptation added tanwīn to the consonant while retaining tanwīn on the following alif. Both conventions put a single tanwīn in this word. |
+| Kasra on the definite article's lām | 3 | `الاشْيَاءِ` → `الِاشْيَاءِ` and similar changes in the words for ratification and names. The normalized source has bare alif where ordinary spelling expects hamzat al-qaṭʿ. The added kasra on lām is unsupported by these readings. |
+| Sukūn on the long-vowel letter | 2 | `رُوحٌ` → `رُوْحٌ` and `الْمَخْلُوقِينَ` → `الْمَخْلُوقِيْنَ`. These need an explicit editorial convention before assigning a separate speech error. |
+
+The five duplicate tanwīn items have IDs `203ea21e5c64`, `20b54692fda1`, `2502352ddff1`, `2c5e7b9086b5` and `5af57171d60d`. The three lām items have IDs `056d86f3c0ce`, `107a17068554` and `773110eae3bc`. The two long-vowel sukūn items have IDs `07ada6611385` and `1019d572ce09`. The other 14 items are the negative particle. This review retains the published exact-word scores. It offers examples to use in a separate orthographic validity test.
+
+The [review packet](arabic-word-review-20261230.json) quotes normalized windows from Muḥammad ibn Yaʿqūb al-Kulaynī, *al-Kāfī*, volume 1, book 3, *Kitāb al-tawḥīd*. Stichting Thaqalayn provided the Arabic edition under CC BY 4.0. The comparison normalizes whitespace and Arabic letter and mark sequences with the pinned codec. [Edition](https://thaqalayn.com/book/1) · [Pinned CSV](https://huggingface.co/datasets/cstr/crispfolio-sources/resolve/b4253ecdc1f70891806e56ff7956761b0461601d/authors/al-kulayni/works/al-kafi-vol-1-book-3/thaqalayn/ar-vocalized.csv) · [License](https://creativecommons.org/licenses/by/4.0/)
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py review.py --word-review
+python3 -B tools/validation/verify_arabic_word_review.py docs/validation/arabic-word-review-20261230.json
+```
+
+The verifier flags five duplicate fatḥatan pairs and 14 optional fatḥa
+variants of the negative particle. It sends the other five pairs to
+context review, including the lām and sukūn cases above. The focused
+controls cover different conjunctions, a conflicting kasra, and the two
+editorial placements of a single fatḥatan.
+
+The version 10 source SHA-256 was `eb4650d9ef80f6e90059bf2d98ab3b1ba30f3127b2304f6b1f18a802afeccb76`. The review uses PyTorch development predictions and a single seed. It has no second editorial reading or audio scoring.
+
+## Duplicate fatḥatan training trial
+
+For the byte-identical version 11 script use CrispASR commit `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`. Version 11 compares one balanced training epoch with and without a penalty on double fatḥatan at the end of words. Both arms start from the pinned pilot, use 92 updates on the same contexts and restore the same initial PyTorch random state for sampling and dropout. The comparison uses the version 7 optimizer and training loss. The new term has weight 0.6, chosen for this trial, and adds the mean product of the predicted fatḥatan probabilities on a final alif and its preceding letter. The probability includes both fatḥatan labels, with and without shadda. This discourages emitting the mark twice and allows a single mark on either letter.
+
+On al-Kāfī development windows, count predictions with two, one or zero fatḥatan marks on each eligible final pair. Also count those outcomes where the edition has exactly one analyzable fatḥatan on the pair. This metric catches suppression of legitimate endings as well as duplicate output. The original Defoe mark and al-Kāfī exact-word measures still determine checkpoint eligibility. Only development panels enter this run.
+
+```sh
+python3 tools/validation/pack_arabic_adapt.py ../CrispEmbed-arabic-pinned/tools/diacritics/train/arabic_text.py tanwin.py --tanwin
+python3 -B tools/validation/verify_arabic_tanwin.py OUTPUT_DIRECTORY/tanwin.json
+```
+
+The version 11 script downloaded from Kaggle matched SHA-256 `b372a6b5da48cbe7e5fbc34bbca9fbbfa9923c1112d8973361878087756d9c58`.
+
+The [version 11 receipt](arabic-tanwin-20261230.json) reproduced the prior balanced control's exact development scores, inputs and sampling counts. Both arms covered 863 eligible final letter pairs, including 135 with a single supplied fatḥatan in the edition.
+
+| Development measure | Pilot | Balanced control, epoch 1 | Penalty, epoch 1 |
+|---|---:|---:|---:|
+| Duplicate fatḥatan / 863 | 6 | 26 | 2 |
+| Single prediction where edition supplies one / 135 | 107 | 93 | 104 |
+| Duplicate prediction where edition supplies one / 135 | 6 | 26 | 2 |
+| No prediction where edition supplies one / 135 | 22 | 16 | 29 |
+| Classical exact words / 7,258 | 5,721 | 5,679 | 5,692 |
+| Modern supplied marks / 50,795 | 42,900 | 43,804 | 43,570 |
+
+The penalty prevented most duplicate outputs and yielded 11 more single predictions than the balanced control on the 135 supplied endings. It also left 13 more supplied endings without fatḥatan. On the full development panels it recovered 13 classical exact words and gave up 234 modern mark matches relative to the balanced control. Both trained checkpoints fell below the pilot on classical exact words, so both arms selected epoch zero. This single-seed PyTorch comparison stops before GGUF export and native or audio evaluation.
+
+## Combining the two training changes
+
+Kaggle CPU version 12 combined the 0.6 duplicate penalty and the 0.8 pilot blank threshold for one balanced epoch. The [receipt](arabic-tanwin-combined-20261231.json) matches the version 11 input hashes, initial predictions and sampling counts. The blank protection redirected 1,313 of 120,508 marked modern training positions.
+
+| Measure | Pilot | Balanced | Blank protection | Duplicate penalty | Combined |
+|---|---:|---:|---:|---:|---:|
+| Classical exact words / 7,258 | 5,721 | 5,679 | 5,685 | 5,692 | 5,697 |
+| Modern supplied marks / 50,795 | 42,900 | 43,804 | 43,457 | 43,570 | 43,388 |
+| Duplicate fatḥatan / 863 | 6 | 26 | Unmeasured | 2 | 1 |
+
+The combined treatment recovered 18 exact classical words relative to the balanced control and matched 488 additional modern marks relative to the pilot. On the 135 endings where the edition supplies one fatḥatan, it produced 102 single marks, one duplicate and 32 omissions. The balanced control produced 93 single marks, 26 duplicates and 16 omissions. The original pilot won selection by 24 exact classical words. These are development results from the same seed. The worker saved counts only.
+
+Pack with `--tanwin-protected` alongside the original version 11 inputs. The submitted script SHA-256 was `9df3611dddcf9fbf232446fbc988c123f6e93a2f1615be06dc0fe4dc9f9fcb20`. Verify with the same `verify_arabic_tanwin.py` command.

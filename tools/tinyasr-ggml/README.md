@@ -1,0 +1,330 @@
+# TinyASR frontend diagnostic
+
+This diagnostic starts from a **reference filterbank**, runs seven stages
+through ggml on CPU and compares them with TinyASR's corresponding activations.
+It ends at the language-conditioned input to the encoder. The GGUF packs are
+diagnostic data. The provider adapter still uses upstream TZF files.
+
+## Reproduce
+
+Use the repository's pinned ggml submodule, a C++17 compiler, CMake, Ninja,
+a Rust compiler with edition 2024 support, Python with NumPy and `gguf`
+(tested with 0.18.0), and the Hugging Face CLI. Run from the repository root.
+The source pin and model pin correspond to the [TinyASR Rust implementation](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84)
+and [Telegram's model packs](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239).
+The reference dumper verifies the Rust source digest before inserting capture
+hooks into a temporary copy. It leaves the checkout unchanged.
+
+```sh
+set -eu
+git submodule update --init ggml
+export TINYASR_SOURCE="$PWD/build/tinyasr-upstream"
+git clone https://github.com/dkaraush/tinyasr.git "$TINYASR_SOURCE"
+git -C "$TINYASR_SOURCE" checkout --detach c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+hf download TelegramMessenger/TinyASR \
+    --revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239 \
+    models/en-ru-uk.tzf.gz models/ko.tzf.gz --local-dir build/tinyasr
+cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_BLAS=OFF
+cmake --build build/tinyasr-graph --target tinyasr-frontend-diff
+python tests/test_tinyasr_reference.py -v
+
+# Keep the basename used in the Korean archive metadata.
+cp samples/ko-369.wav build/tinyasr/ko.wav
+for pack in en-ru-uk ko; do
+    case "$pack" in
+        en-ru-uk) lang=en; wav=samples/jfk.wav ;;
+        ko) lang=ko; wav=build/tinyasr/ko.wav ;;
+    esac
+    prefix="build/tinyasr/$pack"
+    gzip -dc "build/tinyasr/models/$pack.tzf.gz" > "$prefix.tzf"
+    python models/convert-tinyasr-to-gguf.py --model "$prefix.tzf" --output "$prefix.gguf"
+    python models/convert-tinyasr-to-gguf.py --model "$prefix.tzf" --frontend-only \
+        --output "$prefix-frontend.gguf"
+    for arm in packed f32; do
+        TINYASR_LANGUAGE="$lang" TINYASR_REFERENCE_FRONTEND="$arm" \
+            python tools/dump_reference.py --backend tinyasr --model-dir "$prefix.tzf" \
+                --audio "$wav" --output "$prefix-$arm-ref.gguf"
+        build/tinyasr-graph/tinyasr-frontend-diff "$prefix-frontend.gguf" "$prefix-$arm-ref.gguf"
+    done
+done
+```
+
+## Interpretation
+
+The converter expands the published signed INT8 and offset INT4 codes
+with each group's recorded scale, removes row padding and preserves F32
+weights. It keeps file layouts and turns rank-zero scalars into one-element
+tensors. Stack names use `enc.N.l.M` and `.dw.` to fit ggml's name limit.
+The full conversion also carries the token list and settings. The smaller
+frontend pack contains `encoder_embed.*` and `lang_embed.weight`.
+
+- **Packed** is the default and the upstream comparison target. The Rust
+  kernels choose activation precision per operation and hardware.
+- **F32** is a separate diagnostic. It expands only `encoder_embed.*`
+  through upstream `Data::f32` before kernel selection. All encoder stacks
+  and the search still use the published pack. Neither arm recovers
+  pre-quantization weights. No additional quantization policy is qualified.
+
+The dumper treats the WAV as one full-context segment. It records
+`Model::encode_audio`, every layer in execution order and the transcript
+from beam width four and `text::words`. It bypasses VAD, silence compression,
+end-of-turn decisions and file-level text formatting. The transcript
+describes the Rust run. Native decoding and streaming need separate checks.
+
+The model and reference each record the uncompressed pack SHA-256. The
+reference also records its source revision, language and precision arm.
+In ggml order the fbank is `[80,T]`. The three post-activation convolutions
+use `[frequency,time,channels]`, excluding the zero context around the final
+convolution. ConvNeXt uses `[128,19,time]` after its residual. Projection,
+embedding and encoder input use `[width,time]`. The projection precedes
+BiasNorm for Zipformer or scaling by 0.15 for Zapformer. The embedding
+precedes the language addition.
+
+The probe reports per-row cosine with rows along ggml dimension zero,
+maximum absolute error and the ratio of observed to reference RMS.
+A successful process exit confirms the comparisons ran with finite,
+shape-matched data. Inspect the measurements to judge agreement.
+
+Run the same trace with `--wav <16-kHz-pcm16-wav>` to compare the shared
+Kaldi filterbank and feed its output to the graph. Use `--conv-f16` in a
+separate run to round only the three convolution kernels and the ConvNeXt
+depthwise kernel to F16 before running their F32 operators. Keep the
+reference filterbank, biases, pointwise and projection weights fixed in
+that arm. It measures weight storage error without changing activation
+precision or qualifying the speed of F16 operators.
+
+For an individual kernel, use `--f16-kernel conv0`, `conv1`, `conv2` or
+`convnext`. Pair each run with the F32-weight control and the same F32
+reference filterbank.
+
+## CPU measurements on 2027-01-01
+
+Kaggle CPU version 1 used Rust 1.98.1. The [machine-readable receipt](cpu-20270101.json)
+records source, input, model and trace archive hashes, both segment transcripts
+and the seven comparisons per run. Different CPUs may select different Rust
+kernels. The hashes identify these measurements.
+
+The worker independently read each TZF tensor via Rust
+`Tensors::take` and `Data::f32`, then compared shapes and SHA-256 of the
+little-endian F32 bytes with the full GGUF readback. All 805 English-pack and
+570 Korean-pack tensors matched. The two frontend packs and four reference
+archives were downloaded and checked against the worker's tensor and file
+digests. The English references contain 15 encoder layers each and the Korean
+references contain 23. Both Rust precision modes produced the same segment
+transcript per clip.
+
+Minimum per-row cosine by stage, rounded to the precision printed by the
+comparison harness, was as follows.
+
+| Stage | English packed | English F32 | Korean packed | Korean F32 |
+|---|---:|---:|---:|---:|
+| `conv0` | 1.0 | 1.0 | 1.0 | 1.0 |
+| `conv1` | 0.9999997 | 0.9999997 | 0.99999964 | 0.99999964 |
+| `conv2` | 0.99209821 | 0.99999976 | 0.99999338 | 0.99999338 |
+| `convnext` | 0.99836701 | 1.0 | 1.0 | 1.0 |
+| `projection` | 0.9996835 | 1.0 | 1.0 | 1.0 |
+| `embed` | 0.9996835 | 1.0 | 1.0 | 1.0 |
+| `encoder_input` | 0.99970543 | 1.0 | 1.0 | 1.0 |
+
+All 28 comparisons had matching shapes and finite output. The observed to
+reference RMS ratios ranged from 0.99984753 to 1.0000119. **English packed
+`conv2` and `convnext` fall below 0.999**. The first two Rust convolution
+outputs were byte-identical between arms. They first diverged at `conv2`,
+where the English pack's 288-column INT8 kernel can use quantized activations.
+The maximum absolute difference between the two Rust arms there was 0.261495.
+The ggml maximum absolute error at that stage was 0.261492 against packed
+and 0.001305 against F32. The Korean pack stores the convolution weights as
+F32 and both Rust arms produced the same activations on this host.
+
+These results isolate a precision difference on two short samples. Both
+clips use language slot zero. They do not establish full native recognition,
+nonzero language selection, a shipping quantization policy or GPU parity.
+
+### WAV input and convolution weight precision
+
+Kaggle CPU version 2 reused the pinned two clips and checked 88 stage
+comparisons. All stages were finite and shape-matched. The [receipt](cpu-frontends-20270101.json)
+includes the packed and F32 reference arms, along with the exact weight and
+tensor digests. The table compares each native arm with the F32 reference.
+
+| Pack | Native WAV fbank min cosine | WAV arm encoder input | F16 weight arm weakest stage | F16 weight arm encoder input |
+|---|---:|---:|---|---:|
+| English | 0.99999946 | 0.99999982 | `conv1` 0.99981147 | 0.99999923 |
+| Korean | 1.0 | 1.0 | `conv2` 0.99757695 | 0.99999976 |
+
+The Korean F32-weight `conv2` control was 0.99999338. Kaggle CPU version 5
+isolated the four kernels one at a time with the same input and F32 reference.
+Rounding `encoder_embed.conv.0.weight` alone dropped downstream `conv2`
+minimum cosine to 0.99878293. Retain the first kernel in F32. The `conv1`,
+`conv2` and ConvNeXt depthwise arms reached minimum cosine 0.99991268,
+0.99987543 and 0.99999338, respectively.
+[Individual results](cpu-zapformer-20270101.json)
+
+Version 6 rounded those three kernels together with `conv0` still in F32.
+The seven stages passed the same 0.999 minimum cosine gate. The lowest value
+was 0.99968189 at `conv2`, and the encoder-input cosine printed as 1.0.
+This qualifies F16 weight rounding for those three kernels on the frozen
+Korean clip. Keep `encoder_embed.conv.0.weight` in F32 for that recipe.
+[Joint precision check](cpu-zapformer-encoder-20270101.json)
+
+The first-layer Rust precision comparison independently held each input
+byte-identical. Packed versus F32-layer output minimum cosine was 0.99992630
+for English and 0.99996864 for Korean. These comparisons are references for
+the native first-layer graph.
+
+## Optional first-layer trace
+
+Build `tinyasr-zipformer-layer0-diff` to compare the native full-context
+first Zipformer layer. Give it the F32 GGUF weights for the first English
+layer and a reference archive containing `l0_input`, the intermediate
+stages below and `encoder_layer_0`. The input comes from the trace, so this
+check isolates the layer from frontend drift. Compare with the packed and
+the F32-layer arms using the same input. The attention and both depthwise
+convolutions use standard ggml operations. This is a standalone diagnostic
+for the pinned English pack, with a CPU runner and no streaming cache.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-layer0-diff
+build/tinyasr-graph/tinyasr-zipformer-layer0-diff en-ru-uk-encoder0.gguf en-ru-uk-layer0-f32-ref.gguf
+```
+
+Kaggle CPU version 3 built the graph at
+`2594cc685088a32b6e3dc5840bc12dc922af974c`. Both runs used the same frozen
+input and the same 50 dequantized weights from the published pack. All 30
+comparisons were finite, shape-matched and above 0.999 minimum per-row cosine.
+The packed arm's largest cosine difference was at `l0_attention`
+(0.99971539). Its final stage reached 0.99992627 minimum cosine and 0.010364503
+maximum absolute difference. In the F32-layer arm every minimum cosine
+printed as 1.0, with final maximum absolute difference 0.000022679567.
+[Source, input, and per-stage receipt](cpu-zipformer-20270101.json)
+
+## Full Zipformer encoder comparison
+
+The encoder diagnostic reads the complete converted weight file and the
+same reference filterbank-conditioned encoder input used by upstream.
+It builds every Zipformer stack, including the repeat-last downsampling,
+channel resizing, stack bypasses and the final channel merge and pooling.
+It compares each layer and `encoder_output` before the recognizer's decoder.
+The GGUF source digest must match the reference pack digest.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-encoder-diff
+build/tinyasr-graph/tinyasr-zipformer-encoder-diff en-ru-uk.gguf en-ru-uk-packed-ref.gguf
+```
+
+Use the full converter output, rather than the frontend or first-layer
+subset. This standalone CPU probe reserves a 1.5 GiB graph arena and
+the English F32 weights add about 253 MB. Use the hosted CPU workflow
+for this check.
+
+Kaggle CPU version 4 built the graph at
+`41ea80d808ffae4d344442284e4a9981f302ebaa` and compared all 15 layers and
+the final output with the pinned packed Rust trace. Every stage was
+finite and shape-matched. The lowest per-row cosine was 0.99975592 at
+layer 14. The final `[512,273]` output reached 0.99979562 minimum cosine
+with maximum absolute difference 0.011482574, RMS error 0.0012952748 and
+norm ratio 0.99998635. The run did not need the conditional F32 encoder
+reference. It consumed the recorded encoder input to isolate encoder
+arithmetic from the frontend. [Per-stage receipt](cpu-encoder-20270101.json)
+
+The default archive contains every layer's **output**. To diagnose a divergence
+within layer zero, request `layer0` explicitly. The following commands reuse
+the source checkout and English model from above. They hold the incoming
+packed frontend fixed. The second pass expands the first layer's weights
+with the upstream reader before kernel selection. All later layers retain
+the original arithmetic.
+
+```sh
+for layer in packed f32; do
+    TINYASR_LANGUAGE=en TINYASR_REFERENCE_FRONTEND=packed \
+        TINYASR_REFERENCE_LAYER0="$layer" \
+        python tools/dump_reference.py --backend tinyasr --stages layer0 \
+            --model-dir build/tinyasr/en-ru-uk.tzf --audio samples/jfk.wav \
+            --output "build/tinyasr/en-layer0-$layer.gguf"
+done
+```
+
+For the Korean pack substitute `ko`, `ko.tzf` and `ko.wav`. Keep the original
+packed trace as the comparison target. Before interpreting the first-layer
+diagnostic compare `encoder_input` and `l0_input` across precision modes.
+They should be identical when the frontend setting and platform are fixed.
+
+The two models share the layout of projected query, key and relative position
+channels in `l0_qkp`. Both use the relative lag index `T-1-query+key`.
+`l0_pe` records the position basis, `l0_pos` the projected basis, and
+`l0_attention` the full-context probabilities in ggml order
+`[key,query,head]`. Each feed-forward, self-attention and convolution checkpoint
+below includes its residual addition.
+
+- **Zipformer** starts from `encoder_input` directly. The English clip has
+  546 rows of 192 channels. `l0_qkp` contains 128 query, 128 key and 16
+  position channels, with four heads. The positional projection maps 48
+  channels to 16. The same attention probabilities serve the nonlinear
+  branch (head zero only) and both value projections. Follow `l0_ff1`,
+  `l0_nonlin`, `l0_sa1`, `l0_conv1`, `l0_ff2`, `l0_mid`, `l0_sa2`,
+  `l0_conv2`, `l0_ff3`, then `encoder_layer_0` after BiasNorm and bypass.
+  The two convolutions use zero causal history and whole-segment edges.
+- **Zapformer** repeats the last frame to the maximum downsampling multiple
+  and applies a stack projection and input scale before `l0_input` (160 rows
+  of 256 channels for the Korean clip). `l0_qkp_input` is RMS-normalized
+  before projection. Only content scores get the inverse square-root scale.
+  Values and gates in `l0_vg` come from `l0_ff1`. Observe `l0_sa1`,
+  `l0_conv1`, `l0_ff2`, and `l0_norm` before the final clamp. Its causal
+  means, angular basis and sequence normalization require a separate graph.
+
+The packed reference measures agreement with the published model's arithmetic.
+The expanded F32 layer reference isolates the native graph's arithmetic.
+
+## Full Zapformer encoder comparison
+
+The Korean graph takes the recorded language-conditioned encoder input.
+It repeats the final frame to fill the stack grouping, projects and scales
+each group, accumulates the learned layer bypasses, and reuses the stack
+projection transposed to return to the original frame layout. It groups
+and trims the final output and applies the encoder RMS normalization.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zapformer-encoder-diff
+build/tinyasr-graph/tinyasr-zapformer-encoder-diff ko.gguf ko-packed-ref.gguf
+```
+
+Use the full converter output with a reference from the same pack.
+The hosted CPU probe compares all 23 layer outputs and the final encoder
+output. The graphs for the predictor and search are separate.
+
+Kaggle CPU version 6 built the graph at
+`4c1e05adf490058d98b3b01131a4f2535933dda8`. All 24 packed comparisons were
+finite and shape-matched with minimum cosine above 0.999. The lowest
+minimum cosine was 0.99910283 at layer 22, where maximum absolute error
+was 0.2061913. The final `[512,80]` output reached 0.99927878 minimum
+cosine, 0.011247858 maximum absolute error and a 1.0000432 norm ratio.
+The conditional F32 control remained unrun. [Per-stage receipt](cpu-zapformer-encoder-20270101.json)
+
+## English hybrid predictor and TDT comparison
+
+The teacher-forced graph runs the two-token grouped convolution, the
+512-channel recurrent predictor, the learned predictor gate, and the token
+and duration joiner. It compares all intermediate stages across the six
+fixed histories and three recorded encoder rows. It also reports exact
+top-token and top-duration agreement at each row.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+build/tinyasr-graph/tinyasr-tdt-diff decoder-weights.gguf decoder-reference.gguf
+```
+
+Run this with the packed reference for published-model arithmetic and the
+decoder-only F32 trace for native arithmetic. Use the same frozen weights
+and encoder frames in both runs. [Capture and model inputs](../../docs/validation/tinyasr-en-decoder-boundary.md)
+
+Kaggle CPU version 8 built source `dca30fd7b84b4049a9c18342d9ea1bdd1573a215`.
+All 55 stages in each precision arm were finite and shape-matched. Minimum
+cosine was 0.99992061 against packed Rust and printed as 1.0 against F32.
+The native graph agreed on 18/18 top token IDs and 18/18 top duration
+classes in each arm. The fixture chose blank in 15 of its 18 rows and
+global token ID 996 in the other three. Maximum absolute differences in
+the packed arm were 0.23617744 for token logits and 0.12020588 for
+duration logits. In the F32 arm they were 0.00039577484 and 0.00020599365.
+Streaming, duration-aware search and complete recognition remain separate
+validation boundaries. [Per-stage receipt](cpu-tdt-20270101.json)

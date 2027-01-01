@@ -12,6 +12,8 @@
 #include "crispasr_aligner.h"
 #include "crispasr_session.h"
 #include "core/qwen3_forced_aligner.h"
+#include "gguf.h"
+#include <filesystem>
 
 #include <chrono>
 #include <cstdio>
@@ -44,6 +46,46 @@ TEST_CASE("align-only: crispasr_align_words null/empty safety", "[unit][align]")
 TEST_CASE("align-only: crispasr_aligner_free_cache does not crash when empty", "[unit][align]") {
     crispasr_aligner_free_cache(); // must not crash
     crispasr_aligner_free_cache(); // double-free safety
+}
+
+TEST_CASE("align-only: Nemotron metadata overrides legacy filename routing", "[unit][align]") {
+    struct fixture {
+        std::filesystem::path path =
+            std::filesystem::temp_directory_path() /
+            ("qwen3-forced-aligner-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+             ".gguf");
+        ~fixture() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } file;
+    std::vector<float> audio(160, 0);
+    for (const char* architecture : {"nemotron-fa-reference", "nemotron-fa-hybrid-reference"}) {
+        auto* ctx = gguf_init_empty();
+        REQUIRE(ctx != nullptr);
+        gguf_set_val_str(ctx, "general.architecture", architecture);
+        const bool wrote = gguf_write_to_file(ctx, file.path.string().c_str(), true);
+        gguf_free(ctx);
+        REQUIRE(wrote);
+        bool failed = false;
+        CHECK(
+            crispasr_align_words(file.path.string(), "hello", audio.data(), int(audio.size()), 0, 1, &failed).empty());
+        CHECK(failed);
+        CHECK(crispasr_align_words_abi(file.path.string().c_str(), "hello", audio.data(), int(audio.size()), 0, 1) ==
+              nullptr);
+        std::vector<CrispasrUltraAlignedWord> output{{"unchanged", 1, 2}};
+        CHECK_FALSE(crispasr_align_words_ultra(file.path.string(), "head", "hello", audio.data(), int(audio.size()), 1,
+                                               output));
+        REQUIRE(output.size() == 1);
+        CHECK(output[0].text == "unchanged");
+    }
+    CHECK_FALSE(crispasr_aligner_is_qwen3_forced_aligner("Nemotron-ForcedAligner.gguf"));
+    CHECK(crispasr_aligner_is_qwen3_forced_aligner("Qwen3-ForcedAligner.gguf"));
+    bool failed = false;
+    CHECK(crispasr_align_words("missing-Nemotron-ForcedAligner.gguf", "hello", audio.data(), int(audio.size()), 0, 1,
+                               &failed)
+              .empty());
+    CHECK(failed);
 }
 
 TEST_CASE("align-only: Ultra entry rejects invalid input without changing output", "[unit][align]") {

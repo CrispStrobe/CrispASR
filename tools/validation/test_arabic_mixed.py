@@ -140,3 +140,39 @@ class MixedTests(unittest.TestCase):
         report['protection']['epochs'][0]['protected'] = 0
         with self.assertRaisesRegex(ValueError, 'Invalid protection'):
             diagnostic(report, balanced)
+
+    def test_word_review_samples_only_internal_blank_losses(self):
+        from arabic_word_review import sample
+        codec = SimpleNamespace(IDS={' ': 1, 'a': 2, 'b': 3}, LABELS=['', '\u064e', '\u0650'])
+        ids = [2, 3, 1, 2, 3, 1, 2, 3, 0]
+        gold = [0, 1, -100, 0, 1, -100, 0, 1, -100]
+        new = [2, 1, 0, 2, 2, 0, 0, 2, 0]
+        pilot, trial = [(ids, gold, gold)], [(ids, gold, new)]
+        result = sample(mixed, codec, pilot, trial)
+        self.assertEqual(result['population'], 1)
+        self.assertEqual(result['transitions'], {'2': 1})
+        row, = result['sample']
+        self.assertEqual(row['start'], 0)
+        self.assertEqual(set(row['readings']), {'abَ', 'aِbَ'})
+        self.assertEqual(sample(mixed, codec, pilot, trial, limit=0)['sample'], [])
+
+    def test_duplicate_fathatan_ignores_single_ending_conventions(self):
+        from verify_arabic_word_review import duplicate_fathatan
+        self.assertTrue(duplicate_fathatan('نَفْسًاً'))
+        self.assertTrue(duplicate_fathatan('مُهِمًّاً'))
+        self.assertFalse(duplicate_fathatan('نَفْسًا'))
+        self.assertFalse(duplicate_fathatan('نَفْساً'))
+        self.assertFalse(duplicate_fathatan('وَلَا'))
+
+    def test_tanwin_receipt_rejects_double_counted_reference_endings(self):
+        from pathlib import Path
+        from verify_arabic_tanwin import read, verify
+        docs = Path(__file__).resolve().parents[2]/'docs/validation'
+        receipt = read(docs/'arabic-tanwin-20261230.json')
+        baseline = read(docs/'arabic-balanced-adapt-20261229.json')
+        verify(receipt, baseline)
+        epoch = receipt['comparison']['penalty']['tanwin'][1]
+        epoch['single'] = epoch['reference_single']
+        epoch['reference_single_retained'] = epoch['reference_single']
+        with self.assertRaisesRegex(ValueError, 'Reference endings counted twice'):
+            verify(receipt, baseline)

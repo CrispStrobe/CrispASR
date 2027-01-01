@@ -127,6 +127,10 @@ If `GGML_VK_VISIBLE_DEVICES=1` already exposes only that GPU, use index zero.
 The CLI leaves this filter and `CUDA_VISIBLE_DEVICES` unchanged.
 `--device` overrides the default from `CRISPASR_ARG_DEVICE`.
 
+### TinyASR packs
+
+Use `--backend tinyasr -m PACK.tzf -l CODE` with the upstream CPU provider. The CLI can also recognize the TZF header automatically. Multilingual packs require one of the model's language codes. [Provider setup and validation](validation/tinyasr-cpu.md)
+
 ### Model resolution flags
 
 | Flag | Meaning |
@@ -423,7 +427,7 @@ Distinct exit codes let a caller tell *which* stage failed:
 |---|---|
 | `2` | Config error — a `--require-*` whose stage was never requested |
 | `4` | An input file could not be decoded (bad container, or a header asking for an absurd resample) |
-| `30` | Required VAD model failed to load |
+| `30` | Required VAD model failed to resolve, load, or run |
 | `31` | Required word timestamps missing (aligner failed to load, or no native/aligned words on a non-empty segment) |
 | `32` | Required punctuation model failed to load |
 
@@ -446,10 +450,18 @@ and both honour strict semantics (the server via `strict_pipeline` /
 The decision logic is shared (`crispasr_strict.h`) so they can't drift. The
 **session C-ABI** (`crispasr_session_*`, used by the language bindings) is a
 lower-level, caller-driven primitive — it does not auto-orchestrate VAD +
-alignment + punctuation, so there is no silent degradation to guard: a binding
-caller invokes each stage explicitly (`crispasr_session_transcribe_vad`, the
-aligner, the punc setter) and already sees each one's result directly. Strict
-mode is therefore a property of the two orchestrating front-ends (CLI, server).
+alignment + punctuation. Its explicit `crispasr_session_transcribe_vad` call
+returns `NULL` on a requested detector's load or execution failure, and a valid
+empty result when detection returns no speech. It does not run ASR in either
+case. A null/empty model path retains plain transcription. Strict mode is a
+property of the orchestrating front-ends (CLI, server).
+
+The VAD requirement also applies to `--stream`. A detector error stops the
+stream with exit `30`; JSON event output includes an `error` with `stage: "vad"`.
+The failed batch is not passed to ASR or finalized as a successful utterance.
+Previously emitted results from successful batches remain valid. Unsupported
+incremental detectors may still use the full-window detector; an actual
+incremental failure cannot be hidden by that retry in strict mode (#815).
 
 #### Transcribing a time window (`--offset-t` / `--duration`, #91)
 
@@ -2013,7 +2025,7 @@ default quantized model for the selected backend into
 | chatterbox-nano | `cstr/chatterbox-nano-GGUF` (Q8_0 T3) + Turbo S3Gen companion | ~345 MB + ~627 MB | GPT2-small T3 on the Turbo S3Gen (#382); English |
 | raon | `cstr/raon-opentts-0.3b-GGUF` (F16, single GGUF) | ~959 MB | KRAFTON Raon-OpenTTS 0.3B on the F5 runtime; EN zero-shot cloning; **CC-BY-NC-4.0** (non-commercial, license gate) |
 | chatterbox-finnish-nano | `JJarvinen/chatterbox-finnish-nano-GGUF` (Q8_0 T3) + Turbo S3Gen companion | ~329 MB + ~627 MB | Finnish-only Nano v0.1.3; MIT |
-| piper | `cstr/piper-en_US-lessac-medium-GGUF` (F16) | ~30 MB | Lightweight, many voices via `--voice` |
+| piper | `cstr/piper-voices-GGUF` (reviewed Cori F16) | ~30 MB | Lightweight, many voices via `--voice` |
 | tada-1b | `cstr/tada-tts-1b-GGUF` (Q4_K + F16 codec) | ~1.7 GB + ~250 MB | English-only; `--voice tada-ref.gguf` |
 | tada / tada-3b-ml | `cstr/tada-tts-3b-ml-GGUF` (F16 + F16 codec) | ~6.6 GB + ~250 MB | 9 languages; `-l fr` auto-downloads `tada-ref-fr.gguf` — see [tts.md §TADA](tts.md#tada--multilingual-and-voice-cloning) |
 | arktts | `cstr/Audio8-TTS-Realistic-0.6b-GGUF` (Q4_K) | ~1.2 GB | Audio8-TTS 44.1 kHz dual transformer; Q8_0 (~1.4 GB) supported |

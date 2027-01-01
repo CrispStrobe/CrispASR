@@ -2201,15 +2201,17 @@ class Session(SessionExtras):
         n_threads: int = 4,
         language: Optional[str] = None,
     ) -> List[SessionSegment]:
-        """Transcribe with Silero VAD segmentation + crispasr-style stitching.
+        """Transcribe with VAD segmentation and crispasr-style stitching.
 
         Runs VAD on ``pcm``, merges short / overlong speech slices into usable
         chunks, stitches them into a single buffer with 0.1s silence gaps,
         calls the backend once, then remaps segment + word timestamps back to
         original-audio positions.
 
-        ``vad_model_path`` must point to a Silero GGUF on disk. If it fails
-        to load, this falls back to a plain :meth:`transcribe` call.
+        ``vad_model_path`` names a supported local VAD model, a Silero+Euphon
+        pair, or ``webrtc``. Load or detection failures raise ``RuntimeError``;
+        successful detection with no speech returns an empty list without
+        running ASR. An empty path keeps plain :meth:`transcribe` behavior.
 
         Compared to the fixed-chunk CLI loop, one stitched call preserves
         cross-segment context (no boundary artefacts like words split across
@@ -2465,7 +2467,7 @@ class Session(SessionExtras):
             raise RuntimeError(f"set_speaker_name failed (rc={rc}) for backend {self.backend!r}")
 
     def set_speaker_id(self, speaker_id: int) -> None:
-        """Select a speaker by integer index (melotts, piper, fastpitch).
+        """Select a speaker by integer index (melotts, piper, fastpitch, tiny-voca).
 
         Multi-speaker TTS backends use 0-based integer speaker IDs.
         For melotts: 0=EN-US, 1=EN-BR, etc. Valid range is
@@ -3463,7 +3465,7 @@ class Session(SessionExtras):
 
         Works with any TTS-capable backend — ``vibevoice``, ``qwen3-tts``,
         ``kokoro``, ``orpheus``, ``chatterbox``, ``indextts``, ``voxcpm2-tts``,
-        ``csm``, ``dia``, ``fastpitch``, ``bananamind-tts``, ``speecht5``,
+        ``csm``, ``dia``, ``fastpitch``, ``tiny-voca``, ``bananamind-tts``, ``speecht5``,
         ``melotts``, ``piper``, ``parler-tts``, ``outetts``, ``cosyvoice3-tts``,
         ``pocket-tts``, ``pokka-tts``, ``f5-tts``, ``irodori-tts``, ``supertonic``, ``bark``, ``kugelaudio``, ``tada``,
         ``lfm2-audio``, ``voxtral-tts``, ``dots-tts``, ``fireredtts3``, ``omnivoice``, ``miotts``, ``zonos3``, ``arktts``.

@@ -22,6 +22,7 @@
 #include "core/gguf_loader.h"
 #include "core/gpu_backend_pref.h"
 #include "core/mel.h"
+#include "core/sortformer_cache.h"
 
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
@@ -208,12 +209,13 @@ std::vector<float> tensor_to_f32(ggml_tensor* t) {
 struct SpeakerCache {
     int d = 0, S = 0, cache_len = 0, fifo_len = 0, update_period = 0, n_sil = 0, factor = 8;
     float thr = 0.25f, boost_latest = 0.05f;
-    int min_pos = 0, n_strong = 0, n_weak = 0;
+    int min_pos = 0, n_strong = 0, n_weak = 0, n_history = 0;
     std::vector<float> embeds, probs, fifo; // capacity cache_len / cache_len / fifo_len rows
     int n_cache = 0, n_fifo = 0;
     bool compressed = false;
+    bool refresh_cache = false;
 
-    void init(const n3d_hparams& hp, int fifo_length, int update) {
+    void init(const n3d_hparams& hp, int fifo_length, int update, bool refresh) {
         d = hp.d;
         S = hp.n_spk;
         cache_len = hp.cache_len;
@@ -227,6 +229,8 @@ struct SpeakerCache {
         min_pos = (int)std::floor(budget * hp.min_pos_rate);
         n_strong = (int)std::floor(budget * hp.strong_rate);
         n_weak = (int)std::floor(budget * hp.weak_rate);
+        n_history = (int)std::floor(budget / 2.0);
+        refresh_cache = refresh;
         embeds.assign((size_t)cache_len * d, 0.0f);
         probs.assign((size_t)cache_len * S, 0.0f);
         fifo.assign((size_t)std::max(fifo_len, 1) * d, 0.0f);
@@ -315,9 +319,11 @@ struct SpeakerCache {
         }
     }
 
-    void compress(std::vector<float>& e, std::vector<float>& pr, int F, const std::vector<float>& sil) {
+    void compress(std::vector<float>& e, std::vector<float>& pr, int F, const std::vector<float>& sil, bool refresh) {
         const float NINF = -std::numeric_limits<float>::infinity(), PINF = std::numeric_limits<float>::infinity();
         std::vector<float> sc = frame_scores(pr, F);
+        if (refresh_cache && refresh)
+            sortformer_cache::refresh_scores(sc, pr, F, S, cache_len, n_history);
         for (int f = cache_len; f < F; f++)
             for (int s = 0; s < S; s++)
                 sc[(size_t)f * S + s] += boost_latest;
@@ -377,7 +383,7 @@ struct SpeakerCache {
             n_fe -= popped;
             int n_ce = n_cache + popped;
             if (n_ce > cache_len) {
-                compress(ce, cp, n_ce, sil);
+                compress(ce, cp, n_ce, sil, compressed);
                 n_ce = cache_len;
                 compressed = true;
             }
@@ -680,6 +686,7 @@ extern "C" nemotron3_diar_params nemotron3_diar_default_params(void) {
     p.n_threads = 4;
     p.use_gpu = true;
     p.verbosity = 1;
+    p.refresh_cache = false;
     return p;
 }
 
@@ -992,7 +999,7 @@ extern "C" nemotron3_diar_stream* nemotron3_diar_stream_begin(nemotron3_diar_con
     st->c = c;
     st->cl = c->hp.s_modes[m][0];
     st->rc = c->hp.s_modes[m][1];
-    st->cache.init(c->hp, c->hp.s_fifo_len, c->hp.s_update_period);
+    st->cache.init(c->hp, c->hp.s_fifo_len, c->hp.s_update_period, c->params.refresh_cache);
     if (const char* e = crispasr_env::get("CRISPASR_SORTFORMER_CATCHUP"))
         st->max_catchup = std::max(1, std::atoi(e));
     return st;
@@ -1142,7 +1149,7 @@ extern "C" float* nemotron3_diar_probs_stages(nemotron3_diar_context* c, const f
     for (int start = 0; start < Ne; start += chunk_len)
         plan.push_back({start, std::min(chunk_len, Ne - start), hp.chunk_rc});
     SpeakerCache cache;
-    cache.init(hp, hp.fifo_len, hp.update_period);
+    cache.init(hp, hp.fifo_len, hp.update_period, c->params.refresh_cache);
     std::vector<float> all_logits;
     all_logits.reserve((size_t)Ne * F * S);
     std::vector<float> x_rows, lg;

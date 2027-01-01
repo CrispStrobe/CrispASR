@@ -1,0 +1,385 @@
+{
+  "date": "2027-01-01",
+  "scope": "TinyASR frontend, one full-context segment per clip, CPU",
+  "runner": "Kaggle CPU version 1",
+  "script_sha256": "3e2297c9f57da3f30aea3bf0e79d3a6254497c0936f073c784a92185097cd62f",
+  "source_sha256": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+  "surface_sha256": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "upstream_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "model_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+  "ggml_revision": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "receipt_sha256": "b151f190c28a2e49b8962ee5930c749e94161b872ba3a5c405e4223e07f965c8",
+  "graph_sha256": "d2fb8691884aeb0494a4b14b92cbcbe248358568ae3a004eda777b37982a01d6",
+  "overlay_sha256": {
+    "tools/reference_backends/tinyasr.py": "49db1b49b0456b09b63e88582047f82bd73c76b6fd27c4e6e6af42b1f97de9c0",
+    "tools/reference_backends/tinyasr_trace.rs": "887a2c699c03d51219be11301e1262b60af67e4626985feeff844b893989e8aa",
+    "tools/dump_reference.py": "44ee94d2421e70f521911cdbe2a04c0e097171b93384555a16f2b4081dc54ebb",
+    "tools/reference_backends/__init__.py": "29d674a460fb0cb85f1437d56d4c67656784338d59ea92998dd216976d348f42",
+    "tools/reference_backends/_safe_capture.py": "b71f56cc6d40530115354c158aa908441482066c57545520f0bf2daf97b5dc00",
+    "tools/kaggle/kaggle_harness.py": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "models/convert-tinyasr-to-gguf.py": "ffb306be52a762e5fdc76f8f889c490e2fcd853cc7639931d53ca3f47e740337",
+    "tests/test_tinyasr_reference.py": "c85a814002a3555d15e8106f11dc5a57f1c0dee2f27997e2f8373ade92b734ba",
+    "weight_dump.rs": "8b8dbc8ccded76333bfa22ab8502395a3cf0c896bb2a29e866a294b4d994a7ad",
+    "src/core/tinyasr_frontend.h": "02add468c5e241e8c3d97bb949f531e887106a3476982348f153d165588a2eef",
+    "tools/tinyasr-ggml/CMakeLists.txt": "d15c29a845b0582ce112cf5afcebc6bc862406a31622fe7b4a7a650204aa209b",
+    "tools/tinyasr-ggml/frontend.cpp": "395d4a5b5fce01d252c73ab7dcd1c044a6a0daa69d79b94ddad02b45c4190bf9"
+  },
+  "packs": {
+    "en-ru-uk": {
+      "clip": "samples/jfk.wav",
+      "audio_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "language": "en",
+      "compressed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+      "model_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+      "expanded_gguf_sha256": "1faa69de8772b9773e521a350699849c56a7054c6abbb4bca992a38e26e2667e",
+      "frontend_gguf_sha256": "665ad286333a8fe89102458fd5b225d5e401ed37a3fc10ab036be35a940f025e",
+      "tensor_count": 805,
+      "rust_verified_tensors": 805,
+      "references": {
+        "packed": {
+          "sha256": "98bfd0913bdacf8a53a86341245a71c2e402aedbc809bfe6de2e2a1f1990cc6d",
+          "tensor_count": 26,
+          "segment_transcript": "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country.",
+          "ggml_stages": {
+            "conv0": {
+              "elements": 702720,
+              "max_abs": 4.2796135e-05,
+              "rms": 7.1670106e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000119,
+              "rms_ref": 0.14060232,
+              "rms_data": 0.14060399
+            },
+            "conv1": {
+              "elements": 683904,
+              "max_abs": 0.00032997131,
+              "rms": 2.1079768e-05,
+              "cos_min": 0.9999997,
+              "cos_mean": 1.0,
+              "norm_ratio": 0.9999975,
+              "rms_ref": 0.23551577,
+              "rms_data": 0.23551518
+            },
+            "conv2": {
+              "elements": 1327872,
+              "max_abs": 0.26149225,
+              "rms": 0.01635382,
+              "cos_min": 0.99209821,
+              "cos_mean": 0.99989486,
+              "norm_ratio": 0.99998868,
+              "rms_ref": 1.75778,
+              "rms_data": 1.75776
+            },
+            "convnext": {
+              "elements": 1327872,
+              "max_abs": 0.86741209,
+              "rms": 0.045827392,
+              "cos_min": 0.99836701,
+              "cos_mean": 0.9997403,
+              "norm_ratio": 0.99984753,
+              "rms_ref": 1.903519,
+              "rms_data": 1.9032288
+            },
+            "projection": {
+              "elements": 104832,
+              "max_abs": 0.43097162,
+              "rms": 0.048194785,
+              "cos_min": 0.9996835,
+              "cos_mean": 0.99990284,
+              "norm_ratio": 0.99994218,
+              "rms_ref": 3.4318302,
+              "rms_data": 3.4316318
+            },
+            "embed": {
+              "elements": 104832,
+              "max_abs": 0.017122611,
+              "rms": 0.0023579865,
+              "cos_min": 0.9996835,
+              "cos_mean": 0.99990284,
+              "norm_ratio": 1.0000119,
+              "rms_ref": 0.16915251,
+              "rms_data": 0.16915452
+            },
+            "encoder_input": {
+              "elements": 104832,
+              "max_abs": 0.017122611,
+              "rms": 0.0023579865,
+              "cos_min": 0.99970543,
+              "cos_mean": 0.99990487,
+              "norm_ratio": 1.0000054,
+              "rms_ref": 0.17264181,
+              "rms_data": 0.17264274
+            }
+          }
+        },
+        "f32": {
+          "sha256": "3bba88289192b9f35ba6ba5a438f284467cdf32cfd28937376493690e7215ff6",
+          "tensor_count": 26,
+          "segment_transcript": "And so, my fellow Americans, ask not what your country can do for you. Ask what you can do for your country.",
+          "ggml_stages": {
+            "conv0": {
+              "elements": 702720,
+              "max_abs": 4.2796135e-05,
+              "rms": 7.1670106e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000119,
+              "rms_ref": 0.14060232,
+              "rms_data": 0.14060399
+            },
+            "conv1": {
+              "elements": 683904,
+              "max_abs": 0.00032997131,
+              "rms": 2.1079768e-05,
+              "cos_min": 0.9999997,
+              "cos_mean": 1.0,
+              "norm_ratio": 0.9999975,
+              "rms_ref": 0.23551577,
+              "rms_data": 0.23551518
+            },
+            "conv2": {
+              "elements": 1327872,
+              "max_abs": 0.0013046265,
+              "rms": 0.00010358713,
+              "cos_min": 0.99999976,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000081,
+              "rms_ref": 1.7577459,
+              "rms_data": 1.75776
+            },
+            "convnext": {
+              "elements": 1327872,
+              "max_abs": 0.0025005341,
+              "rms": 0.00017114119,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000058,
+              "rms_ref": 1.9032176,
+              "rms_data": 1.9032288
+            },
+            "projection": {
+              "elements": 104832,
+              "max_abs": 0.001947403,
+              "rms": 0.00021047567,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000099,
+              "rms_ref": 3.4315979,
+              "rms_data": 3.4316318
+            },
+            "embed": {
+              "elements": 104832,
+              "max_abs": 7.6532364e-05,
+              "rms": 1.101102e-05,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000039,
+              "rms_ref": 0.16915385,
+              "rms_data": 0.16915452
+            },
+            "encoder_input": {
+              "elements": 104832,
+              "max_abs": 7.6532364e-05,
+              "rms": 1.1010997e-05,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000046,
+              "rms_ref": 0.17264193,
+              "rms_data": 0.17264274
+            }
+          }
+        }
+      },
+      "packed_vs_f32_max_abs": {
+        "conv0": 0.0,
+        "conv1": 0.0,
+        "conv2": 0.26149463653564453,
+        "convnext": 0.8674616813659668,
+        "embed": 0.017125844955444336,
+        "encoder_input": 0.017125844955444336,
+        "encoder_output": 0.010232163476757705,
+        "projection": 0.431058406829834
+      }
+    },
+    "ko": {
+      "clip": "samples/ko-369.wav",
+      "audio_sha256": "9e6438f0a18a1d723653a93fe04f588e702866e8a573ce2bbf43033012ee90da",
+      "language": "ko",
+      "compressed_sha256": "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+      "model_sha256": "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b",
+      "expanded_gguf_sha256": "4b0948fb95512d2f3e7b85edf70f07d3468d01e60aa901e4d1cb39797c833a8a",
+      "frontend_gguf_sha256": "65f1438c1671c74cd02761690efe4b84dc0c7ff9e434023b359b6041696bce70",
+      "tensor_count": 570,
+      "rust_verified_tensors": 570,
+      "references": {
+        "packed": {
+          "sha256": "02300ed1f68e64c61259318759310dbba3c434a20420b777a549bbb78dfe9f5a",
+          "tensor_count": 34,
+          "segment_transcript": "내일 오전에 회의 자료를 보내주세요.",
+          "ggml_stages": {
+            "conv0": {
+              "elements": 414720,
+              "max_abs": 1.0736287e-05,
+              "rms": 2.0914413e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000011,
+              "rms_ref": 0.26998159,
+              "rms_data": 0.26998189
+            },
+            "conv1": {
+              "elements": 401856,
+              "max_abs": 1.9699335e-05,
+              "rms": 1.730077e-06,
+              "cos_min": 0.99999964,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 0.087604165,
+              "rms_data": 0.087604269
+            },
+            "conv2": {
+              "elements": 386688,
+              "max_abs": 3.7193298e-05,
+              "rms": 3.2760715e-06,
+              "cos_min": 0.99999338,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000024,
+              "rms_ref": 0.23867674,
+              "rms_data": 0.23867732
+            },
+            "convnext": {
+              "elements": 386688,
+              "max_abs": 5.2213669e-05,
+              "rms": 4.2251377e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000001,
+              "rms_ref": 0.205924,
+              "rms_data": 0.20592403
+            },
+            "projection": {
+              "elements": 40704,
+              "max_abs": 8.0704689e-05,
+              "rms": 1.3640684e-05,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 1.1221975,
+              "rms_data": 1.1221988
+            },
+            "embed": {
+              "elements": 40704,
+              "max_abs": 1.2099743e-05,
+              "rms": 2.04613e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 0.16832964,
+              "rms_data": 0.16832983
+            },
+            "encoder_input": {
+              "elements": 40704,
+              "max_abs": 1.2099743e-05,
+              "rms": 2.0461612e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 0.18044522,
+              "rms_data": 0.18044543
+            }
+          }
+        },
+        "f32": {
+          "sha256": "040ce9040243c1dcb950de88f0635e166765c2eb2378d8eb943dc5988f8e4f40",
+          "tensor_count": 34,
+          "segment_transcript": "내일 오전에 회의 자료를 보내주세요.",
+          "ggml_stages": {
+            "conv0": {
+              "elements": 414720,
+              "max_abs": 1.0736287e-05,
+              "rms": 2.0914413e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000011,
+              "rms_ref": 0.26998159,
+              "rms_data": 0.26998189
+            },
+            "conv1": {
+              "elements": 401856,
+              "max_abs": 1.9699335e-05,
+              "rms": 1.730077e-06,
+              "cos_min": 0.99999964,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 0.087604165,
+              "rms_data": 0.087604269
+            },
+            "conv2": {
+              "elements": 386688,
+              "max_abs": 3.7193298e-05,
+              "rms": 3.2760715e-06,
+              "cos_min": 0.99999338,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000024,
+              "rms_ref": 0.23867674,
+              "rms_data": 0.23867732
+            },
+            "convnext": {
+              "elements": 386688,
+              "max_abs": 5.2213669e-05,
+              "rms": 4.2251377e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000001,
+              "rms_ref": 0.205924,
+              "rms_data": 0.20592403
+            },
+            "projection": {
+              "elements": 40704,
+              "max_abs": 8.0704689e-05,
+              "rms": 1.3640684e-05,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 1.1221975,
+              "rms_data": 1.1221988
+            },
+            "embed": {
+              "elements": 40704,
+              "max_abs": 1.2099743e-05,
+              "rms": 2.04613e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 0.16832964,
+              "rms_data": 0.16832983
+            },
+            "encoder_input": {
+              "elements": 40704,
+              "max_abs": 1.2099743e-05,
+              "rms": 2.0461612e-06,
+              "cos_min": 1.0,
+              "cos_mean": 1.0,
+              "norm_ratio": 1.0000012,
+              "rms_ref": 0.18044522,
+              "rms_data": 0.18044543
+            }
+          }
+        }
+      },
+      "packed_vs_f32_max_abs": {
+        "conv0": 0.0,
+        "conv1": 0.0,
+        "conv2": 0.0,
+        "convnext": 0.0,
+        "embed": 0.0,
+        "encoder_input": 0.0,
+        "encoder_output": 0.0,
+        "projection": 0.0
+      }
+    }
+  },
+  "executable_sha256": "160d89a6091f7916df3493a20cc78993aedbc382206b71adbba03a52fa176ea6"
+}

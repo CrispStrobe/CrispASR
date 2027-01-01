@@ -492,6 +492,15 @@ REGISTRY: tuple[Backend, ...] = (
             "cstr/speecht5-tts-GGUF", "speecht5-tts-f16.gguf",
             timeout_s=120, approx_size_mb=300,
             capabilities=("tts-roundtrip",)),
+    # tiny-voca: Tiny-Voca v2 4.54M — Arabic + English code-switching TTS at
+    # 24 kHz, two synthetic voices (arcs_male default, arcs_female). Single
+    # GGUF, no companion. Default auto-download is the F16 (13.2 MB); the guard
+    # q4_0 recipe and F32 are also published at cstr/tiny-voca-GGUF.
+    Backend("tiny-voca", "Tiny-Voca v2 (TTS, ar+en)",
+            "tiny-voca-f16.gguf",
+            "cstr/tiny-voca-GGUF", "tiny-voca-f16.gguf",
+            timeout_s=120, approx_size_mb=13,
+            capabilities=("tts-roundtrip",)),
     # piper: Piper VITS TTS. Deterministic, ~30 MB. No auto-download yet
     # (community voices on rhasspy/piper, not HuggingFace GGUF).
     Backend("piper",     "Piper VITS (TTS)",     "piper-en_US-lessac-medium-f16.gguf",

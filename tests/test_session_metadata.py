@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -367,6 +367,37 @@ extern "C" crispasr_session_result* inject_remapped() {
             self.assertEqual(len(seg.tokens), 2)
             self.assertFalse(seg.words[0].has_timestamps)
             self.assertEqual(seg.speaker, '(Speaker 1) ')
+
+    def test_python_vad_errors_do_not_call_plain_transcription(self):
+        frontend = Mock(spec=['crispasr_session_transcribe_vad', 'crispasr_session_transcribe_vad_lang',
+                              'crispasr_session_transcribe', 'crispasr_session_transcribe_lang',
+                              'crispasr_session_result_free'])
+        frontend.crispasr_session_transcribe_vad.return_value = None
+        frontend.crispasr_session_transcribe_vad_lang.return_value = None
+        pcm = np.zeros(16, dtype=np.float32)
+        with patch.object(self.session, '_lib', frontend), patch.object(self.session, '_handle', 1), \
+                patch.object(self.session, 'backend', 'fixture', create=True):
+            for language in (None, 'de'):
+                with self.subTest(language=language), self.assertRaisesRegex(RuntimeError, 'transcribe_vad failed'):
+                    self.session.transcribe_vad(pcm, 'broken-euphon.gguf', language=language)
+        frontend.crispasr_session_transcribe_vad.assert_called_once()
+        frontend.crispasr_session_transcribe_vad_lang.assert_called_once()
+        frontend.crispasr_session_transcribe.assert_not_called()
+        frontend.crispasr_session_transcribe_lang.assert_not_called()
+        frontend.crispasr_session_result_free.assert_not_called()
+
+    def test_python_vad_successful_silence_returns_empty_list_and_frees_result(self):
+        frontend = Mock(spec=['crispasr_session_transcribe_vad', 'crispasr_session_transcribe_vad_lang',
+                              'crispasr_session_result_n_segments', 'crispasr_session_result_free'])
+        frontend.crispasr_session_transcribe_vad.return_value = 1
+        frontend.crispasr_session_transcribe_vad_lang.return_value = 1
+        frontend.crispasr_session_result_n_segments.return_value = 0
+        pcm = np.zeros(16, dtype=np.float32)
+        with patch.object(self.session, '_lib', frontend), patch.object(self.session, '_handle', 1):
+            for language in (None, 'de'):
+                with self.subTest(language=language):
+                    self.assertEqual(self.session.transcribe_vad(pcm, 'euphon.gguf', language=language), [])
+        self.assertEqual(frontend.crispasr_session_result_free.call_count, 2)
 
     def test_token_getters_null_and_bounds(self):
         for handle in (None, self.fixture.inject_untimed()):

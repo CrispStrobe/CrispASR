@@ -777,3 +777,54 @@ std::vector<ctc_label_span> ctc_forced_align_labels(const float* logits, int T, 
         return {};
     return spans;
 }
+
+std::vector<ctc_label_span> ctc_forced_align_word_spans(const std::vector<float>& logits, int T, int V,
+                                                        const std::vector<std::vector<int>>& word_labels,
+                                                        int blank_id) {
+    if (T <= 0 || V <= 0 || blank_id < 0 || blank_id >= V || word_labels.empty() ||
+        logits.size() / (size_t)V != (size_t)T || logits.size() % (size_t)V != 0)
+        return {};
+
+    // Validate the full target and its minimum CTC path length before allocating
+    // the DP. A repeated label needs a blank even at an explicit word cut.
+    size_t min_frames = 0;
+    size_t label_count = 0;
+    int previous = -1;
+    for (const auto& word : word_labels) {
+        if (word.empty())
+            return {};
+        for (int label : word) {
+            if (label < 0 || label >= V || label == blank_id)
+                return {};
+            min_frames += label == previous ? 2 : 1;
+            if (min_frames > (size_t)T || ++label_count > (size_t)(INT_MAX - 1) / 2)
+                return {};
+            previous = label;
+        }
+    }
+    // The DP uses one byte per expanded state/step and double log scores
+    // for up to one compact column per label plus blank.
+    if ((size_t)T > std::vector<int8_t>().max_size() / (2 * label_count + 1) ||
+        (size_t)T > std::vector<double>().max_size() / std::min((size_t)V, label_count + 1))
+        return {};
+    for (float value : logits)
+        if (!std::isfinite(value))
+            return {};
+
+    std::vector<int> labels;
+    labels.reserve(label_count);
+    for (const auto& word : word_labels)
+        labels.insert(labels.end(), word.begin(), word.end());
+    const auto spans = ctc_forced_align_labels(logits.data(), T, V, labels, blank_id);
+    if (spans.size() != label_count)
+        return {};
+
+    std::vector<ctc_label_span> words;
+    words.reserve(word_labels.size());
+    size_t offset = 0;
+    for (const auto& word : word_labels) {
+        words.push_back({spans[offset].start, spans[offset + word.size() - 1].end});
+        offset += word.size();
+    }
+    return words;
+}

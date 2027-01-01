@@ -149,15 +149,13 @@ std::vector<crispasr_audio_slice> crispasr_compute_audio_slices(const float* sam
             crispasr_compute_vad_slices(samples, n_samples, sample_rate, vad_path.c_str(), opts, &load_failed);
         if (out_vad_load_failed)
             *out_vad_load_failed = load_failed;
-        if (!slices.empty())
-            return slices;
-        // Issue #213: a VAD that ran and found no speech means no
-        // transcription. Previously we fell through to energy-based
-        // chunking, which fed silent chunks to the ASR model and caused
-        // hallucinated text. Only a VAD that could not run falls through.
         if (!load_failed)
             return slices;
-        fprintf(stderr, "crispasr: warning: VAD model '%s' cannot be used, falling back to fixed chunking\n",
+        // #213/#815: successful no-speech detection stays empty. A readable
+        // file does not prove that loading or inference succeeded; use the
+        // dispatcher status for the documented permissive fallback. Strict
+        // callers inspect out_vad_load_failed before using these chunks.
+        fprintf(stderr, "crispasr: warning: VAD model '%s' failed to load or run, falling back to fixed chunking\n",
                 vad_path.c_str());
     }
 
