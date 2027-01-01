@@ -11,6 +11,42 @@
 - [Evidence and English reply draft](docs/validation/windows-cuda-cpu-portability-20261229.md).
   Branch pushed and draft PR opened with authorization. Temporary verification
   trigger removed; issue response remains unposted. No merge or release made.
+
+### VAD failure propagation — #815 (implementation verified, 2026-12-29)
+
+- Propagate load/execution failures across all shared VAD backends, Session calls
+  and required streaming stages. Preserve permissive CLI/HTTP fallback and valid silence.
+- Required realtime failures end the affected connection without a successful
+  commit; pending batches are checked before commits and mode changes.
+- Keep both incremental C++ signatures and restore absolute timestamps for one-slice Session VAD.
+- 47 new native regression methods pass under UBSan; 19 adjacent session/binding
+  tests and all six changed C++ translation-unit syntax checks pass.
+- [Baseline reproductions, commands and scope](docs/validation/issue815-vad-failures.md).
+  Tests use the existing suite; no new workflow or issue reply.
+- The January 1 merge review preserves main's MarbleNet probability dispatcher
+  and streaming startup fallback. The reconciled source passed 49 UBSan methods,
+  19 adjacent Session methods, and both dispatcher translation-unit syntax checks.
+
+### TinyASR CPU backend (2027-01-01)
+
+- PR #824 integrates TinyASR Zipformer and Zapformer using the upstream CPU provider.
+  Three packs matched the direct API. The Linux CPU build passed CLI, Session and
+  HTTP tests, including SSE reconstruction, and checked capability declarations
+  against the native roster. [Evidence](docs/validation/tinyasr-cpu.md)
+- Qualify the paragraph companion and other platforms separately. Continue the
+  independent native ggml port with the staged reference traces below.
+
+### TinyASR native ggml frontend (2027-01-01)
+
+- The [converter and full-context references](tools/tinyasr-ggml/README.md)
+  cover English Zipformer and Korean Zapformer. An independent Rust reader
+  verified all 1,375 dequantized weights by shape and digest. Kaggle CPU
+  version 1 compared seven native frontend stages in both precision arms.
+- English packed `conv2` and `convnext` minimum cosine was 0.992098 and
+  0.998367. The F32 reference isolates the packed kernel's activation
+  quantization. Port the encoder layers and decoder against the archived
+  references before qualifying a native recognition path.
+
 ### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
 
 - Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
