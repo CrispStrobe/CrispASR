@@ -10,6 +10,7 @@ add_subdirectory("${ROOT}/ggml" ggml)
 find_package(Threads REQUIRED)
 add_executable(tinyasr-frontend-diff frontend.cpp
     "${ROOT}/examples/cli/crispasr_diff.cpp"
+    "${ROOT}/src/core/kaldi_fbank.cpp"
     "${ROOT}/src/core/gguf_loader.cpp")
 target_include_directories(tinyasr-frontend-diff PRIVATE
     "${ROOT}/src" "${ROOT}/examples/cli" "${ROOT}/ggml/src")

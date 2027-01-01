@@ -86,6 +86,14 @@ maximum absolute error and the ratio of observed to reference RMS.
 A successful process exit confirms the comparisons ran with finite,
 shape-matched data. Inspect the measurements to judge agreement.
 
+Run the same trace with `--wav <16-kHz-pcm16-wav>` to compare the shared
+Kaldi filterbank and feed its output to the graph. Use `--conv-f16` in a
+separate run to round only the three convolution kernels and the ConvNeXt
+depthwise kernel to F16 before running their F32 operators. Keep the
+reference filterbank, biases, pointwise and projection weights fixed in
+that arm. It measures weight storage error without changing activation
+precision or qualifying the speed of F16 operators.
+
 ## CPU measurements on 2027-01-01
 
 Kaggle CPU version 1 used Rust 1.98.1. The [machine-readable receipt](cpu-20270101.json)
