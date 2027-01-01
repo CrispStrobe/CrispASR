@@ -6,6 +6,14 @@
 - Qualify blank initialization and state updates before native search.
   [Boundary and fixture](docs/validation/tinyasr-en-decoder-boundary.md)
 
+### TinyASR full Zapformer encoder (2027-01-01)
+
+- Kaggle CPU version 6 passed all 24 packed Rust comparisons from the
+  frozen language-conditioned input. Final minimum cosine was 0.99927878.
+- The same run passed the combined F16 arm with the first convolution kept
+  in F32. Minimum frontend cosine was 0.99968189.
+  [Per-stage evidence](tools/tinyasr-ggml/cpu-zapformer-encoder-20270101.json)
+
 ### TinyASR full Zipformer encoder (2027-01-01)
 
 - Extend the proven layer graph to the six recorded English stacks. The

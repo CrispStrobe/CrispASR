@@ -56,18 +56,31 @@ inline std::vector<float> zapformer_relative_encoding(int64_t frames) {
     return basis;
 }
 
-// First full-context layer of the pinned Korean preset. The caller supplies
-// the already projected, scaled and padded stack input from the reference.
-inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_layer0(ggml_context* graph,
-                                                                                       ggml_tensor* input,
-                                                                                       ggml_tensor* pe,
-                                                                                       const FindWeight& find) {
-    constexpr int width = 256;
-    constexpr int heads = 4;
-    constexpr int query = 48;
-    constexpr int position = 4;
-    constexpr int value = 64;
-    constexpr int kernel = 31;
+struct ZapformerLayerShape {
+    int width;
+    int heads;
+    int query;
+    int position;
+    int value;
+    int kernel;
+};
+
+inline ggml_tensor* zapformer_rms_norm(ggml_context* graph, ggml_tensor* x, ggml_tensor* eps, ggml_tensor* scale) {
+    auto* eps2 = ggml_clamp(graph, ggml_sqr(graph, eps), 1e-12f, std::numeric_limits<float>::max());
+    auto* ms = ggml_mean(graph, ggml_sqr(graph, x));
+    auto* rms = ggml_sqrt(graph, ggml_add(graph, ms, eps2));
+    return ggml_mul(graph, ggml_div(graph, x, rms), scale);
+}
+
+// Full-context layer. The caller supplies the projected and scaled stack input.
+inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_layer(
+    ggml_context* graph, ggml_tensor* input, ggml_tensor* pe, const FindWeight& find, const std::string& prefix,
+    const ZapformerLayerShape& shape) {
+    const auto [width, heads, query, position, value, kernel] = shape;
+    if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
+        position > 1024 || value < 1 || value > 1024 || kernel < 0 || kernel > 255)
+        throw std::invalid_argument("invalid TinyASR Zapformer layer geometry");
+    const auto value_width = heads * value;
     if (!input || input->type != GGML_TYPE_F32 || input->ne[0] != width || input->ne[1] < 1 || input->ne[1] > 750 ||
         input->ne[2] != 1 || input->ne[3] != 1 || !ggml_is_contiguous(input))
         throw std::invalid_argument("invalid TinyASR Zapformer layer input");
@@ -77,8 +90,8 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
         pe->ne[3] != 1 || !ggml_is_contiguous(pe))
         throw std::invalid_argument("invalid TinyASR Zapformer relative encoding");
 
-    const auto weight = [&](const std::string& name, std::array<int64_t, 4> shape) {
-        return frontend_weight(find, "enc.0.l.0." + name, shape);
+    const auto weight = [&](const std::string& name, std::array<int64_t, 4> dimensions) {
+        return frontend_weight(find, prefix + name, dimensions);
     };
     const auto scalar = [&](const std::string& name) { return weight(name, {1, 1, 1, 1}); };
     const auto linear = [&](ggml_tensor* x, const std::string& group, int64_t outputs) {
@@ -93,7 +106,11 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
         return ggml_cont(graph, ggml_permute(graph, shaped, 0, 2, 1, 3));
     };
     const auto feed_forward = [&](ggml_tensor* x, const std::string& name) {
-        auto* hidden = ggml_silu(graph, linear(x, name + ".in_proj", 4 * width));
+        const auto key = name + ".in_proj";
+        const auto* w = find(prefix + key + ".weight");
+        if (!w || w->ne[1] < 1 || w->ne[1] > 16 * width)
+            throw std::invalid_argument("invalid TinyASR Zapformer feed-forward width " + prefix + key);
+        auto* hidden = ggml_silu(graph, linear(x, key, w->ne[1]));
         return ggml_add(graph, x, linear(hidden, name + ".out_proj", width));
     };
     auto* count = ggml_arange(graph, 1.0f, static_cast<float>(frames) + 1.0f, 1.0f);
@@ -107,10 +124,8 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
 
     auto* ff1 = feed_forward(input, "feed_forward1");
     constexpr float max_float = std::numeric_limits<float>::max();
-    auto* eps2 = ggml_clamp(graph, ggml_sqr(graph, scalar("self_attn.in_norm.eps")), 1e-12f, max_float);
-    auto* ms = ggml_mean(graph, ggml_sqr(graph, input));
-    auto* rms = ggml_sqrt(graph, ggml_add(graph, ms, eps2));
-    auto* qkp_input = ggml_mul(graph, ggml_div(graph, input, rms), scalar("self_attn.in_norm.scale"));
+    auto* qkp_input =
+        zapformer_rms_norm(graph, input, scalar("self_attn.in_norm.eps"), scalar("self_attn.in_norm.scale"));
     auto* qkp = linear(qkp_input, "self_attn.qkp_in_proj", heads * (2 * query + position));
     auto* q = as_heads(channels(qkp, 0, heads * query), query, frames);
     auto* k = as_heads(channels(qkp, heads * query, heads * query), query, frames);
@@ -125,35 +140,41 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
                      relative_scores->nb[2], (frames - 1) * relative_scores->nb[0]);
     auto* attention = ggml_soft_max(graph, ggml_add(graph, ggml_mul_mat(graph, k, q), ggml_cont(graph, lag_scores)));
 
-    auto* vg = linear(ff1, "self_attn.vg_in_proj", 3 * heads * value);
-    auto* v = ggml_mul(graph, channels(vg, 0, heads * value), ggml_sigmoid(graph, channels(vg, width, width)));
-    auto* gated_mean = ggml_mul(graph, mean_over_time(v), weight("self_attn.weighted_mean.weights", {width, 1, 1, 1}));
+    auto* vg = linear(ff1, "self_attn.vg_in_proj", 3 * value_width);
+    auto* v =
+        ggml_mul(graph, channels(vg, 0, value_width), ggml_sigmoid(graph, channels(vg, value_width, value_width)));
+    auto* gated_mean =
+        ggml_mul(graph, mean_over_time(v), weight("self_attn.weighted_mean.weights", {value_width, 1, 1, 1}));
     auto* by_head = ggml_reshape_3d(graph, v, value, heads, frames);
     by_head = ggml_cont(graph, ggml_permute(graph, by_head, 1, 2, 0, 3));
     auto* weighted = ggml_mul_mat(graph, by_head, attention);
     weighted = ggml_cont(graph, ggml_permute(graph, weighted, 0, 2, 1, 3));
-    auto* summary = ggml_add(graph, ggml_reshape_2d(graph, weighted, width, frames), gated_mean);
-    summary = ggml_mul(graph, summary, ggml_sigmoid(graph, channels(vg, 2 * width, width)));
+    auto* summary = ggml_add(graph, ggml_reshape_2d(graph, weighted, value_width, frames), gated_mean);
+    summary = ggml_mul(graph, summary, ggml_sigmoid(graph, channels(vg, 2 * value_width, value_width)));
     auto* sa1 = ggml_add(graph, ff1, linear(summary, "self_attn.out_proj", width));
 
-    auto* projected = linear(ggml_scale(graph, sa1, 3.0f), "conv_module.in_proj", 2 * width);
-    auto* u = channels(projected, 0, width);
-    auto* u_gate = ggml_sigmoid(graph, channels(projected, width, width));
-    auto* dw = weight("conv_module.dw.weight", {kernel, 1, width, 1});
-    auto* taps = ggml_cont(graph, ggml_transpose(graph, ggml_reshape_2d(graph, dw, kernel, width)));
-    auto* padded = ggml_pad_ext(graph, u, 0, 0, kernel - 1, 0, 0, 0, 0, 0);
-    const auto tap_output = [&](int tap) {
-        auto* w = ggml_view_1d(graph, taps, width, tap * taps->nb[1]);
-        auto* window = ggml_view_2d(graph, padded, width, frames, padded->nb[1], tap * padded->nb[1]);
-        return ggml_mul(graph, window, w);
-    };
-    auto* filtered = tap_output(0);
-    for (int tap = 1; tap < kernel; ++tap)
-        filtered = ggml_add(graph, filtered, tap_output(tap));
-    auto* mean = ggml_mul(graph, mean_over_time(u), weight("conv_module.weighted_mean.weights", {width, 1, 1, 1}));
-    filtered = ggml_silu(graph, ggml_mul(graph, ggml_add(graph, filtered, mean), u_gate));
-    auto* conv1 = ggml_add(graph, sa1, linear(filtered, "conv_module.out_proj", width));
-    auto* ff2 = feed_forward(conv1, "feed_forward2");
+    auto* conv1 = sa1;
+    auto* ff2 = sa1;
+    if (kernel > 0) {
+        auto* projected = linear(ggml_scale(graph, sa1, 3.0f), "conv_module.in_proj", 2 * width);
+        auto* u = channels(projected, 0, width);
+        auto* u_gate = ggml_sigmoid(graph, channels(projected, width, width));
+        auto* dw = weight("conv_module.dw.weight", {kernel, 1, width, 1});
+        auto* taps = ggml_cont(graph, ggml_transpose(graph, ggml_reshape_2d(graph, dw, kernel, width)));
+        auto* padded = ggml_pad_ext(graph, u, 0, 0, kernel - 1, 0, 0, 0, 0, 0);
+        const auto tap_output = [&](int tap) {
+            auto* w = ggml_view_1d(graph, taps, width, tap * taps->nb[1]);
+            auto* window = ggml_view_2d(graph, padded, width, frames, padded->nb[1], tap * padded->nb[1]);
+            return ggml_mul(graph, window, w);
+        };
+        auto* filtered = tap_output(0);
+        for (int tap = 1; tap < kernel; ++tap)
+            filtered = ggml_add(graph, filtered, tap_output(tap));
+        auto* mean = ggml_mul(graph, mean_over_time(u), weight("conv_module.weighted_mean.weights", {width, 1, 1, 1}));
+        filtered = ggml_silu(graph, ggml_mul(graph, ggml_add(graph, filtered, mean), u_gate));
+        conv1 = ggml_add(graph, sa1, linear(filtered, "conv_module.out_proj", width));
+        ff2 = feed_forward(conv1, "feed_forward2");
+    }
 
     auto* mixed = ggml_add(graph, input, ggml_scale(graph, ggml_sub(graph, ff2, input), 0.25f));
     auto* ballast_frames = ggml_scale(graph, ggml_abs(graph, scalar("norm.ballast_frames")), 100.0f);
@@ -165,6 +186,13 @@ inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_
     auto* norm = ggml_mul(graph, mixed, ggml_reshape_2d(graph, gain, 1, frames));
     auto* output = ggml_clamp(graph, norm, -5.0f, 5.0f);
     return {input, pe, ff1, qkp_input, qkp, pos, vg, attention, sa1, conv1, ff2, norm, output};
+}
+
+inline std::array<ggml_tensor*, zapformer_layer0_stages.size()> build_zapformer_layer0(ggml_context* graph,
+                                                                                       ggml_tensor* input,
+                                                                                       ggml_tensor* pe,
+                                                                                       const FindWeight& find) {
+    return build_zapformer_layer(graph, input, pe, find, "enc.0.l.0.", {256, 4, 48, 4, 64, 31});
 }
 
 } // namespace core_tinyasr
