@@ -6940,6 +6940,26 @@ set_tests_properties(test-package-lib-bundle PROPERTIES
 # Discover Python before constructing commands or guarding their registration.
 # A later find_package leaves clean builds without the guarded unit tests.
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if (Python3_Interpreter_FOUND AND NOT MSVC)
+    # Compile the actual CLI stem writer without loading separation models.
+    add_test(NAME separation-wav-filesystem
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_separation_wav_output.py
+            StemFilesystemTests -v)
+    set_tests_properties(separation-wav-filesystem PROPERTIES
+        LABELS "unit;separation" SKIP_RETURN_CODE 77 TIMEOUT 90)
+
+    # These are real encoder/filesystem/decoder checks, independent of inference.
+    # Missing FFmpeg is an explicit CTest skip; qualification runs can set
+    # CRISPASR_REQUIRE_FFMPEG=1 to require the decoders instead.
+    add_test(NAME separation-wav-decoders
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_separation_wav_output.py
+            StemDecoderTests -v)
+    set_tests_properties(separation-wav-decoders PROPERTIES
+        LABELS "live;separation" SKIP_RETURN_CODE 77 TIMEOUT 180)
+endif()
+
 if (Python3_Interpreter_FOUND)
     add_test(NAME test-vibevoice-converter-task
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vibevoice_converter_task.py)
@@ -7328,6 +7348,16 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_retry_failures.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-cohere-v2-retry-failures PROPERTIES LABELS "unit;cohere_v2;issue-664;issue-668" TIMEOUT 120)
+    add_test(NAME test-cohere-v2-early-abort
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_early_abort.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-early-abort PROPERTIES LABELS "unit;cohere_v2" TIMEOUT 120)
+    add_test(NAME test-cohere-v2-early-abort-recovery
+        COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+            ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_early_abort_recovery.py
+        WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    set_tests_properties(test-cohere-v2-early-abort-recovery PROPERTIES LABELS "unit;cohere_v2" TIMEOUT 120)
     add_test(NAME test-cohere-v2-request-hotwords
         COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
             ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_cohere_v2_request_hotwords.py
