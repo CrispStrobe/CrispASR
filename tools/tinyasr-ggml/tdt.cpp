@@ -147,12 +147,21 @@ int main(int argc, char** argv) {
             require(expected.first && expected.second == static_cast<size_t>(ggml_nelements(stage)),
                     "missing logits in teacher-forced reference: " + name);
             const auto columns = stage->ne[0];
+            const bool token_logits = name.find("_token_logits") != std::string::npos;
             int matches = 0;
             for (int64_t row = 0; row < stage->ne[1]; ++row) {
                 const auto* actual = scores + row * columns;
                 const auto* prior = expected.first + row * columns;
                 const auto best = std::max_element(actual, actual + columns) - actual;
-                matches += best == std::max_element(prior, prior + columns) - prior;
+                const auto expected_best = std::max_element(prior, prior + columns) - prior;
+                if (best == expected_best) {
+                    ++matches;
+                } else {
+                    const auto id = [&](size_t i) { return token_logits ? ids.at(i) : static_cast<int32_t>(i); };
+                    std::printf("mismatch %s %lld %d %d reference_gap=%.8g native_gap=%.8g\n", name.c_str(),
+                                static_cast<long long>(row), id(expected_best), id(best),
+                                prior[expected_best] - prior[best], actual[best] - actual[expected_best]);
+                }
             }
             std::printf("argmax %s %d/%lld\n", name.c_str(), matches, static_cast<long long>(stage->ne[1]));
         }
