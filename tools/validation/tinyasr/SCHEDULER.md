@@ -11,7 +11,8 @@ Follow the [CPU benchmark setup](BENCHMARK.md#reproduce) for the pinned
 TinyASR source, Rust compiler flags, converted weights, two packed
 references and CMake targets. Keep the two original reference archives.
 The third run writes a fresh packed Rust trace and requires a new output
-path for it. Run from the repository root with `TINYASR_SOURCE` and
+path for it. If you have the archived 15-second reference, omit `--tzf`
+to verify and reuse its exact digest. Run from the repository root with `TINYASR_SOURCE` and
 `RUSTFLAGS` set as in the setup.
 
 ```sh
@@ -42,7 +43,8 @@ recording exceeds the probe's 750-row input limit.
 Each clip starts one warm-up pair and then four measured pairs in
 alternating order. Each arm uses a fresh process pinned to the same two
 logical CPUs. Both use `--depthwise=ssm --benchmark --verify-repeats`.
-The scheduler adds `--allocator=sched`.
+Both pin `--attention=materialized` and explicitly select
+`--allocator=arena` or `--allocator=sched`.
 
 - Model loading and graph construction have separate timers. Input
   assignment precedes each compute interval. After each of four executions

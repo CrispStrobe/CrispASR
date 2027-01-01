@@ -1,15 +1,20 @@
 #pragma once
 
-#include "ggml.h"
+#include "core/cpu_depthwise_conv1d.h"
 
 namespace core_tinyasr {
 
-enum class DepthwiseKernel { taps, ssm };
+enum class DepthwiseKernel { taps, ssm, cpu };
 
-// Valid cross-correlation with input [channels, padded frames] and weights
-// [taps, channels]. Padding and edge scaling belong to the caller.
-inline ggml_tensor* depthwise_valid(ggml_context* graph, ggml_tensor* input, ggml_tensor* weights, ggml_tensor* bias,
-                                    DepthwiseKernel kernel) {
+// Cross-correlation with input [channels, frames] and weights [taps, channels].
+// The caller supplies left and right zero padding and handles any edge scaling.
+inline ggml_tensor* depthwise_conv(ggml_context* graph, ggml_tensor* input, ggml_tensor* weights, ggml_tensor* bias,
+                                   int left, int right, DepthwiseKernel kernel) {
+    if (kernel == DepthwiseKernel::cpu) {
+        auto* output = core_cpu_depthwise::conv1d(graph, input, weights, left, right);
+        return bias ? ggml_add(graph, output, bias) : output;
+    }
+    input = ggml_pad_ext(graph, input, 0, 0, left, right, 0, 0, 0, 0);
     const auto channels = input->ne[0];
     const auto padded_frames = input->ne[1];
     const auto count = weights->ne[0];

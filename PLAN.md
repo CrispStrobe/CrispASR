@@ -1,15 +1,3 @@
-### Haas boundary recovery — #818 (feature branch, 2026-12-30)
-
-- [x] Preserve #605: opt-in recovery, confidence/seam guards, quiet-point chunks and no implicit VAD.
-- [x] Share changed-boundary recovery in the Haas orchestrator; at most six source windows / twelve extra decodes per call.
-- [x] Use lexical token coverage consistently for gap discovery and candidate admission, including delayed punctuation and byte fallback.
-- [x] Native CPU evaluation: A and cut_940 recover with F16/Q8_0; B and cut_960 retain their text. Final Q8_0 longform gains 35 time-constrained reference characters with zero lost matches or original lexical tokens.
-- [x] #605, three preselected FLEURS recordings, silence and noise gain no extra text. Model-free checks: 48 sanitizer checks, 22 gap-fill cases / 141 assertions, 11 metadata/binding checks.
-- [ ] C remains incomplete; the second reported longform interval is unrecovered. Human review of additions and Windows/CUDA qualification remain open.
-- [x] Completed 60 Linux CPU requests across CLI, HTTP and unified Session on F16 and Q8_0. All 20 comparisons agree after removing whitespace. CLI and HTTP lexical token times agree throughout.
-- [x] New code uses MIT; private fixtures are not redistributed; hosted CI unchanged.
-- [Evidence and qualification limits](docs/validation/issue818-haas-recovery.md). Feature branch push approved. Issue reply and merge remain pending.
-
 ### TinyASR encoder depthwise optimization (2027-01-01)
 
 - Compare the existing per-tap graphs with the fused depthwise operation used
@@ -19,9 +7,8 @@
   API on identical audio and decoding settings.
 - Kaggle CPU v9 passed all encoder comparisons and the two provider timing
   pairs of arms. Fused convolution reduced peak RSS by 34% English and 16%
-  Korean. The per-tap path stays the diagnostic default. Next qualify longer
-  inputs, then test allocation reuse or Zapformer attention against the same
-  intermediate gates.
+  Korean. Versions 10–12 continued with allocation reuse, larger inputs and
+  Zapformer attention checks.
   [Measurements](docs/validation/tinyasr-performance.md)
 
 ### TinyASR CPU encoder lifetime allocation (2027-01-01)
@@ -34,7 +21,6 @@
   process peak RSS, graph storage, build time and cold and warm execution.
 - Kaggle CPU version 10 passed all 2,240 stage checks on the two frozen clips
   and the 15-second prefix. Peak RSS fell by 71%, 41% and 77%, respectively.
-  The scheduler is available as an opt-in encoder diagnostic.
   [Measurements](tools/validation/tinyasr/SCHEDULER.md)
 
 ### TinyASR Zapformer flash attention diagnostic (2027-01-01)
@@ -46,6 +32,30 @@
   speedup was 1.044× with unchanged peak RSS at the measured scale. Keep the
   flash path opt-in for the scheduled CPU encoder.
   [Measurements](tools/validation/tinyasr/ATTENTION.md)
+
+### TinyASR CPU probe defaults and fused attention softmax (2027-01-01)
+
+- Select the validated SSM and CPU scheduler arms in the diagnostic by default.
+  Keep explicit tap and arena controls for reproducible paired comparisons.
+- Check the default entry point on the two frozen clips and the 15-second
+  English trace. Compare F32 additive-bias softmax with the materialized
+  add and softmax on the same fixtures.
+- Kaggle CPU version 12 passed all 2,416 checks, including the unflagged
+  command and explicit controls. SSM and the CPU scheduler are the default.
+  Fused softmax matched quality and showed no consistent resource benefit,
+  so materialized attention remains selected.
+  [Measurements](tools/validation/tinyasr/DEFAULTS.md)
+
+### TinyASR channel-major CPU depthwise convolution (2027-01-01)
+
+- Compare the default SSM kernel against the existing Conformer CPU kernel on
+  the same scheduled graphs. The candidate uses channel-major activations
+  and performs zero-padding inside the kernel. Check the same three frozen
+  encoder traces and report the selected CPU implementation.
+- Kaggle CPU version 13 passed all 2,240 checks on the AVX2/FMA worker.
+  The candidate won 11 of 12 warm pairs and changed peak RSS by less than
+  0.1%. Keep SSM as the default and expose the measured CPU alternative.
+  [Measurements](tools/validation/tinyasr/CPU_DEPTHWISE.md)
 
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
@@ -103,6 +113,18 @@
 - The January 1 merge review preserves main's MarbleNet probability dispatcher
   and streaming startup fallback. The reconciled source passed 49 UBSan methods,
   19 adjacent Session methods, and both dispatcher translation-unit syntax checks.
+
+### Haas boundary recovery — #818 (feature branch, 2026-12-30)
+
+- [x] Preserve #605: opt-in recovery, confidence/seam guards, quiet-point chunks and no implicit VAD.
+- [x] Share changed-boundary recovery in the Haas orchestrator; at most six source windows / twelve extra decodes per call.
+- [x] Use lexical token coverage consistently for gap discovery and candidate admission, including delayed punctuation and byte fallback.
+- [x] Native CPU evaluation: A and cut_940 recover with F16/Q8_0; B and cut_960 retain their text. Final Q8_0 longform gains 35 time-constrained reference characters with zero lost matches or original lexical tokens.
+- [x] #605, three preselected FLEURS recordings, silence and noise gain no extra text. Model-free checks: 48 sanitizer checks, 22 gap-fill cases / 141 assertions, 11 metadata/binding checks.
+- [ ] C remains incomplete; the second reported longform interval is unrecovered. Human review of additions and Windows/CUDA qualification remain open.
+- [x] Completed 60 Linux CPU requests across CLI, HTTP and unified Session on F16 and Q8_0. All 20 comparisons agree after removing whitespace. CLI and HTTP lexical token times agree throughout.
+- [x] New code uses MIT; private fixtures are not redistributed; hosted CI unchanged.
+- [Evidence and qualification limits](docs/validation/issue818-haas-recovery.md). Feature branch push approved. Issue reply and merge remain pending.
 
 ### TinyASR CPU backend (2027-01-01)
 

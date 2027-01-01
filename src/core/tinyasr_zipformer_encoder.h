@@ -44,7 +44,8 @@ inline ggml_tensor* zipformer_downsample(ggml_context* graph, ggml_tensor* x, gg
 inline ZipformerEncoder build_zipformer_encoder(ggml_context* graph, ggml_tensor* input, const FindWeight& find,
                                                 const std::vector<ZipformerStackShape>& stacks,
                                                 const std::function<ggml_tensor*(int64_t, int)>& position_basis,
-                                                DepthwiseKernel depthwise = DepthwiseKernel::taps) {
+                                                DepthwiseKernel depthwise = DepthwiseKernel::taps,
+                                                bool fused_softmax = false) {
     if (stacks.empty() || !input || input->type != GGML_TYPE_F32 || input->ne[0] != stacks.front().layer.width ||
         input->ne[1] < 1 || input->ne[1] > zipformer_max_diagnostic_frames || input->ne[2] != 1 || input->ne[3] != 1 ||
         !ggml_is_contiguous(input))
@@ -72,7 +73,7 @@ inline ZipformerEncoder build_zipformer_encoder(ggml_context* graph, ggml_tensor
         auto* pe = position_basis(x->ne[1], stack.layer.position_width);
         for (int l = 0; l < stack.layers; ++l) {
             const auto prefix = key + ".l." + std::to_string(l) + ".";
-            x = build_zipformer_layer(graph, x, pe, find, prefix, stack.layer, depthwise).output;
+            x = build_zipformer_layer(graph, x, pe, find, prefix, stack.layer, depthwise, fused_softmax).output;
             encoder.layers.push_back(x);
         }
         if (ds != 1) {

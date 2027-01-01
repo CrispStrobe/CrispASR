@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/tinyasr_frontend.h"
+#include "core/tinyasr_attention.h"
 #include "core/tinyasr_depthwise.h"
 
 #include <algorithm>
@@ -57,7 +58,8 @@ struct ZipformerLayerShape {
 inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* input, ggml_tensor* pe,
                                              const FindWeight& find, const std::string& prefix,
                                              const ZipformerLayerShape& shape,
-                                             DepthwiseKernel depthwise = DepthwiseKernel::taps) {
+                                             DepthwiseKernel depthwise = DepthwiseKernel::taps,
+                                             bool fused_softmax = false) {
     const auto [width, heads, query, position, value, kernel, position_width] = shape;
     if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
         position > 1024 || value < 1 || value > 1024 || kernel < 1 || kernel > 255 || kernel % 2 == 0 ||
@@ -114,7 +116,7 @@ inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* i
     // At query i, key j uses relative position frames - 1 - i + j.
     auto* aligned = ggml_view_3d(graph, rel_scores, frames, frames, heads, rel_scores->nb[1] - rel_scores->nb[0],
                                  rel_scores->nb[2], (frames - 1) * rel_scores->nb[0]);
-    auto* attention = ggml_soft_max(graph, ggml_add(graph, ggml_mul_mat(graph, k, q), ggml_cont(graph, aligned)));
+    auto* attention = relative_softmax(graph, k, q, aligned, fused_softmax);
 
     const auto self_attention = [&](ggml_tensor* x, const std::string& name) {
         auto* v = linear(x, name + ".in_proj", heads * value);
@@ -135,9 +137,8 @@ inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* i
                 ggml_nelements(w) != count * width ||
                 !((w->ne[1] == width && w->ne[2] == 1) || (w->ne[1] == 1 && w->ne[2] == width)) || w->ne[3] != 1)
                 throw std::invalid_argument("invalid TinyASR depthwise kernel " + key);
-            auto* padded = ggml_pad_ext(graph, gated, 0, 0, pad, right, 0, 0, 0, 0);
             auto* bias = weight(key + ".bias", {width, 1, 1, 1});
-            return depthwise_valid(graph, padded, ggml_reshape_2d(graph, w, count, width), bias, depthwise);
+            return depthwise_conv(graph, gated, ggml_reshape_2d(graph, w, count, width), bias, pad, right, depthwise);
         };
         auto* causal = convolve("causal_conv", pad + 1, 0);
         auto* chunk = convolve("chunkwise_conv", kernel, pad);

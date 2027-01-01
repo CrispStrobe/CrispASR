@@ -61,6 +61,10 @@ done
 
 ## Interpretation
 
+The encoder runner pins `--allocator=arena --attention=materialized` on
+both arms and selects `--depthwise=taps` or `--depthwise=ssm` explicitly.
+This preserves the original CPU comparison when the defaults change.
+
 Both experiments use two threads on a fixed pair of logical CPUs and
 alternate the order in adjacent pairs. Pair −1 warms each arm and is
 excluded from timing summaries.

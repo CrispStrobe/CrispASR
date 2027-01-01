@@ -36,9 +36,9 @@ model, audio, thread count and beam width. Require identical transcripts,
 ordered words and centisecond timings.
 
 The native ggml encoder experiment starts from the same frozen inputs as the
-existing Zipformer and Zapformer comparisons. `--depthwise=ssm` selects the
-depthwise operation already used by xASR. The baseline uses the original
-per-tap arithmetic. `--benchmark` reports model load and graph construction,
+existing Zipformer and Zapformer comparisons. The diagnostic defaults to the
+SSM depthwise operation used by xASR and a single CPU backend scheduler.
+Explicit `--depthwise=taps --allocator=arena` selects the former path. `--benchmark` reports model load and graph construction,
 then executes the same graph four times with one work plan. The first compute
 is a cold sample and the other three are hot samples. The probe still compares
 all encoder layers and final output against the packed Rust references.
@@ -67,9 +67,8 @@ cosine floor, across 16 English and 24 Korean checkpoints per process.
 
 Used graph-arena bytes fell 41% on English and 31% on Korean, and peak RSS
 fell 34% and 16%. First compute fell 17% and 10%. The median of paired warm speed ratios was
-1.015× and 1.006×. Keep the existing per-tap diagnostic default and use the SSM
-arm to measure memory savings on longer input. The released adapter uses the
-upstream provider and is independent of this encoder graph.
+1.015× and 1.006×. The released adapter uses the upstream provider and is
+independent of this encoder graph.
 
 The file probe used one cold and eight measured pairs per clip, two threads,
 beam four and the same pinned upstream INT4 library and VAD. Both paths
@@ -97,8 +96,7 @@ All 2,240 stage checks passed across 120 executions, with identical printed
 metrics per fixture. Peak measured RSS fell 71% on the 11-second English clip,
 41% on the 3.255-second Korean clip and 77% on a new 15-second English speech
 prefix. On the prefix, first compute fell from 1,529.93 to 1,067.72 ms, and
-paired warm speedup was 1.041×. The scheduler is available as an opt-in CPU
-encoder diagnostic.
+paired warm speedup was 1.041×.
 [Results and reproduction](../../tools/validation/tinyasr/SCHEDULER.md)
 
 ### Zapformer flash attention
@@ -110,6 +108,33 @@ head. Both arms passed all 960 checks, and each arm's printed metrics agreed
 across executions. Paired warm speedup was 1.044×, with similar peak RSS and
 first compute. The flash arm remains opt-in.
 [Results and reproduction](../../tools/validation/tinyasr/ATTENTION.md)
+
+### Default selection and fused relative softmax
+
+Kaggle CPU version 12 verified the unflagged SSM and scheduler defaults
+against their explicit settings and the retained stage metrics on all three
+clips. The explicit per-tap arena and Korean flash overrides reproduced
+their earlier stage metrics.
+
+The F32 fused relative softmax candidate removed one graph node per layer
+and produced the same printed metrics. All 2,416 stage checks passed.
+The four paired warm timing ratios for each fixture crossed 1.0, and peak
+RSS was essentially unchanged. Materialized attention remains the default.
+[Results and reproduction](../../tools/validation/tinyasr/DEFAULTS.md)
+
+### Channel-major SIMD depthwise convolution
+
+Kaggle CPU version 13 compared the default SSM kernel with the shared
+Conformer CPU kernel using its AVX2/FMA implementation. The candidate kept
+the activation layout and applied zero-padding in the kernel. All 2,240
+stage checks passed and minimum cosines matched at printed precision.
+
+Warm speed ratios were 1.045× for English, 1.014× for Korean and 1.037×
+for the 15-second prefix. Peak RSS changed by less than 0.1%. The
+English timing range included a slower pair and its first compute was
+slightly slower. The CPU kernel is opt-in. The SSM default has coverage
+across the existing diagnostic paths.
+[Results and reproduction](../../tools/validation/tinyasr/CPU_DEPTHWISE.md)
 
 ## Reusable runtime optimizations
 

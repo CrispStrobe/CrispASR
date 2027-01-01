@@ -21,7 +21,7 @@ inline ZapformerEncoder build_zapformer_encoder(ggml_context* graph, ggml_tensor
                                                 const std::vector<ZapformerStackShape>& stacks, int out_ds,
                                                 const std::function<ggml_tensor*(int64_t)>& position_basis,
                                                 DepthwiseKernel depthwise = DepthwiseKernel::taps,
-                                                ZapformerAttention attention = ZapformerAttention::materialized) {
+                                                AttentionKernel attention = AttentionKernel::materialized) {
     if (stacks.empty() || !input || input->type != GGML_TYPE_F32 || input->ne[0] != stacks.front().layer.width ||
         input->ne[1] < 1 || input->ne[1] > 750 || input->ne[2] != 1 || input->ne[3] != 1 ||
         !ggml_is_contiguous(input) || out_ds < 1 || out_ds > 16)
