@@ -120,6 +120,18 @@
   sentence parity against the reference tokenizer for arbitrary texts; larger
   ASR-roundtrip sweep on Kaggle/Colab if desired.
 
+### Whisper full JSON token boundaries — #829 (2026-12-31, Codex)
+
+- The legacy Whisper `-ojf` writer now shares the #475 UTF-8 carry logic.
+  The reported split of 串 passes the model-free JSON tests. Token IDs and
+  timings remain on their original entries. No inference run.
+- The model-free legacy fixture invokes the production writer with token IDs
+  940 and 110 and checks strict UTF-8/JSON decoding, the reconstructed Japanese
+  text, and original token timing and scores. The pre-fix writer at `a2deee449`
+  fails both fixture methods with `UnicodeDecodeError`. Both methods pass on
+  the repaired writer. All four entries pass in the focused CTest project,
+  including the three existing Catch2 cases (20 assertions).
+
 ### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
 
 - Source `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`; [request and reported comparison](https://github.com/CrispStrobe/CrispASR/issues/813).

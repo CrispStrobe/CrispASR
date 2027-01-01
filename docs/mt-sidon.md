@@ -31,6 +31,14 @@ curl -F file=@meeting.wav -F speakers=2 http://localhost:8080/v1/audio/separatio
   recording by one shared gain so, summed, they have the raw input mixture's
   RMS level (upstream Sidon PR #26). Relative speaker balance is preserved;
   the default leaves the model's output level unchanged.
+- `--mtsidon-no-refresh-cache` (alias `--no-refresh-cache`, env
+  `CRISPASR_MTSIDON_REFRESH_CACHE=0`) restores the previous speaker-cache
+  ranking for long recordings. The default follows upstream Sidon PR #27:
+  once an already-compressed cache is full, clear recent speech gets extra
+  ranking weight and strong older examples are retained for active channels.
+- Long recordings use the speaker-cache ranking once the cache is compressed;
+  recordings handled in one pass are unchanged. The 30 s restoration windows
+  are also unchanged.
 - The diarizer GGUF is taken from `--diarize-model`, else from the model's
   folder, else downloaded once.
 - The Session API (`separate()` in the bindings) takes 24 kHz audio, returns the

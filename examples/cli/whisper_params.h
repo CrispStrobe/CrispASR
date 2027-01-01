@@ -146,6 +146,9 @@ struct whisper_params {
     // MT-Sidon only: scale restored tracks together so they sum to the raw
     // input mixture's RMS level (upstream Sidon PR #26).
     bool mtsidon_match_input_level = false;
+    // MT-Sidon only: long recordings use the refreshed speaker-cache ranking
+    // (upstream Sidon PR #27); false restores the previous selection rule.
+    bool mtsidon_refresh_cache = true;
 
     // Turn-taking (#764). --turns prints when a voice agent should answer or
     // stop, from the user's (left) and the agent's (right) channel. Runs the
