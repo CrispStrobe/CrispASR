@@ -1,9 +1,10 @@
 ### TinyASR full Zapformer encoder (2027-01-01)
 
-- Run the 23-layer Korean encoder graph from the frozen language-conditioned
-  input. Compare each layer and final encoder output against pinned Rust.
-- Compare the combined three-kernel F16 arm while retaining the first Korean
-  subsampling kernel in F32, using the existing frontend trace and control.
+- Kaggle CPU version 6 passed all 24 packed Rust comparisons from the
+  frozen language-conditioned input. Final minimum cosine was 0.99927878.
+- The same run passed the combined F16 arm with the first convolution kept
+  in F32. Minimum frontend cosine was 0.99968189.
+  [Per-stage evidence](tools/tinyasr-ggml/cpu-zapformer-encoder-20270101.json)
 
 ### TinyASR full Zipformer encoder (2027-01-01)
 

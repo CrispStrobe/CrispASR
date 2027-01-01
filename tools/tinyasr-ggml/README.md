@@ -158,8 +158,15 @@ isolated the four kernels one at a time with the same input and F32 reference.
 Rounding `encoder_embed.conv.0.weight` alone dropped downstream `conv2`
 minimum cosine to 0.99878293. Retain the first kernel in F32. The `conv1`,
 `conv2` and ConvNeXt depthwise arms reached minimum cosine 0.99991268,
-0.99987543 and 0.99999338, respectively. Their combined precision policy
-requires a separate check. [Individual results](cpu-zapformer-20270101.json)
+0.99987543 and 0.99999338, respectively.
+[Individual results](cpu-zapformer-20270101.json)
+
+Version 6 rounded those three kernels together with `conv0` still in F32.
+The seven stages passed the same 0.999 minimum cosine gate. The lowest value
+was 0.99968189 at `conv2`, and the encoder-input cosine printed as 1.0.
+This qualifies F16 weight rounding for those three kernels on the frozen
+Korean clip. Keep `encoder_embed.conv.0.weight` in F32 for that recipe.
+[Joint precision check](cpu-zapformer-encoder-20270101.json)
 
 The first-layer Rust precision comparison independently held each input
 byte-identical. Packed versus F32-layer output minimum cosine was 0.99992630
@@ -285,3 +292,11 @@ build/tinyasr-graph/tinyasr-zapformer-encoder-diff ko.gguf ko-packed-ref.gguf
 Use the full converter output with a reference from the same pack.
 The hosted CPU probe compares all 23 layer outputs and the final encoder
 output. The graphs for the predictor and search are separate.
+
+Kaggle CPU version 6 built the graph at
+`4c1e05adf490058d98b3b01131a4f2535933dda8`. All 24 packed comparisons were
+finite and shape-matched with minimum cosine above 0.999. The lowest
+minimum cosine was 0.99910283 at layer 22, where maximum absolute error
+was 0.2061913. The final `[512,80]` output reached 0.99927878 minimum
+cosine, 0.011247858 maximum absolute error and a 1.0000432 norm ratio.
+The conditional F32 control remained unrun. [Per-stage receipt](cpu-zapformer-encoder-20270101.json)
