@@ -3099,8 +3099,8 @@ int main(int argc, char** argv) {
     // `--text` through a translation LLM (--translate-model hy-mt2 / hy-mt3 /
     // index-translate / plamo-3-translate, or --translate-backend llm): no
     // recogniser model, so route before any ASR backend detection.
-    if (!params.text_input.empty() && (crispasr_translate_llm::is_registry_name(params.translate_model) ||
-                                       params.translate_backend == "llm" || params.translate_backend == "chat")) {
+    if (!params.text_input.empty() &&
+        crispasr_translate_llm::is_standalone_text_model(params.translate_model, params.translate_backend)) {
         return crispasr_run_backend(params);
     }
 

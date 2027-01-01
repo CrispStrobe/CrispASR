@@ -7,6 +7,7 @@
 // renders minus the leading <|plamo:bos|> the runtime adds.
 
 #include "crispasr_plamo_translate.h"
+#include "crispasr_translate_llm.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -14,6 +15,17 @@
 #include <string>
 
 using namespace crispasr_plamo;
+
+TEST_CASE("plamo text: local model path selects the standalone LLM", "[unit][plamo]") {
+    using crispasr_translate_llm::is_standalone_text_model;
+    REQUIRE(is_standalone_text_model("/models/plamo-3-translate-2b-Q4_K_M.gguf", ""));
+    REQUIRE(is_standalone_text_model(R"(C:\Models\PLaMo-3-Translate-2B-Q4_K_M.gguf)", ""));
+    REQUIRE(is_standalone_text_model("plamo-3-translate", ""));
+    REQUIRE(is_standalone_text_model("auto", "llm"));
+    REQUIRE_FALSE(is_standalone_text_model("/models/plamo/other.gguf", ""));
+    REQUIRE_FALSE(is_standalone_text_model("plamo-3-translate-2b-Q4_K_M.gguf", "marian"));
+    REQUIRE_FALSE(is_standalone_text_model("auto", ""));
+}
 
 TEST_CASE("plamo prompt: model card example, no source language", "[unit][plamo]") {
     const std::string expected = "<|plamo:tag|>dataset<|plamo:msg|>translation"

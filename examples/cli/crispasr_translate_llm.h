@@ -200,6 +200,18 @@ inline std::string preset_for_model(const std::string& model) {
                                                               : "hy-mt2";
 }
 
+// A local PLaMo GGUF is a standalone translator even without an explicit
+// LLM backend. Use the basename so a folder name cannot change the route.
+inline bool is_standalone_text_model(const std::string& model, const std::string& backend) {
+    if (is_registry_name(model) || backend == "llm" || backend == "chat")
+        return true;
+    if (!backend.empty())
+        return false;
+    const auto slash = model.find_last_of("/\\");
+    const auto name = model.substr(slash == std::string::npos ? 0 : slash + 1);
+    return preset_for_model(name) == "plamo";
+}
+
 // The user message for `preset` ("hy-mt2", "hy-mt3", "index-translate", or a
 // template with {src} {tgt} {text}, "\\n" = newline), languages filled in and
 // {text} left for the caller.
