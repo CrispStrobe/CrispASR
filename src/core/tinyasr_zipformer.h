@@ -21,10 +21,9 @@ struct ZipformerLayer0 {
 inline constexpr int zipformer_position_width = 48;
 inline constexpr int zipformer_max_diagnostic_frames = 750;
 
-inline std::vector<float> zipformer_relative_encoding(int64_t frames) {
-    if (frames < 1 || frames > zipformer_max_diagnostic_frames)
-        throw std::invalid_argument("invalid TinyASR relative encoding length");
-    constexpr int width = zipformer_position_width;
+inline std::vector<float> zipformer_relative_encoding(int64_t frames, int width = zipformer_position_width) {
+    if (frames < 1 || frames > zipformer_max_diagnostic_frames || width < 2 || width > 1024 || width % 2 != 0)
+        throw std::invalid_argument("invalid TinyASR relative encoding dimensions");
     const auto relative_frames = 2 * frames - 1;
     std::vector<float> basis(relative_frames * width);
     const float root = std::sqrt(static_cast<float>(width));
@@ -42,28 +41,39 @@ inline std::vector<float> zipformer_relative_encoding(int64_t frames) {
     return basis;
 }
 
-// First full-context layer of the pinned en-ru-uk Zipformer. The input is
-// already language-conditioned. This graph has no streaming cache or mask.
-inline ZipformerLayer0 build_zipformer_layer0(ggml_context* graph, ggml_tensor* input, ggml_tensor* pe,
-                                              const FindWeight& find) {
-    constexpr int width = 192;
-    constexpr int heads = 4;
-    constexpr int query = 32;
-    constexpr int position = 4;
-    constexpr int hidden = 144;
-    constexpr int kernel = 31;
-    constexpr int pad = kernel / 2;
+struct ZipformerLayerShape {
+    int width;
+    int heads;
+    int query;
+    int position;
+    int value;
+    int kernel;
+    int position_width;
+};
+
+// Full-context graph for one layer. The caller supplies the relative basis
+// at the stack's resolution. No streaming cache or mask is used.
+inline ZipformerLayer0 build_zipformer_layer(ggml_context* graph, ggml_tensor* input, ggml_tensor* pe,
+                                             const FindWeight& find, const std::string& prefix,
+                                             const ZipformerLayerShape& shape) {
+    const auto [width, heads, query, position, value, kernel, position_width] = shape;
+    if (width < 4 || width > 4096 || heads < 1 || heads > 64 || query < 1 || query > 1024 || position < 1 ||
+        position > 1024 || value < 1 || value > 1024 || kernel < 1 || kernel > 255 || kernel % 2 == 0 ||
+        position_width < 2 || position_width > 1024 || position_width % 2 != 0)
+        throw std::invalid_argument("invalid TinyASR Zipformer layer geometry");
+    const int hidden = 3 * width / 4;
+    const int pad = kernel / 2;
     if (!input || input->type != GGML_TYPE_F32 || input->ne[0] != width || input->ne[1] < 1 ||
         input->ne[1] > zipformer_max_diagnostic_frames || input->ne[2] != 1 || input->ne[3] != 1 ||
         !ggml_is_contiguous(input))
         throw std::invalid_argument("invalid TinyASR Zipformer layer input");
     const auto frames = input->ne[1];
     const auto relative_frames = 2 * frames - 1;
-    if (!pe || pe->type != GGML_TYPE_F32 || pe->ne[0] != zipformer_position_width || pe->ne[1] != relative_frames ||
+    if (!pe || pe->type != GGML_TYPE_F32 || pe->ne[0] != position_width || pe->ne[1] != relative_frames ||
         pe->ne[2] != 1 || pe->ne[3] != 1 || !ggml_is_contiguous(pe))
         throw std::invalid_argument("invalid TinyASR relative positional encoding");
-    const auto weight = [&](const std::string& name, std::array<int64_t, 4> shape) {
-        return frontend_weight(find, "enc.0.l.0." + name, shape);
+    const auto weight = [&](const std::string& name, std::array<int64_t, 4> dimensions) {
+        return frontend_weight(find, prefix + name, dimensions);
     };
     const auto linear = [&](ggml_tensor* x, const std::string& name, int64_t outputs, bool bias = true) {
         auto* y = ggml_mul_mat(graph, weight(name + ".weight", {x->ne[0], outputs, 1, 1}), x);
@@ -82,7 +92,7 @@ inline ZipformerLayer0 build_zipformer_layer0(ggml_context* graph, ggml_tensor* 
     };
     const auto feed_forward = [&](ggml_tensor* x, const std::string& name) {
         const auto key = name + ".in_proj";
-        auto* w = find("enc.0.l.0." + key + ".weight");
+        auto* w = find(prefix + key + ".weight");
         if (!w || w->ne[1] < 1 || w->ne[1] > 4 * width)
             throw std::invalid_argument("invalid TinyASR feed-forward width " + name);
         auto* y = swoosh(linear(x, key, w->ne[1]), 4.0f, 0.035f);
@@ -105,7 +115,6 @@ inline ZipformerLayer0 build_zipformer_layer0(ggml_context* graph, ggml_tensor* 
     auto* attention = ggml_soft_max(graph, ggml_add(graph, ggml_mul_mat(graph, k, q), ggml_cont(graph, aligned)));
 
     const auto self_attention = [&](ggml_tensor* x, const std::string& name) {
-        constexpr int value = 12;
         auto* v = linear(x, name + ".in_proj", heads * value);
         v = ggml_reshape_3d(graph, v, value, heads, frames);
         v = ggml_cont(graph, ggml_permute(graph, v, 1, 2, 0, 3));
@@ -119,7 +128,7 @@ inline ZipformerLayer0 build_zipformer_layer0(ggml_context* graph, ggml_tensor* 
             ggml_mul(graph, channels(projected, 0, width), ggml_sigmoid(graph, channels(projected, width, width)));
         const auto convolve = [&](const std::string& kind, int count, int right) {
             const auto key = name + ".dw." + kind;
-            auto* w = find("enc.0.l.0." + key + ".weight");
+            auto* w = find(prefix + key + ".weight");
             if (!w || w->type != GGML_TYPE_F32 || !ggml_is_contiguous(w) || w->ne[0] != count ||
                 ggml_nelements(w) != count * width ||
                 !((w->ne[1] == width && w->ne[2] == 1) || (w->ne[1] == 1 && w->ne[2] == width)) || w->ne[3] != 1)
@@ -172,6 +181,12 @@ inline ZipformerLayer0 build_zipformer_layer0(ggml_context* graph, ggml_tensor* 
     auto* norm = ggml_mul(graph, ggml_div(graph, ff3, rms), ggml_exp(graph, weight("norm.log_scale", {1, 1, 1, 1})));
     return {{input, pe, qkp, pos, attention, ff1, nonlin, sa1, conv1, ff2, mid, sa2, conv2, ff3},
             bypass(norm, "bypass")};
+}
+
+inline ZipformerLayer0 build_zipformer_layer0(ggml_context* graph, ggml_tensor* input, ggml_tensor* pe,
+                                              const FindWeight& find) {
+    return build_zipformer_layer(graph, input, pe, find, "enc.0.l.0.",
+                                 {192, 4, 32, 4, 12, 31, zipformer_position_width});
 }
 
 } // namespace core_tinyasr
