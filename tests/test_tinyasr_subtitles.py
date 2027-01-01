@@ -1,0 +1,80 @@
+"""Model-free checks for TinyASR's unsplit CLI subtitle validation."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/validation/tinyasr'))
+from surfaces import check_cli, check_subtitles
+
+
+class SubtitleChecks(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / 'speech'
+        self.segments = [
+            {'text': 'नमस्ते!', 'offsets': {'from': 120, 'to': 950}},
+            {'text': '', 'offsets': {'from': 950, 'to': 960}},
+            {'text': 'ایک\nدو', 'offsets': {'from': 3723040, 'to': 3725010}},
+        ]
+        self.srt = '1\n00:00:00,120 --> 00:00:00,950\nनमस्ते!\n\n2\n01:02:03,040 --> 01:02:05,010\nایک\nدو\n\n'
+        self.vtt = 'WEBVTT\n\n00:00:00.120 --> 00:00:00.950\nनमस्ते!\n\n01:02:03.040 --> 01:02:05.010\nایک\nدو\n\n'
+        self.path.with_suffix('.srt').write_text(self.srt, encoding='utf-8')
+        self.path.with_suffix('.vtt').write_text(self.vtt, encoding='utf-8')
+
+    def test_exact_unicode_and_timing(self):
+        self.assertEqual(check_subtitles(self.path, self.segments), 2)
+
+    def test_missing_export_cannot_reuse_old_file(self):
+        def export(args, **kwargs):
+            self.assertTrue({'-osrt', '-ovtt', '-ojf'}.issubset(args))
+            fresh = args[args.index('-of') + 1]
+            data = json.dumps({'transcription': self.segments})
+            fresh.with_suffix('.json').write_text(data, encoding='utf-8')
+            fresh.with_suffix('.srt').write_text(self.srt, encoding='utf-8')
+            if write_vtt:
+                fresh.with_suffix('.vtt').write_text(self.vtt, encoding='utf-8')
+
+        args = ('cli', 'model', self.path.with_suffix('.wav'), 'hi', 'नमस्ते!  ایک\nدو')
+        with patch('surfaces.subprocess.run', side_effect=export):
+            write_vtt = True
+            self.assertEqual(check_cli(*args), 2)
+            write_vtt = False
+            with self.assertRaisesRegex(FileNotFoundError, 'tinyasr-cli-out.vtt'):
+                check_cli(*args)
+
+    def test_bad_json_offsets(self):
+        for start, end in [(-10, 950), (120, 110), (121, 950)]:
+            with self.subTest(start=start, end=end):
+                self.segments[0]['offsets'] = {'from': start, 'to': end}
+                with self.assertRaisesRegex(ValueError, 'Invalid CLI offsets'):
+                    check_subtitles(self.path, self.segments)
+
+    def test_text_or_time_changed(self):
+        for ext, original in [('.srt', self.srt), ('.vtt', self.vtt)]:
+            for old, new in [('नमस्ते!', 'नमस्ते'), ('120', '130'), ('010', '020')]:
+                with self.subTest(ext=ext, old=old):
+                    self.path.with_suffix(ext).write_text(original.replace(old, new), encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, ext[1:]):
+                        check_subtitles(self.path, self.segments)
+            self.path.with_suffix(ext).write_text(original, encoding='utf-8')
+
+    def test_malformed_exports(self):
+        for ext, bad in [('.srt', self.srt.replace('2\n01:', '1\n01:')),
+                         ('.srt', self.srt.replace(',', '.')),
+                         ('.vtt', self.vtt.replace('WEBVTT\n\n', '')),
+                         ('.vtt', self.vtt.split('01:02:')[0]),
+                         ('.vtt', self.vtt + 'unexpected\n\n')]:
+            with self.subTest(ext=ext, bad=bad):
+                path = self.path.with_suffix(ext)
+                path.write_text(bad, encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, ext[1:]):
+                    check_subtitles(self.path, self.segments)
+                path.write_text(self.srt if ext == '.srt' else self.vtt, encoding='utf-8')
+
+
+if __name__ == '__main__':
+    unittest.main()
