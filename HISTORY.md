@@ -1,3 +1,10 @@
+## 2027-01-01 — Experimental Ancient Greek speech
+
+Added the opt-in CPU backend [mms-grc](examples/grc-voice/README.md),
+a local converter and regression probes. No voice data is bundled.
+Duration and waveform comparisons matched the reference closely. The modern
+Greek recognition round trip failed for both the reference and the port.
+
 ## 2026-12-31 — Tiny-Voca on Hugging Face and in the registry: the F16 is the default
 
 `cstr/tiny-voca-GGUF` (revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`,

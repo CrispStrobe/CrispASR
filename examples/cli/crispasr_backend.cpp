@@ -122,6 +122,9 @@ std::unique_ptr<CrispasrBackend> crispasr_make_fireredtts3_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_confucius4_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_parler_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_fastpitch_backend();
+#ifdef CRISPASR_HAVE_MMS_GRC
+std::unique_ptr<CrispasrBackend> crispasr_make_mms_grc_backend();
+#endif
 std::unique_ptr<CrispasrBackend> crispasr_make_tiny_voca_backend();
 // csm-tts (§135): sesame/csm-1b — Llama backbone + depth decoder + Mimi codec.
 std::unique_ptr<CrispasrBackend> crispasr_make_csm_tts_backend();
@@ -301,6 +304,10 @@ static std::unique_ptr<CrispasrBackend> make_backend(const std::string& requeste
         return crispasr_make_pokka_tts_backend();
     if (name == "fastpitch" || name == "fastpitch-tts" || name == "fastpitch_tts")
         return crispasr_make_fastpitch_backend();
+#ifdef CRISPASR_HAVE_MMS_GRC
+    if (name == "mms-grc")
+        return crispasr_make_mms_grc_backend();
+#endif
     if (name == "tiny-voca" || name == "tiny-voca-tts" || name == "tiny_voca" || name == "tinyvoca")
         return crispasr_make_tiny_voca_backend();
     if (name == "voxcpm2-tts" || name == "voxcpm2" || name == "voxcpm" || name == "voxcpm2_tts")
@@ -525,6 +532,9 @@ std::vector<std::string> crispasr_list_backends() {
         "pocket-tts-fr",
         "pokka-tts",
         "fastpitch",
+#ifdef CRISPASR_HAVE_MMS_GRC
+        "mms-grc",
+#endif
         "tiny-voca",
         "kokoro",
         "melotts",

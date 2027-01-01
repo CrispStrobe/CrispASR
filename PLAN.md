@@ -1,3 +1,7 @@
+### Ancient Greek speech (grc-clean-voice)
+
+- Validate Greek voice recognition round trips, shared API playback and long passages before promotion.
+
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
 - Verified that artifact 17970780710 at `bf925994` shipped an AVX-512 CPU DLL.

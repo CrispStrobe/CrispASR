@@ -332,6 +332,9 @@
 #include "fastpitch_tts.h"
 #define CA_HAVE_FASTPITCH 1
 #endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+#include "mms_grc.h"
+#endif
 #if __has_include("tiny_voca_tts.h")
 #include "tiny_voca_tts.h"
 #define CA_HAVE_TINY_VOCA 1
@@ -2577,6 +2580,9 @@ struct crispasr_session {
 #ifdef CA_HAVE_FASTPITCH
     fastpitch_tts_context* fastpitch_ctx = nullptr;
 #endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+    mms_grc_context* mms_grc_ctx = nullptr;
+#endif
 #ifdef CA_HAVE_TINY_VOCA
     tiny_voca_context* tiny_voca_ctx = nullptr;
 #endif
@@ -4455,6 +4461,16 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+    if (s->backend == "mms-grc") {
+        s->mms_grc_ctx = mms_grc_init_from_file(model_path);
+        if (!s->mms_grc_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 #ifdef CA_HAVE_TINY_VOCA
     if (s->backend == "tiny-voca" || s->backend == "tiny-voca-tts" || s->backend == "tiny_voca" ||
         s->backend == "tinyvoca") {
@@ -5247,6 +5263,10 @@ CA_EXPORT int crispasr_session_output_sample_rate(crispasr_session* s) {
     if (s->fastpitch_ctx)
         return fastpitch_tts_sample_rate(s->fastpitch_ctx);
 #endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+    if (s->mms_grc_ctx)
+        return MMS_GRC_SAMPLE_RATE;
+#endif
 #ifdef CA_HAVE_TINY_VOCA
     if (s->tiny_voca_ctx)
         return tiny_voca_sample_rate(s->tiny_voca_ctx);
@@ -5729,6 +5749,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_FASTPITCH
     list += ",fastpitch";
+#endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+    list += ",mms-grc";
 #endif
 #ifdef CA_HAVE_TINY_VOCA
     list += ",tiny-voca";
@@ -11914,6 +11937,10 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         return pcm;
     }
 #endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+    if (s->mms_grc_ctx)
+        return mms_grc_synthesize(s->mms_grc_ctx, text, out_n_samples);
+#endif
 #ifdef CA_HAVE_TINY_VOCA
     if (s->tiny_voca_ctx) {
         // Tiny-Voca emits 24 kHz mono float; noise is seeded (deterministic per seed).
@@ -14390,6 +14417,9 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
 #ifdef CA_HAVE_FASTPITCH
     if (s->fastpitch_ctx)
         fastpitch_tts_free(s->fastpitch_ctx);
+#endif
+#ifdef CRISPASR_HAVE_MMS_GRC
+    mms_grc_free(s->mms_grc_ctx);
 #endif
 #ifdef CA_HAVE_TINY_VOCA
     if (s->tiny_voca_ctx)
