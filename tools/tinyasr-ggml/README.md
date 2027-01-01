@@ -94,6 +94,10 @@ reference filterbank, biases, pointwise and projection weights fixed in
 that arm. It measures weight storage error without changing activation
 precision or qualifying the speed of F16 operators.
 
+For an individual kernel, use `--f16-kernel conv0`, `conv1`, `conv2` or
+`convnext`. Pair each run with the F32-weight control and the same F32
+reference filterbank.
+
 ## CPU measurements on 2027-01-01
 
 Kaggle CPU version 1 used Rust 1.98.1. The [machine-readable receipt](cpu-20270101.json)
