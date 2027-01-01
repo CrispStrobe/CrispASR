@@ -20,7 +20,7 @@ struct gguf_original::impl {
 gguf_original::gguf_original() = default;
 gguf_original::~gguf_original() = default;
 
-bool gguf_original::load(const char* path, int threads, std::string& error) {
+bool gguf_original::load(const char* path, int threads, std::string& error, bool allow_encoder_candidate) {
     data_.reset();
     error.clear();
     if (!path || !*path || threads <= 0) {
@@ -29,8 +29,8 @@ bool gguf_original::load(const char* path, int threads, std::string& error) {
     }
     try {
         auto model = std::make_unique<impl>();
-        if (!model->tokenizer.load(path, error) || !model->heads.load(path, threads, error) ||
-            !model->acoustic.load(path, threads, error))
+        if (!model->acoustic.load(path, threads, error, allow_encoder_candidate) ||
+            !model->tokenizer.load(path, error) || !model->heads.load(path, threads, error))
             return false;
         model->threads = threads;
         data_ = std::move(model);

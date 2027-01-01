@@ -15,6 +15,7 @@
 #include "gguf.h"
 #include "common.h"
 #include "common-ggml.h"
+#include "../../src/nemotron_fa_quantization.h"
 
 #include <algorithm>
 #include <cmath>
@@ -166,7 +167,8 @@ static size_t quantize_rows(ggml_type type, const float* src, uint8_t* dst, int6
     return sum;
 }
 
-static bool crispasr_model_quantize(const std::string& fname_inp, const std::string& fname_out, ggml_ftype ftype) {
+static bool crispasr_model_quantize(const std::string& fname_inp, const std::string& fname_out, ggml_ftype ftype,
+                                    bool requested_imatrix) {
     // Compare file identities, not path strings: symlinks and hardlinks can name
     // the input too. Reject before opening output with truncation.
     std::error_code path_error;
@@ -255,6 +257,50 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         int key = gguf_find_key(ctx_in, "general.architecture");
         if (key >= 0 && gguf_get_kv_type(ctx_in, key) == GGUF_TYPE_STRING)
             arch = gguf_get_val_str(ctx_in, key);
+    }
+    // The pinned Nemotron FA reference recipe is deliberately stricter than
+    // the generic rules: only the 128 encoder matrices change, no overrides
+    // or re-quantization, no unsupported row fallback or precision floors.
+    const bool is_nemotron_fa = arch == "nemotron-fa-reference";
+    if (is_nemotron_fa || arch == "nemotron-fa-hybrid-reference") {
+        using namespace nemotron_fa;
+        auto reject_reference = [&]() {
+            fprintf(stderr, "%s: expected pinned F32 Nemotron FA input, Q8_0 or Q4_K, and no overrides/imatrix\n",
+                    __func__);
+            gguf_free(ctx_out);
+            gguf_free(ctx_in);
+            ggml_free(ctx_in_ggml);
+            return false;
+        };
+        const int rev = gguf_find_key(ctx_in, "nemotron-fa-reference.source_revision");
+        if (!is_nemotron_fa || (qtype != GGML_TYPE_Q8_0 && qtype != GGML_TYPE_Q4_K) || !g_type_overrides.empty() ||
+            requested_imatrix || gguf_find_key(ctx_in, encoder_quantization_key) >= 0 || rev < 0 ||
+            gguf_get_kv_type(ctx_in, rev) != GGUF_TYPE_STRING ||
+            std::string(gguf_get_val_str(ctx_in, rev)) != "9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1")
+            return reject_reference();
+        int eligible = 0;
+        for (int64_t i = 0; i < gguf_get_n_tensors(ctx_in); ++i) {
+            const char* name = gguf_get_tensor_name(ctx_in, i);
+            auto* t = ggml_get_tensor(ctx_in_ggml, name);
+            const auto shape = encoder_quant_matrix(name);
+            ggml_type expected = GGML_TYPE_F32;
+            if (std::string_view(name) == "tokenizer.model_proto")
+                expected = GGML_TYPE_I8;
+            else if (std::string_view(name) == "adapter.upsample_factor")
+                expected = GGML_TYPE_I64;
+            if (!t || t->type != expected)
+                return reject_reference();
+            if (shape.in) {
+                if (ggml_n_dims(t) != 2 || t->ne[0] != shape.in || t->ne[1] != shape.out ||
+                    shape.in % ggml_blck_size(qtype) != 0)
+                    return reject_reference();
+                ++eligible;
+            }
+        }
+        if (eligible != encoder_quant_matrix_count)
+            return reject_reference();
+        gguf_set_val_str(ctx_out, encoder_quantization_key,
+                         qtype == GGML_TYPE_Q8_0 ? encoder_q8_recipe : encoder_q4_recipe);
     }
     const bool is_firered = (arch.find("firered") != std::string::npos);
     const bool is_nemotron_h_moe = (arch == "nemotron_h_moe");
@@ -1067,6 +1113,21 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
     for (int i = 0; i < n_tensors; i++) {
         const char* name = gguf_get_tensor_name(ctx_in, i);
         struct ggml_tensor* t = ggml_get_tensor(ctx_in_ggml, name);
+
+        if (is_nemotron_fa) {
+            const auto shape = nemotron_fa::encoder_quant_matrix(name);
+            target_types[i] = shape.in ? qtype : t->type;
+            if (shape.in) {
+                auto* t_out = ggml_new_tensor_2d(ctx_scratch, qtype, shape.in, shape.out);
+                ggml_set_name(t_out, name);
+                gguf_add_tensor(ctx_out, t_out);
+                ++n_type_changed;
+                ++n_quantized_output;
+            } else {
+                gguf_add_tensor(ctx_out, t);
+            }
+            continue;
+        }
 
         std::string sname(name);
         bool is_weight = (sname.find("weight") != std::string::npos) ||
@@ -1981,7 +2042,7 @@ int main(int argc, char** argv) {
         crispasr_load_imatrix(imatrix_path); // non-fatal: falls back to unweighted if empty
     }
 
-    if (!crispasr_model_quantize(fname_inp, fname_out, ftype)) {
+    if (!crispasr_model_quantize(fname_inp, fname_out, ftype, !imatrix_path.empty())) {
         fprintf(stderr, "failed to quantize model\n");
         return 1;
     }

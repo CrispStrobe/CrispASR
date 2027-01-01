@@ -616,6 +616,19 @@
   independent F32 expected-interval fixture gates and broad CI pending.
   [Integration notes](docs/validation/issue813-nemotron-hybrid-dispatch.md).
   No language-wrapper method, deployment, CUDA BF16 or quantization claim.
+- **NFA04 encoder-only quantization candidate claim (2027-01-01, Codex):**
+  implement auditable Q8_0 and Q4_K candidates for exactly the 128 encoder
+  attention/FFN matrices; retain frontend, pre-encode projection, adapter/CTC,
+  local heads, tokenizer and Hybrid companion at original types. Require a
+  pinned revision, explicit recipe metadata and strict runtime type/shape checks.
+  Compare English/Japanese PCM/text to the native F32 baseline, recording
+  boundary differences, path changes, elapsed time and size. No production,
+  ground-truth quality, CUDA, paid GPU or registry claim. Hosted qualification
+  remains mandatory before enabling a quantized candidate beyond opt-in tests.
+  Implementation includes a native quantizer recipe, strict internal acoustic
+  candidate opt-in, exact protected-byte audit and predeclared two-fixture
+  gates (Q8_0 MAE/max 10/40 ms; Q4_K 20/80 ms versus F32). Public F32 dispatch
+  remains unchanged. [Candidate design and gates](docs/validation/issue813-nemotron-encoder-quantization.md).
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
