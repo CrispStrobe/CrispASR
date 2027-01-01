@@ -266,6 +266,7 @@ struct mt_sidon_params mt_sidon_default_params(void) {
     p.diarizer_path = nullptr;
     p.batch_speakers = false;
     p.match_input_level = false;
+    p.refresh_cache = true;
     return p;
 }
 
@@ -291,6 +292,8 @@ struct mt_sidon_context* mt_sidon_init_from_file(const char* path, struct mt_sid
         ctx->params.batch_speakers = std::atoi(e) != 0;
     if (const char* e = std::getenv("CRISPASR_MTSIDON_MATCH_INPUT_LEVEL"); e && e[0])
         ctx->params.match_input_level = std::atoi(e) != 0;
+    if (const char* e = std::getenv("CRISPASR_MTSIDON_REFRESH_CACHE"); e && e[0])
+        ctx->params.refresh_cache = std::atoi(e) != 0;
     if (params.use_gpu)
         crispasr_set_gpu_device_pref(params.gpu_device);
 
@@ -299,6 +302,7 @@ struct mt_sidon_context* mt_sidon_init_from_file(const char* path, struct mt_sid
         dp.n_threads = params.n_threads;
     dp.use_gpu = params.use_gpu;
     dp.verbosity = params.verbosity > 1 ? 1 : 0;
+    dp.refresh_cache = ctx->params.refresh_cache;
     ctx->diar = nemotron3_diar_init_from_file(diarizer.c_str(), dp);
     if (!ctx->diar) {
         std::fprintf(stderr,
