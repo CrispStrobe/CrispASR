@@ -392,6 +392,16 @@
   confirmation 53027731365 and combined-tree run 53029509880 passed;
   all 13 broad CI jobs passed. Hybrid #834 merged as
   6aa4472d5561d8dcd24f9c7c5d1be98698bb2018 (2027-01-01).
+- **NFA04 explicit Hybrid F32 CPU diagnostic dispatch claim (2027-01-01, Codex):**
+  expose the already qualified two-GGUF native diagnostic only behind an
+  explicit align-only CLI option and an additive C ABI entry, with exact
+  Original/companion architectures, matching pinned bundle provenance,
+  shared explicit text and centisecond physical timing controls, and a
+  cache keyed by both paths/thread count. Reject missing/swapped/incompatible
+  bundles, conflicting modes, unsupported builds and invalid input
+  transactionally. Compare actual CLI/ABI to the pinned Python F32
+  diagnostic on both fixtures. Retain the single-bundle Original behavior;
+  no upstream CUDA BF16, quantization, registry or general ASR claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
