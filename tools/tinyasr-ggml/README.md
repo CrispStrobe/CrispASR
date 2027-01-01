@@ -317,3 +317,14 @@ build/tinyasr-graph/tinyasr-tdt-diff decoder-weights.gguf decoder-reference.gguf
 Run this with the packed reference for published-model arithmetic and the
 decoder-only F32 trace for native arithmetic. Use the same frozen weights
 and encoder frames in both runs. [Capture and model inputs](../../docs/validation/tinyasr-en-decoder-boundary.md)
+
+Kaggle CPU version 8 built source `dca30fd7b84b4049a9c18342d9ea1bdd1573a215`.
+All 55 stages in each precision arm were finite and shape-matched. Minimum
+cosine was 0.99992061 against packed Rust and printed as 1.0 against F32.
+The native graph agreed on 18/18 top token IDs and 18/18 top duration
+classes in each arm. The fixture chose blank in 15 of its 18 rows and
+global token ID 996 in the other three. Maximum absolute differences in
+the packed arm were 0.23617744 for token logits and 0.12020588 for
+duration logits. In the F32 arm they were 0.00039577484 and 0.00020599365.
+Streaming, duration-aware search and complete recognition remain separate
+validation boundaries. [Per-stage receipt](cpu-tdt-20270101.json)

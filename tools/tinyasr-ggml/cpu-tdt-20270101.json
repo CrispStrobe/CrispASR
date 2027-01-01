@@ -1,0 +1,1985 @@
+{
+  "date": "2027-01-01",
+  "scope": "English hybrid predictor and TDT joiner with fixed token histories and three frozen Rust encoder rows",
+  "runner": "Kaggle CPU version 8",
+  "script_sha256": "94537b6dc7f41ec07c7a0ffaf7513401218f3301c7fede03e08e22de7b41677b",
+  "receipt_sha256": "e54356b5a94ff027b4a3431c1a1b03be32b8561680365df1f5dfa49b3aab506a",
+  "revision": "dca30fd7b84b4049a9c18342d9ea1bdd1573a215",
+  "ggml_revision": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "surface_sha256": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+  "probe_binary_sha256": "af0e753539d8a8974c90971779b7c9c6adf7ffed483c989f29d1154e465bdacd",
+  "overlay_sha256": {
+    "tools/kaggle/kaggle_harness.py": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "examples/cli/crispasr_diff.cpp": "a188615b862cf661868ca7ccffd3ffb7cd03466fa76d06e599bda2972f09cf39",
+    "examples/cli/crispasr_diff.h": "6ed5307b613dad49bc89878f9404fb5e0035aa1082e11e9b9650daefc45cb023",
+    "src/core/gguf_loader.cpp": "90c69eaa128860ebc6b034fc7777e12a0442d4cee95336ec5605ee3196045ab7",
+    "src/core/gguf_loader.h": "3ce6503fb9da4c9b7556433a403a0636a8d85c82820ab20fe6ba9a1d5c91d914",
+    "src/core/gguf_file.h": "36e95db3ff71d74ae49cb19e4bcead5c1dd663c677b09361d071dc631086b75b",
+    "src/core/kaldi_fbank.cpp": "be94a6b7340abaf19311258223fd246cf520628f0516c6a012b74bb0a8ea819b",
+    "src/core/kaldi_fbank.h": "62f6f6aba73348146645028dd43d2dd1787c6afbd98dfa415891f27298502a09",
+    "src/core/wav_reader.h": "12759f10fc2de8dc74666e97e2d60961f265c8f22ba430fdf9f989b66158195b",
+    "src/core/tinyasr_frontend.h": "94e534c23beee13268c2d918c36b28bf59650b448dbb5bf0873f6c3d55cfac2f",
+    "src/core/tinyasr_tdt.h": "4136db9b449420bbb8c2fd9199307fb665439f0929a4438a03674089204ec79d",
+    "src/core/tinyasr_zapformer.h": "6327fad83b91e3ad93acd5bd96c0f040fb75ee27f90556729b6b8401b8ba1620",
+    "src/core/tinyasr_zapformer_encoder.h": "3e996a3b67e2da250fe2eea531c752d54553e93e828e58dbc7c0de72e9110973",
+    "src/core/tinyasr_zipformer.h": "5c2846cbe7d799c2a3c2f5274a872f32e7092414148b0493afb9745cbf4b3553",
+    "src/core/tinyasr_zipformer_encoder.h": "4813b2ad5e549e00d35beffc6e3877090d8213a40ff31d7ff6445dac47bedad7",
+    "tools/tinyasr-ggml/CMakeLists.txt": "d8e54e8a9f4c5ccb9d97bbee993f2889222148df3643fef40bdad550025ab0d3",
+    "tools/tinyasr-ggml/frontend.cpp": "caceea0717c5a830dbc4c39b81959c7a5a65a24044ca033f804ccf5d8a936eba",
+    "tools/tinyasr-ggml/tdt.cpp": "e379ae2abcc2e087feb1e074f85892cc996d36b24ba92ef75cc59607112b7de7",
+    "tools/tinyasr-ggml/zipformer-encoder.cpp": "065d1f175855ed2506964d70de34a6682c69a807cdf81a34a2dc1a1ed00da031",
+    "tools/tinyasr-ggml/zipformer-layer0.cpp": "16cc34433348b1ee89204626260c12d5409bf1518aaaaa4ecf6b64fbca5cec55"
+  },
+  "reference_run": {
+    "kaggle_cpu_version": 7,
+    "script_sha256": "3dfb74d1d6dca4ea68cf30768b5877561482cb111663da13b7107d32fc0941cc",
+    "receipt_sha256": "a97e9c0960ff86ed79e7c1a62eff98f80f00564191e899958bb63def31fa383d",
+    "revision": "49a5fac23f4e4a10781bdfc5739d117a2564c338",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "source_sha256": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+    "upstream_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "v1_inventory_sha256": "b151f190c28a2e49b8962ee5930c749e94161b872ba3a5c405e4223e07f965c8",
+    "encoder_sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+    "fixture_sha256": "38cef8d0c64c7565ddd8cace5f12e24da54565ce28255704485759c15ab7a0c4"
+  },
+  "model": {
+    "architecture": "tinyasr",
+    "language": "en",
+    "pack": "en-ru-uk",
+    "pack_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "compressed_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "tzf_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+    "subset_tensors": 16,
+    "subset_precision": "f32"
+  },
+  "inputs": {
+    "en-ru-uk-decoder-weights-f32.gguf": {
+      "sha256": "7b2ee33df5fa32a8ead2f8f47c4d739146b17467d8780176049596fabdbb4283",
+      "bytes": 24309280
+    },
+    "en-ru-uk-decoder-packed-ref.gguf": {
+      "sha256": "cd74ddd69f93f4f2c694ba8568109852cacc7e0e1f24f6a818d5a65c28d00b05",
+      "bytes": 245600
+    },
+    "en-ru-uk-decoder-f32-ref.gguf": {
+      "sha256": "0b77e3e53c818e0021eb1bf3508be3c76c34445359f3264c5d01c12d2208523b",
+      "bytes": 245568
+    }
+  },
+  "encoder_rows": [
+    0,
+    136,
+    272
+  ],
+  "forced_histories": {
+    "start": [],
+    "blank": [
+      0
+    ],
+    "emit1": [
+      32
+    ],
+    "emit2": [
+      32,
+      33
+    ],
+    "suffix_a": [
+      32,
+      33,
+      34
+    ],
+    "suffix_b": [
+      35,
+      33,
+      34
+    ]
+  },
+  "shared_inputs": {
+    "decoder_encoder_row_ids": {
+      "shape": [
+        3
+      ],
+      "sha256": "747352fa2dbabe4532bdcf4090d30fbaa6747d460b94c1b90b74a2f58b012ec7"
+    },
+    "decoder_encoder_input": {
+      "shape": [
+        3,
+        512
+      ],
+      "sha256": "14d4c628db300d0b029261f16dd7917692f4a849ddf65038184fc495b59ed0e7"
+    },
+    "decoder_allowed_ids": {
+      "shape": [
+        1056
+      ],
+      "sha256": "52301043bcb3d72dab11692242ffb77531f72139d9c6a04751e1902627ab343f"
+    },
+    "decoder_start_context": {
+      "shape": [
+        1,
+        2
+      ],
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+    },
+    "decoder_blank_context": {
+      "shape": [
+        1,
+        2
+      ],
+      "sha256": "af5570f5a1810b7af78caf4bc70a660f0df51e42baf91d4de5b2328de0e83dfc"
+    },
+    "decoder_emit1_context": {
+      "shape": [
+        1,
+        2
+      ],
+      "sha256": "21a36da5aaa0c63bdc8604397cb4aaafbf1916a3aae9b882b8971672281d6908"
+    },
+    "decoder_emit2_context": {
+      "shape": [
+        1,
+        2
+      ],
+      "sha256": "0ac53b57b9afb6d9adb07aef8d166e716683b3ec7db918444c6c9d4156401a58"
+    },
+    "decoder_suffix_a_context": {
+      "shape": [
+        1,
+        2
+      ],
+      "sha256": "df2e4cdb437ed210b51aebcf5b5ef1ffc0e6c920309eadaf441aae3fc7d95b69"
+    },
+    "decoder_suffix_b_context": {
+      "shape": [
+        1,
+        2
+      ],
+      "sha256": "df2e4cdb437ed210b51aebcf5b5ef1ffc0e6c920309eadaf441aae3fc7d95b69"
+    }
+  },
+  "cpu_threads": 2,
+  "ggml_arena_bytes": 134217728,
+  "comparison": "crispasr_diff::Ref::COS_FIRST_DIM",
+  "gate_cos_min": 0.999,
+  "worker_cgroup_limit_bytes": 32212254720,
+  "worker_cgroup_peak_bytes": 1795239936,
+  "max_child_rss_kib": 411732,
+  "commands": [
+    "cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_BLAS=OFF",
+    "cmake --build build/tinyasr-graph --target tinyasr-tdt-diff",
+    "build/tinyasr-graph/tinyasr-tdt-diff en-ru-uk-decoder-weights-f32.gguf en-ru-uk-decoder-packed-ref.gguf",
+    "build/tinyasr-graph/tinyasr-tdt-diff en-ru-uk-decoder-weights-f32.gguf en-ru-uk-decoder-f32-ref.gguf"
+  ],
+  "references": {
+    "packed": {
+      "exit_code": 0,
+      "raw_output_sha256": "65592b6471dbab5bcfda44525d9cfb2c2d2c513997634fa43821394522d58134",
+      "below_0_999": [],
+      "missing_stages": [],
+      "missing_argmax": [],
+      "argmax_totals": {
+        "token": {
+          "matches": 18,
+          "rows": 18
+        },
+        "duration": {
+          "matches": 18,
+          "rows": 18
+        }
+      },
+      "mismatches": [],
+      "argmax": {
+        "decoder_start_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            0,
+            0
+          ],
+          "native_top": [
+            0,
+            0,
+            0
+          ]
+        },
+        "decoder_start_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            4,
+            4,
+            1
+          ],
+          "native_top": [
+            4,
+            4,
+            1
+          ]
+        },
+        "decoder_blank_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            0,
+            0
+          ],
+          "native_top": [
+            0,
+            0,
+            0
+          ]
+        },
+        "decoder_blank_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            4,
+            4,
+            1
+          ],
+          "native_top": [
+            4,
+            4,
+            1
+          ]
+        },
+        "decoder_emit1_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            0,
+            0
+          ],
+          "native_top": [
+            0,
+            0,
+            0
+          ]
+        },
+        "decoder_emit1_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            4,
+            1
+          ],
+          "native_top": [
+            0,
+            4,
+            1
+          ]
+        },
+        "decoder_emit2_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            996,
+            0,
+            0
+          ],
+          "native_top": [
+            996,
+            0,
+            0
+          ]
+        },
+        "decoder_emit2_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            4,
+            1
+          ],
+          "native_top": [
+            0,
+            4,
+            1
+          ]
+        },
+        "decoder_suffix_a_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            996,
+            0,
+            0
+          ],
+          "native_top": [
+            996,
+            0,
+            0
+          ]
+        },
+        "decoder_suffix_a_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            2,
+            4,
+            1
+          ],
+          "native_top": [
+            2,
+            4,
+            1
+          ]
+        },
+        "decoder_suffix_b_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            996,
+            0,
+            0
+          ],
+          "native_top": [
+            996,
+            0,
+            0
+          ]
+        },
+        "decoder_suffix_b_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            2,
+            4,
+            1
+          ],
+          "native_top": [
+            2,
+            4,
+            1
+          ]
+        }
+      },
+      "stages": {
+        "decoder_encoder_proj": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "77293ff8607badc2ccf810e6ee8d29ed99ff70f3a9a7238afaab6d8fd79f1367",
+          "elements": 1536,
+          "max_abs": 0.024966002,
+          "rms": 0.0056760409,
+          "cos_min": 0.99997181,
+          "cos_mean": 0.99997622,
+          "norm_ratio": 0.99966258
+        },
+        "decoder_start_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "15f8761381d68761703a7404ff0492144e3584996c018815a25c550e46dc366a",
+          "elements": 512,
+          "max_abs": 4.7683716e-07,
+          "rms": 3.8240973e-08,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_start_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "24917f6a99e11be24f3f322dd68fb881a631954117b8fba31d677a5b072ce2f2",
+          "elements": 2048,
+          "max_abs": 1.9073486e-06,
+          "rms": 5.0498693e-07,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_start_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "e06b1c64299dd50c59109237a4336d85d859ee9f64264553ee6e95a850a8cd3d",
+          "elements": 512,
+          "max_abs": 4.2682041e-05,
+          "rms": 9.1463471e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000044
+        },
+        "decoder_start_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "2c080604167edda2533525dbf52665dcd02a4693d2c4a2ffde2d41369e5eb16a",
+          "elements": 512,
+          "max_abs": 1.7285347e-05,
+          "rms": 1.9647223e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_start_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "55386a57a96941aa9ec319900b9b330f305ce1c2061c23d9df71f3b96b9eb774",
+          "elements": 512,
+          "max_abs": 0.0036081076,
+          "rms": 0.0010092696,
+          "cos_min": 0.99999928,
+          "cos_mean": 0.99999928,
+          "norm_ratio": 0.99982131
+        },
+        "decoder_start_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "b37322f411e7af9f9bfa0fd911d1baaf95ed15158cf48440b0da3ce623561add",
+          "elements": 512,
+          "max_abs": 0.026537925,
+          "rms": 0.0073840334,
+          "cos_min": 0.99996418,
+          "cos_mean": 0.99996418,
+          "norm_ratio": 0.99977934
+        },
+        "decoder_start_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "e9f56fcb54d8bf255c7f7be7c55caf725872cc50a6e58e943f442ac31efdefac",
+          "elements": 1536,
+          "max_abs": 0.030397162,
+          "rms": 0.0068315677,
+          "cos_min": 0.99992061,
+          "cos_mean": 0.99992567,
+          "norm_ratio": 0.99969536
+        },
+        "decoder_start_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "68429f91a175399116b62a3326ad7bd7b2364afd923137b8ddff339165e177a4",
+          "elements": 3168,
+          "max_abs": 0.23617744,
+          "rms": 0.052905895,
+          "cos_min": 0.99998599,
+          "cos_mean": 0.99998921,
+          "norm_ratio": 0.99845093
+        },
+        "decoder_start_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "6f31b465c6271f5037a41c500833e8547ff14ff7cf92a3d58c41d4b088ae694e",
+          "elements": 15,
+          "max_abs": 0.053435326,
+          "rms": 0.033353228,
+          "cos_min": 0.99997807,
+          "cos_mean": 0.99999106,
+          "norm_ratio": 0.99938256
+        },
+        "decoder_blank_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "15f8761381d68761703a7404ff0492144e3584996c018815a25c550e46dc366a",
+          "elements": 512,
+          "max_abs": 4.7683716e-07,
+          "rms": 3.8240973e-08,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_blank_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "24917f6a99e11be24f3f322dd68fb881a631954117b8fba31d677a5b072ce2f2",
+          "elements": 2048,
+          "max_abs": 1.9073486e-06,
+          "rms": 5.0498693e-07,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_blank_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "e06b1c64299dd50c59109237a4336d85d859ee9f64264553ee6e95a850a8cd3d",
+          "elements": 512,
+          "max_abs": 4.2682041e-05,
+          "rms": 9.1463471e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000044
+        },
+        "decoder_blank_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "2c080604167edda2533525dbf52665dcd02a4693d2c4a2ffde2d41369e5eb16a",
+          "elements": 512,
+          "max_abs": 1.7285347e-05,
+          "rms": 1.9647223e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_blank_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "55386a57a96941aa9ec319900b9b330f305ce1c2061c23d9df71f3b96b9eb774",
+          "elements": 512,
+          "max_abs": 0.0036081076,
+          "rms": 0.0010092696,
+          "cos_min": 0.99999928,
+          "cos_mean": 0.99999928,
+          "norm_ratio": 0.99982131
+        },
+        "decoder_blank_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "b37322f411e7af9f9bfa0fd911d1baaf95ed15158cf48440b0da3ce623561add",
+          "elements": 512,
+          "max_abs": 0.026537925,
+          "rms": 0.0073840334,
+          "cos_min": 0.99996418,
+          "cos_mean": 0.99996418,
+          "norm_ratio": 0.99977934
+        },
+        "decoder_blank_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "e9f56fcb54d8bf255c7f7be7c55caf725872cc50a6e58e943f442ac31efdefac",
+          "elements": 1536,
+          "max_abs": 0.030397162,
+          "rms": 0.0068315677,
+          "cos_min": 0.99992061,
+          "cos_mean": 0.99992567,
+          "norm_ratio": 0.99969536
+        },
+        "decoder_blank_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "68429f91a175399116b62a3326ad7bd7b2364afd923137b8ddff339165e177a4",
+          "elements": 3168,
+          "max_abs": 0.23617744,
+          "rms": 0.052905895,
+          "cos_min": 0.99998599,
+          "cos_mean": 0.99998921,
+          "norm_ratio": 0.99845093
+        },
+        "decoder_blank_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "6f31b465c6271f5037a41c500833e8547ff14ff7cf92a3d58c41d4b088ae694e",
+          "elements": 15,
+          "max_abs": 0.053435326,
+          "rms": 0.033353228,
+          "cos_min": 0.99997807,
+          "cos_mean": 0.99999106,
+          "norm_ratio": 0.99938256
+        },
+        "decoder_emit1_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "171f9b18eb37cc6a2f8ee5ade21da267dc59a321c6fd11bd47e5a31dabc00e8c",
+          "elements": 512,
+          "max_abs": 2.3841858e-07,
+          "rms": 2.4607948e-08,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_emit1_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "956e307e88115c6b9f203a1644f13e2931e0e823aaa25c4988018918ad59772f",
+          "elements": 2048,
+          "max_abs": 0.031102449,
+          "rms": 0.0085850209,
+          "cos_min": 0.99999928,
+          "cos_mean": 0.99999928,
+          "norm_ratio": 0.9995597
+        },
+        "decoder_emit1_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "82936946e6e9c6e47ed1b08d3fe773f7333e98c7462fcbe738ef42d4264002f7",
+          "elements": 512,
+          "max_abs": 0.0086949393,
+          "rms": 0.00088728924,
+          "cos_min": 0.99999857,
+          "cos_mean": 0.99999857,
+          "norm_ratio": 0.99998248
+        },
+        "decoder_emit1_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "16a40fa14d79a46dc078a534ee8baad6768ece6969e9f2bbf8d4603748e1a3c9",
+          "elements": 512,
+          "max_abs": 0.01113224,
+          "rms": 0.001700502,
+          "cos_min": 0.99999893,
+          "cos_mean": 0.99999893,
+          "norm_ratio": 0.99985504
+        },
+        "decoder_emit1_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "31598dd8422fe69fdf3951db353a949b340ad5e0961386a5255ab29e6e7b555d",
+          "elements": 512,
+          "max_abs": 0.0051789284,
+          "rms": 0.0016268112,
+          "cos_min": 0.99999511,
+          "cos_mean": 0.99999511,
+          "norm_ratio": 1.0000978
+        },
+        "decoder_emit1_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "684667cbd12b0ea1c2b011f2e9c78fc8bac988a342c5e88c0c70164c1769fd56",
+          "elements": 512,
+          "max_abs": 0.013695359,
+          "rms": 0.002952104,
+          "cos_min": 0.99997234,
+          "cos_mean": 0.99997234,
+          "norm_ratio": 0.99935937
+        },
+        "decoder_emit1_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "29761e3a4f9a0bf18f320fef98c65c69fe16562a0eb74f771fbc6fe6a2847401",
+          "elements": 1536,
+          "max_abs": 0.024896473,
+          "rms": 0.0048695882,
+          "cos_min": 0.99993664,
+          "cos_mean": 0.99995315,
+          "norm_ratio": 0.99962884
+        },
+        "decoder_emit1_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "ffb4ff347c821b13993f6379579825cadcacc61d8f79dc31ca805f51129d4f1c",
+          "elements": 3168,
+          "max_abs": 0.15175867,
+          "rms": 0.042922974,
+          "cos_min": 0.99997395,
+          "cos_mean": 0.99998748,
+          "norm_ratio": 0.99895579
+        },
+        "decoder_emit1_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "3ea7918463955d034b9a633a976fe4c03336e3ffec049748df1bbfe7a13f0e27",
+          "elements": 15,
+          "max_abs": 0.12020588,
+          "rms": 0.052003708,
+          "cos_min": 0.99998969,
+          "cos_mean": 0.99999571,
+          "norm_ratio": 0.99673814
+        },
+        "decoder_emit2_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "14b99f1b8ea5ac309e409ac52ed69a1872c5a582764e8b18834d064b4009eae1",
+          "elements": 512,
+          "max_abs": 2.3283064e-10,
+          "rms": 4.2429414e-11,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_emit2_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "076ab7982b705337b7a5c0bf95991c76607bb90443e1ccb2f587f526e3d4e775",
+          "elements": 2048,
+          "max_abs": 0.04816556,
+          "rms": 0.012073011,
+          "cos_min": 0.99999774,
+          "cos_mean": 0.99999774,
+          "norm_ratio": 1.0001456
+        },
+        "decoder_emit2_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "bc7e7ae7b492b1d2d6ba2ee941493692bd2f240e1e15d69b2670825ea100dfcb",
+          "elements": 512,
+          "max_abs": 0.011567324,
+          "rms": 0.0014247863,
+          "cos_min": 0.99999678,
+          "cos_mean": 0.99999678,
+          "norm_ratio": 1.0000851
+        },
+        "decoder_emit2_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "74c1171657af213d4eb24b23eaaf7598bcebf0eadd862d6d073b3b32cf3da530",
+          "elements": 512,
+          "max_abs": 0.018254817,
+          "rms": 0.0029915641,
+          "cos_min": 0.99999779,
+          "cos_mean": 0.99999779,
+          "norm_ratio": 1.0002328
+        },
+        "decoder_emit2_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "8bc2a789891fdd75cf5a5301e35f8579cfafda90c926ef966c55de9ccabf8c63",
+          "elements": 512,
+          "max_abs": 0.0055333972,
+          "rms": 0.0018332604,
+          "cos_min": 0.99998856,
+          "cos_mean": 0.99998856,
+          "norm_ratio": 1.0009177
+        },
+        "decoder_emit2_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "cc88dbaa8c326d66f66a5775d5e820e367ebb812d3fd07717cdbc8107702916a",
+          "elements": 512,
+          "max_abs": 0.0062336326,
+          "rms": 0.001711974,
+          "cos_min": 0.99998194,
+          "cos_mean": 0.99998194,
+          "norm_ratio": 0.99986637
+        },
+        "decoder_emit2_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "a3ab26c8df3cbadba6844709e399b824498bd51322ee7eb517f8962e65d86ce5",
+          "elements": 1536,
+          "max_abs": 0.024907693,
+          "rms": 0.0045322804,
+          "cos_min": 0.99994564,
+          "cos_mean": 0.99995786,
+          "norm_ratio": 0.99980265
+        },
+        "decoder_emit2_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "99fa4e0ad146cbea95dd7ad17b6449818002df7c80b0739d22b51c9b0e2d1574",
+          "elements": 3168,
+          "max_abs": 0.13139391,
+          "rms": 0.034663089,
+          "cos_min": 0.9999752,
+          "cos_mean": 0.99998742,
+          "norm_ratio": 0.99916005
+        },
+        "decoder_emit2_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "3183834135c8dd451082d00a81b699c80d37b0ee2af30387a5558354c725960e",
+          "elements": 15,
+          "max_abs": 0.075492859,
+          "rms": 0.031513408,
+          "cos_min": 0.9999854,
+          "cos_mean": 0.9999944,
+          "norm_ratio": 0.99836254
+        },
+        "decoder_suffix_a_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "45a761b9736e0f1488cb2478f84fc600ec6cffe4a4a0d8953f787aec9a700764",
+          "elements": 512,
+          "max_abs": 4.6566129e-10,
+          "rms": 6.0929567e-11,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_suffix_a_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "66d9cd9863dc26759d52986395944810b0fa9936bf6b6196642a599457bcff1d",
+          "elements": 2048,
+          "max_abs": 0.062135935,
+          "rms": 0.014126384,
+          "cos_min": 0.99999738,
+          "cos_mean": 0.99999738,
+          "norm_ratio": 1.0001003
+        },
+        "decoder_suffix_a_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "ece1e1ee6b41832f7e74df61118d3b92363cbbc577296d0a8eb725fdcae110df",
+          "elements": 512,
+          "max_abs": 0.013092257,
+          "rms": 0.001841514,
+          "cos_min": 0.9999947,
+          "cos_mean": 0.9999947,
+          "norm_ratio": 0.99977303
+        },
+        "decoder_suffix_a_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "f7687332acbc5694155056569f76e23c97cf53cfe2b7905046431452e84673c6",
+          "elements": 512,
+          "max_abs": 0.018041849,
+          "rms": 0.0037324708,
+          "cos_min": 0.99999756,
+          "cos_mean": 0.99999756,
+          "norm_ratio": 0.99990749
+        },
+        "decoder_suffix_a_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "1e5ee4f270a7c5d18087d116efed18ef1475b498210df438da7e7867c2a22c25",
+          "elements": 512,
+          "max_abs": 0.0059863329,
+          "rms": 0.0018722505,
+          "cos_min": 0.9999882,
+          "cos_mean": 0.9999882,
+          "norm_ratio": 0.99925148
+        },
+        "decoder_suffix_a_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "29499fc29d2aa1023bf4c284ea89073d5e6d4b1643222bb907603a2e4e7b76e8",
+          "elements": 512,
+          "max_abs": 0.0081772804,
+          "rms": 0.0018291128,
+          "cos_min": 0.99997866,
+          "cos_mean": 0.99997866,
+          "norm_ratio": 0.99983615
+        },
+        "decoder_suffix_a_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "3ee6f76c6aad58fa4323bd0b8e73d53749bd9207f01ae76fc5114e3d39620e96",
+          "elements": 1536,
+          "max_abs": 0.027223453,
+          "rms": 0.0045913053,
+          "cos_min": 0.99994391,
+          "cos_mean": 0.9999572,
+          "norm_ratio": 0.99967128
+        },
+        "decoder_suffix_a_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "b788f14eab033610b38a09bbac14ca11e2a0b1bb79dc9da96502a842433b0425",
+          "elements": 3168,
+          "max_abs": 0.15251017,
+          "rms": 0.034969851,
+          "cos_min": 0.99997479,
+          "cos_mean": 0.99998742,
+          "norm_ratio": 1.0003302
+        },
+        "decoder_suffix_a_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "03ba8902c82b886c616079de53224d134ffade5acc833c2a3adb3942e0bf18cc",
+          "elements": 15,
+          "max_abs": 0.067232132,
+          "rms": 0.037631229,
+          "cos_min": 0.99999118,
+          "cos_mean": 0.99999553,
+          "norm_ratio": 0.99905866
+        },
+        "decoder_suffix_b_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "45a761b9736e0f1488cb2478f84fc600ec6cffe4a4a0d8953f787aec9a700764",
+          "elements": 512,
+          "max_abs": 4.6566129e-10,
+          "rms": 6.0929567e-11,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_suffix_b_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "c2bc6f1a89a97cf44c8b85f4218879343ba6c7158a1c26e246682e224bbcc994",
+          "elements": 2048,
+          "max_abs": 0.060221493,
+          "rms": 0.013854046,
+          "cos_min": 0.9999975,
+          "cos_mean": 0.9999975,
+          "norm_ratio": 1.0000274
+        },
+        "decoder_suffix_b_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "39dff33fbfd84444d9e537e2d2329731dbd52e3427136a5feaae5f9e6a16aa9a",
+          "elements": 512,
+          "max_abs": 0.014781818,
+          "rms": 0.0016664062,
+          "cos_min": 0.99999565,
+          "cos_mean": 0.99999565,
+          "norm_ratio": 0.99985021
+        },
+        "decoder_suffix_b_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "3f4490b24bb27e9a2b6079b0ff78b03792d38b8943e80a98b226007b74286d14",
+          "elements": 512,
+          "max_abs": 0.016928673,
+          "rms": 0.0035533058,
+          "cos_min": 0.99999779,
+          "cos_mean": 0.99999779,
+          "norm_ratio": 0.99993223
+        },
+        "decoder_suffix_b_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "f63ea47adeddd5ecfd5f24417e85d9927a0ff9a7ce8752f1f909a511c64f9306",
+          "elements": 512,
+          "max_abs": 0.0050880909,
+          "rms": 0.0016921543,
+          "cos_min": 0.99999017,
+          "cos_mean": 0.99999017,
+          "norm_ratio": 1.0003915
+        },
+        "decoder_suffix_b_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "13ba159a0e411c490ab53f1c8500a3991759b462c9b5260ff9ca52a0bfcb16bd",
+          "elements": 512,
+          "max_abs": 0.0057612956,
+          "rms": 0.0016056132,
+          "cos_min": 0.99998355,
+          "cos_mean": 0.99998355,
+          "norm_ratio": 1.0000678
+        },
+        "decoder_suffix_b_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "199a6332e14ed30a186e234867d59ba37069d440d744575c17d997e3ca676e14",
+          "elements": 1536,
+          "max_abs": 0.026463918,
+          "rms": 0.0044955118,
+          "cos_min": 0.9999454,
+          "cos_mean": 0.99995911,
+          "norm_ratio": 0.99978232
+        },
+        "decoder_suffix_b_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "564da8ca5733ddc3eb47ab1cb8f6845141c3ddb3ceda1c0157dc956b16e46b4a",
+          "elements": 3168,
+          "max_abs": 0.13868618,
+          "rms": 0.03368048,
+          "cos_min": 0.99997693,
+          "cos_mean": 0.99998844,
+          "norm_ratio": 0.99991888
+        },
+        "decoder_suffix_b_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "a5250662c1b7dac17481544e0f6cdf4f0cfe6644f9f665564f34924104b4459d",
+          "elements": 15,
+          "max_abs": 0.092271805,
+          "rms": 0.04017245,
+          "cos_min": 0.99997783,
+          "cos_mean": 0.99999171,
+          "norm_ratio": 0.99807936
+        }
+      }
+    },
+    "f32": {
+      "exit_code": 0,
+      "raw_output_sha256": "cea23fef83e0efd3b2bb2fc744ee52f1463682ffe54a75ff560387a0d815dc32",
+      "below_0_999": [],
+      "missing_stages": [],
+      "missing_argmax": [],
+      "argmax_totals": {
+        "token": {
+          "matches": 18,
+          "rows": 18
+        },
+        "duration": {
+          "matches": 18,
+          "rows": 18
+        }
+      },
+      "mismatches": [],
+      "argmax": {
+        "decoder_start_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            0,
+            0
+          ],
+          "native_top": [
+            0,
+            0,
+            0
+          ]
+        },
+        "decoder_start_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            4,
+            4,
+            1
+          ],
+          "native_top": [
+            4,
+            4,
+            1
+          ]
+        },
+        "decoder_blank_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            0,
+            0
+          ],
+          "native_top": [
+            0,
+            0,
+            0
+          ]
+        },
+        "decoder_blank_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            4,
+            4,
+            1
+          ],
+          "native_top": [
+            4,
+            4,
+            1
+          ]
+        },
+        "decoder_emit1_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            0,
+            0
+          ],
+          "native_top": [
+            0,
+            0,
+            0
+          ]
+        },
+        "decoder_emit1_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            4,
+            1
+          ],
+          "native_top": [
+            0,
+            4,
+            1
+          ]
+        },
+        "decoder_emit2_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            996,
+            0,
+            0
+          ],
+          "native_top": [
+            996,
+            0,
+            0
+          ]
+        },
+        "decoder_emit2_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            0,
+            4,
+            1
+          ],
+          "native_top": [
+            0,
+            4,
+            1
+          ]
+        },
+        "decoder_suffix_a_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            996,
+            0,
+            0
+          ],
+          "native_top": [
+            996,
+            0,
+            0
+          ]
+        },
+        "decoder_suffix_a_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            2,
+            4,
+            1
+          ],
+          "native_top": [
+            2,
+            4,
+            1
+          ]
+        },
+        "decoder_suffix_b_token_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            996,
+            0,
+            0
+          ],
+          "native_top": [
+            996,
+            0,
+            0
+          ]
+        },
+        "decoder_suffix_b_duration_logits": {
+          "matches": 3,
+          "rows": 3,
+          "reference_top": [
+            2,
+            4,
+            1
+          ],
+          "native_top": [
+            2,
+            4,
+            1
+          ]
+        }
+      },
+      "stages": {
+        "decoder_encoder_proj": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "b7edf52ea1be4c05eaccebbfaf24c28789aa3e5922f15ca13b79491874afe211",
+          "elements": 1536,
+          "max_abs": 2.8610229e-06,
+          "rms": 4.1019581e-07,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_start_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "15f8761381d68761703a7404ff0492144e3584996c018815a25c550e46dc366a",
+          "elements": 512,
+          "max_abs": 4.7683716e-07,
+          "rms": 3.8240973e-08,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_start_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "624b195b0bc2593b084783fd7483d5926fcdd9650a525d6edfbc6d3ae1d29c02",
+          "elements": 2048,
+          "max_abs": 1.5258789e-05,
+          "rms": 2.5140041e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_start_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "a7834cde3d31218c91c372df228ae4e2d666863b68b21f0d367447fdbdfed264",
+          "elements": 512,
+          "max_abs": 4.2682041e-05,
+          "rms": 9.1483671e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000044
+        },
+        "decoder_start_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "73ea4a0387221948e4a7e84d2a933d3a558edc68e1021cd4896bb6feb2db135a",
+          "elements": 512,
+          "max_abs": 1.7344952e-05,
+          "rms": 1.9661011e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_start_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "7e90f41bc7f0795988215ed51b8176171f6959b91e40fd79fde53c69dadd3d00",
+          "elements": 512,
+          "max_abs": 2.5689602e-05,
+          "rms": 6.384621e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000014
+        },
+        "decoder_start_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "dea825ed2bb55c3c9ff459d7090fa4cd0b1a22aee5db1e5acfb8595237cd5c9b",
+          "elements": 512,
+          "max_abs": 1.180172e-05,
+          "rms": 3.4243276e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.000001
+        },
+        "decoder_start_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "f0b83bf7dbb0aff049a2b79facd008cf48ec6c1ab582b8a0b7ec18d8194168e2",
+          "elements": 1536,
+          "max_abs": 4.4778048e-05,
+          "rms": 1.0069969e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000005
+        },
+        "decoder_start_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "5d7f353f1308a41469341b7c3733ed86821205d223d4140789f0ec1a98ba2a0b",
+          "elements": 3168,
+          "max_abs": 0.00035572052,
+          "rms": 7.7586803e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_start_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "879fa9966f86bdba02737a4359f21f3dbedbabcbdb7a2f244b73537ee107a52e",
+          "elements": 15,
+          "max_abs": 0.00014662743,
+          "rms": 7.084469e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000019
+        },
+        "decoder_blank_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "15f8761381d68761703a7404ff0492144e3584996c018815a25c550e46dc366a",
+          "elements": 512,
+          "max_abs": 4.7683716e-07,
+          "rms": 3.8240973e-08,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_blank_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "624b195b0bc2593b084783fd7483d5926fcdd9650a525d6edfbc6d3ae1d29c02",
+          "elements": 2048,
+          "max_abs": 1.5258789e-05,
+          "rms": 2.5140041e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_blank_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "a7834cde3d31218c91c372df228ae4e2d666863b68b21f0d367447fdbdfed264",
+          "elements": 512,
+          "max_abs": 4.2682041e-05,
+          "rms": 9.1483671e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000044
+        },
+        "decoder_blank_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "73ea4a0387221948e4a7e84d2a933d3a558edc68e1021cd4896bb6feb2db135a",
+          "elements": 512,
+          "max_abs": 1.7344952e-05,
+          "rms": 1.9661011e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_blank_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "7e90f41bc7f0795988215ed51b8176171f6959b91e40fd79fde53c69dadd3d00",
+          "elements": 512,
+          "max_abs": 2.5689602e-05,
+          "rms": 6.384621e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000014
+        },
+        "decoder_blank_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "dea825ed2bb55c3c9ff459d7090fa4cd0b1a22aee5db1e5acfb8595237cd5c9b",
+          "elements": 512,
+          "max_abs": 1.180172e-05,
+          "rms": 3.4243276e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.000001
+        },
+        "decoder_blank_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "f0b83bf7dbb0aff049a2b79facd008cf48ec6c1ab582b8a0b7ec18d8194168e2",
+          "elements": 1536,
+          "max_abs": 4.4778048e-05,
+          "rms": 1.0069969e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000005
+        },
+        "decoder_blank_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "5d7f353f1308a41469341b7c3733ed86821205d223d4140789f0ec1a98ba2a0b",
+          "elements": 3168,
+          "max_abs": 0.00035572052,
+          "rms": 7.7586803e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_blank_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "879fa9966f86bdba02737a4359f21f3dbedbabcbdb7a2f244b73537ee107a52e",
+          "elements": 15,
+          "max_abs": 0.00014662743,
+          "rms": 7.084469e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000019
+        },
+        "decoder_emit1_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "171f9b18eb37cc6a2f8ee5ade21da267dc59a321c6fd11bd47e5a31dabc00e8c",
+          "elements": 512,
+          "max_abs": 2.3841858e-07,
+          "rms": 2.4607948e-08,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_emit1_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "1c2361ad1da0ec46f16aebde908892cffe49b29e8814f991860ac528d82c1b67",
+          "elements": 2048,
+          "max_abs": 0.0002155304,
+          "rms": 5.2169937e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000031
+        },
+        "decoder_emit1_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "cbd2cee0cb09cdd82b6125a5463effa21408f413e866c514c346da9b2eb68035",
+          "elements": 512,
+          "max_abs": 4.6432018e-05,
+          "rms": 8.3949553e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999875
+        },
+        "decoder_emit1_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "861d2c657812ed3b594f4964d00cf8a820e67ea99cc63cedd0f3aee71eacd78d",
+          "elements": 512,
+          "max_abs": 8.4936619e-05,
+          "rms": 9.9419567e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999982
+        },
+        "decoder_emit1_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "e0ec6218e5f37ce3627167c277c566d69312d28a3216daa9c788e8b4225056ee",
+          "elements": 512,
+          "max_abs": 2.1398067e-05,
+          "rms": 5.7501293e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999875
+        },
+        "decoder_emit1_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "0d4e6bbd598facc81bf8201b299e6f4835659a60c92e0db5aaef157a7e28ea03",
+          "elements": 512,
+          "max_abs": 1.2338161e-05,
+          "rms": 2.7934054e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999863
+        },
+        "decoder_emit1_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "80e3dd1da3bd267a710c23c44e24540a3f927ea5457aeeb9736e61272194f44f",
+          "elements": 1536,
+          "max_abs": 4.2678788e-05,
+          "rms": 1.0539882e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000005
+        },
+        "decoder_emit1_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "05ec88fdcb377574e8c87833a65b0d0a14a6ba2057fb214f15f9ab0c87cc544b",
+          "elements": 3168,
+          "max_abs": 0.00039577484,
+          "rms": 8.0758065e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999875
+        },
+        "decoder_emit1_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "fb98d546153847e67c737ae7c0a747466df50a2d345d025f48af8fa6e9bcdf1b",
+          "elements": 15,
+          "max_abs": 0.00014567375,
+          "rms": 5.9808895e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000025
+        },
+        "decoder_emit2_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "14b99f1b8ea5ac309e409ac52ed69a1872c5a582764e8b18834d064b4009eae1",
+          "elements": 512,
+          "max_abs": 2.3283064e-10,
+          "rms": 4.2429414e-11,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_emit2_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "894b64e3a520dbabacc5d46f731ff37d373c1489abd93db3b4059d4d82fb52a6",
+          "elements": 2048,
+          "max_abs": 0.00017380714,
+          "rms": 4.8749334e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999654
+        },
+        "decoder_emit2_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "ca5841ba779fb8811f8147947fc8db92d340328132245becf4662790d7dcce12",
+          "elements": 512,
+          "max_abs": 6.3538551e-05,
+          "rms": 9.3895078e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999851
+        },
+        "decoder_emit2_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "235051cbb9943f0af63794517fc24a450d21471692d2eef78643fe3713410e71",
+          "elements": 512,
+          "max_abs": 8.2373619e-05,
+          "rms": 1.4272629e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999809
+        },
+        "decoder_emit2_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "4374798f6545df65e255e4c5eef8280225cda3533da57e998845cce626938d13",
+          "elements": 512,
+          "max_abs": 2.1189451e-05,
+          "rms": 6.5819495e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999708
+        },
+        "decoder_emit2_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "bf675bd75ccb76041a03c3dcb124a21d05d238f418106c5f96a89be681f1d402",
+          "elements": 512,
+          "max_abs": 1.8000603e-05,
+          "rms": 3.7280254e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999887
+        },
+        "decoder_emit2_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "b9b9460fa6ea4f8dd52ff0f8f51dfabc9ce232d232f197f324ab117a03e91ec7",
+          "elements": 1536,
+          "max_abs": 4.6924688e-05,
+          "rms": 9.9680592e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000006
+        },
+        "decoder_emit2_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "bd4d4c99768dbd431c740924e92b8cdf141bab503d80e92b183f738a60c399f3",
+          "elements": 3168,
+          "max_abs": 0.00032973289,
+          "rms": 7.3224342e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000001
+        },
+        "decoder_emit2_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "6f585d5963be27c1346e2541a8f21dbe32e9c019cfc93a9e39dabf8e6098dbfc",
+          "elements": 15,
+          "max_abs": 0.00020599365,
+          "rms": 7.6875906e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000013
+        },
+        "decoder_suffix_a_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "45a761b9736e0f1488cb2478f84fc600ec6cffe4a4a0d8953f787aec9a700764",
+          "elements": 512,
+          "max_abs": 4.6566129e-10,
+          "rms": 6.0929567e-11,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_suffix_a_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "876782d8b4de44b8b4c52fec36af5ce31bfad74777979c413dc05e12770efef8",
+          "elements": 2048,
+          "max_abs": 0.00022363663,
+          "rms": 5.7324363e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999583
+        },
+        "decoder_suffix_a_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "08b0734f2b5df049b08aec0dc93e889661bd2e76d50e87b83fef5cbedb4ab51f",
+          "elements": 512,
+          "max_abs": 7.340312e-05,
+          "rms": 1.1079492e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999839
+        },
+        "decoder_suffix_a_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "bfd7591427b2547551d350c34a9374858803e148e2408efe3f05e4f65e25c91c",
+          "elements": 512,
+          "max_abs": 9.5844269e-05,
+          "rms": 1.7919352e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999768
+        },
+        "decoder_suffix_a_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "13051289101ff6d6b368374a732966b5c988fb299c4d38279f4a8f93087c9a0e",
+          "elements": 512,
+          "max_abs": 2.1994114e-05,
+          "rms": 7.2126445e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999779
+        },
+        "decoder_suffix_a_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "646bc29ffcc0ad34e1910e9fffcf1bf36922e7e30e800bd22489fcdd8afb0549",
+          "elements": 512,
+          "max_abs": 1.6704202e-05,
+          "rms": 4.2082406e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999934
+        },
+        "decoder_suffix_a_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "e391ee038e97eba29b069cb21d6e078a5ec0dddeecd195eaf9c6f11c2778a4fe",
+          "elements": 1536,
+          "max_abs": 4.9889088e-05,
+          "rms": 1.0438516e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000002
+        },
+        "decoder_suffix_a_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "63c21ba4b7ee1286b99a3f5351e6703a743de6e826822d0429e837c279ff342e",
+          "elements": 3168,
+          "max_abs": 0.00031328201,
+          "rms": 7.7829645e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999964
+        },
+        "decoder_suffix_a_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "7278c60725d80a5e6b849d4c033a8eed8311ca4a770ca409e4052c25f3e2bdc9",
+          "elements": 15,
+          "max_abs": 0.00019693375,
+          "rms": 7.7971185e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000008
+        },
+        "decoder_suffix_b_grouped_conv": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "45a761b9736e0f1488cb2478f84fc600ec6cffe4a4a0d8953f787aec9a700764",
+          "elements": 512,
+          "max_abs": 4.6566129e-10,
+          "rms": 6.0929567e-11,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0
+        },
+        "decoder_suffix_b_lstm_gates": {
+          "ggml_shape": [
+            2048,
+            1
+          ],
+          "tensor_sha256": "d17da00c5d36297739038c79177a5e7e924aa91e4c6f2e2a555c516764b0d4e8",
+          "elements": 2048,
+          "max_abs": 0.00023078918,
+          "rms": 5.759062e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999565
+        },
+        "decoder_suffix_b_lstm_h": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "cd59d8e307090bf13adaa76b2c7b6689455cf0a468ad9ac255c368d4a23c8fd8",
+          "elements": 512,
+          "max_abs": 7.3641539e-05,
+          "rms": 1.1065854e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999833
+        },
+        "decoder_suffix_b_lstm_c": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "cff452bf6a279baa2dc386c68e299e2cf070e2b50a880b96d7d9e6ed7798ddab",
+          "elements": 512,
+          "max_abs": 9.7036362e-05,
+          "rms": 1.7926675e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999768
+        },
+        "decoder_suffix_b_mixed_predictor": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "de72bd58afc1193140f23cd9d817e9843843527801a54a0650a60946ea3402b2",
+          "elements": 512,
+          "max_abs": 2.18153e-05,
+          "rms": 7.1669351e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999791
+        },
+        "decoder_suffix_b_decoder_proj": {
+          "ggml_shape": [
+            512,
+            1
+          ],
+          "tensor_sha256": "963caa8534c122d8a1ac6357088651669761f0c77500f0becd3c9ee51b1b9361",
+          "elements": 512,
+          "max_abs": 1.6182661e-05,
+          "rms": 4.1324083e-06,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999934
+        },
+        "decoder_suffix_b_joiner_hidden": {
+          "ggml_shape": [
+            512,
+            3
+          ],
+          "tensor_sha256": "ffc3a702df0d17a5846bbb22db84ac5248e16392731b6edd81f246bdf441916a",
+          "elements": 1536,
+          "max_abs": 4.6887668e-05,
+          "rms": 1.035885e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 1.0000002
+        },
+        "decoder_suffix_b_token_logits": {
+          "ggml_shape": [
+            1056,
+            3
+          ],
+          "tensor_sha256": "2adefe3864834ee75858241d9765d255b61ecf8f53690fa435c974401375d2ff",
+          "elements": 3168,
+          "max_abs": 0.00031328201,
+          "rms": 7.665356e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999958
+        },
+        "decoder_suffix_b_duration_logits": {
+          "ggml_shape": [
+            5,
+            3
+          ],
+          "tensor_sha256": "9c3ae6be9f50578e5433dccf88474c2fd8db885cfe3a1b6769e46de29449e96a",
+          "elements": 15,
+          "max_abs": 0.00019311905,
+          "rms": 7.8021119e-05,
+          "cos_min": 1.0,
+          "cos_mean": 1.0,
+          "norm_ratio": 0.99999982
+        }
+      }
+    }
+  }
+}
