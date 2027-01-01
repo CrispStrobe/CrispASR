@@ -93,6 +93,16 @@
   the pinned runtime. The teacher-forced graph uses three frozen encoder rows.
   [Boundary and fixture](docs/validation/tinyasr-en-decoder-boundary.md)
 
+### TinyASR full-context duration search (2027-01-01)
+
+- Colab CPU replay matched Rust over all 273 frozen English encoder frames.
+  Greedy matched 71 transitions and beam-4 matched 4,536. Final token IDs,
+  frame timestamps and recorded probabilities matched in both searches.
+  [Duration-search evidence](tools/tinyasr-ggml/README.md#english-duration-search-replay).
+- Connect the native predictor/joiner and compare decoded agreement, speed
+  and peak memory before evaluating a default change. Streaming carry,
+  context bias and EOU are separate follow-up gates for native recognition.
+
 ### TinyASR full Zapformer encoder (2027-01-01)
 
 - Kaggle CPU version 6 passed all 24 packed Rust comparisons from the

@@ -8850,3 +8850,8 @@ add_executable(test-tinyasr-sse test-tinyasr-sse.cpp)
 target_include_directories(test-tinyasr-sse PRIVATE ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME tinyasr-sse COMMAND test-tinyasr-sse)
 set_tests_properties(tinyasr-sse PROPERTIES LABELS "unit")
+
+add_executable(test-tinyasr-tdt-search test-tinyasr-tdt-search.cpp)
+target_include_directories(test-tinyasr-tdt-search PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tinyasr-tdt-search COMMAND test-tinyasr-tdt-search)
+set_tests_properties(tinyasr-tdt-search PROPERTIES LABELS "unit")
