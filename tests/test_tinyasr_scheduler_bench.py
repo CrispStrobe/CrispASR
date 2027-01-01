@@ -46,6 +46,31 @@ class SchedulerChecks(unittest.TestCase):
                 ["encoder_output"] if changed == 0.996 else [], result["runs"][1]["below_gate"][1]
             )
 
+    def test_attention_pairs(self):
+        def fake(cmd, affinity):
+            self.assertIn("--allocator=sched", cmd)
+            self.assertIn("--depthwise=ssm", cmd)
+            self.assertIn("--verify-repeats", cmd)
+            self.assertEqual(len(cmd), 8 if "--attention=flash" in cmd else 7)
+            return sample(True), dict(peak_rss_kib=512)
+
+        with patch.object(scheduler, "run", side_effect=fake) as probe:
+            result = scheduler.compare(
+                "probe",
+                "model",
+                "reference",
+                {"encoder_output": 5},
+                [0, 1],
+                lambda runs: None,
+                attention=True,
+            )
+        arms = ["materialized", "flash"] + ["materialized", "flash", "flash", "materialized"] * 2
+        self.assertEqual([r["arm"] for r in result["runs"]], arms)
+        self.assertEqual(
+            ["--attention=flash" in c.args[0] for c in probe.call_args_list], [a == "flash" for a in arms]
+        )
+        self.assertEqual([1.0] * 4, result["summary"]["paired_materialized_over_flash"])
+
     def test_invalid_blocks(self):
         valid = sample()
         for bad in [

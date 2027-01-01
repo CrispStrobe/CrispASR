@@ -30,6 +30,10 @@
 - Compare a CPU flash-attention arm against the scheduled SSM encoder with
   materialized attention. Carry query-dependent relative scores as a per-head
   additive mask and check packed Rust layer outputs before reporting timings.
+- Kaggle CPU version 11 passed all 960 Korean stage comparisons. Paired warm
+  speedup was 1.044× with unchanged peak RSS at the measured scale. Keep the
+  flash path opt-in for the scheduled CPU encoder.
+  [Measurements](tools/validation/tinyasr/ATTENTION.md)
 
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
