@@ -9843,9 +9843,11 @@ CA_EXPORT crispasr_align_result* crispasr_align_words_abi(const char* aligner_mo
     return r;
 }
 
-CA_EXPORT crispasr_align_result* crispasr_align_words_nemotron_hybrid_f32_abi(
-    const char* original, const char* companion, const char* transcript, const float* samples, int32_t n_samples,
-    int64_t t_offset_cs, int32_t n_threads) {
+CA_EXPORT crispasr_align_result* crispasr_align_words_nemotron_hybrid_f32_abi(const char* original,
+                                                                              const char* companion,
+                                                                              const char* transcript,
+                                                                              const float* samples, int32_t n_samples,
+                                                                              int64_t t_offset_cs, int32_t n_threads) {
     if (!original || !companion || !transcript || !samples || n_samples <= 0)
         return nullptr;
     try {

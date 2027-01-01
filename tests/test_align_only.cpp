@@ -79,11 +79,12 @@ TEST_CASE("align-only: Nemotron metadata overrides legacy filename routing", "[u
         REQUIRE(output.size() == 1);
         CHECK(output[0].text == "unchanged");
         failed = false;
-        CHECK(crispasr_align_words_nemotron_hybrid_f32(file.path.string(), file.path.string(), "hello",
-                                                        audio.data(), int(audio.size()), 0, 1, &failed).empty());
+        CHECK(crispasr_align_words_nemotron_hybrid_f32(file.path.string(), file.path.string(), "hello", audio.data(),
+                                                       int(audio.size()), 0, 1, &failed)
+                  .empty());
         CHECK(failed);
         CHECK(crispasr_align_words_nemotron_hybrid_f32_abi(file.path.string().c_str(), file.path.string().c_str(),
-                                                          "hello", audio.data(), int(audio.size()), 0, 1) == nullptr);
+                                                           "hello", audio.data(), int(audio.size()), 0, 1) == nullptr);
     }
     CHECK(crispasr_align_words_nemotron_hybrid_f32_abi(nullptr, nullptr, nullptr, nullptr, 0, 0, 1) == nullptr);
     CHECK_FALSE(crispasr_aligner_is_qwen3_forced_aligner("Nemotron-ForcedAligner.gguf"));

@@ -48,8 +48,9 @@ No generic redistribution or invented character timings are applied. The model
 cache is serialized and keyed by mode, both input paths and thread count.
 Existing single-bundle Original dispatch remains available, independently of
 the explicit Hybrid option. Cache paths are assumed immutable while reused,
-as in the existing aligner. The new symbol is callable from the C ABI;
-language-wrapper convenience methods are not added here.
+as in the existing aligner. Python exposes the same diagnostic as
+`crispasr.align_words_nemotron_hybrid_f32(original, companion, text, pcm)`.
+It uses the shared native result accessors and converts centiseconds to seconds.
 
 ## Validation scope
 
@@ -66,7 +67,12 @@ Python F32 diagnostic; the native CLI/ABI receives only PCM, text and the two
 converted GGUFs. It checks exact word text, identical centisecond endpoints,
 positive nonoverlapping physical intervals, the existing endpoint gate,
 cache reloads/mode switches/offsets/thread changes, and wrong/malformed
-bundle or conflicting-flag rejection. This gate and broad CI are **pending**.
+bundle or conflicting-flag rejection. The dispatch stage passed at
+`171542411a4fde02834b8566f003b9b871daa6ca`. The reference job subsequently
+failed its formatter, and normal CI found the missing Python binding.
+The [source-head reference run](https://github.com/CrispStrobe/CrispASR/actions/runs/53113338340)
+retains that evidence. The binding and formatting repair requires fresh
+checks at its own head.
 
 The [joined Hybrid F32 numerical receipt](issue813-hybrid-hosted-f32.json)
 supports the underlying CPU pipeline; it is not evidence of CUDA/BF16

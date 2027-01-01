@@ -36,10 +36,12 @@ class CohereV2TextIntegrity(unittest.TestCase):
 #include <vector>
 #include "cohere_v2_hotwords.h"
 #include "core/asr_context_bias.h"
+#include "core/repetition_guard.h"
 #include "core/spec_decode.h"
 #include "core/spec_external_result.h"
 #include "core/utf8.h"
 using cohere_v2_hotwords::kSpmWord;
+constexpr const char* kTag = "cohere_v2";
 struct model {
     std::vector<std::string> vocab;
     std::unordered_map<uint32_t, std::string> nfkc, casefold;
@@ -69,7 +71,7 @@ struct cohere_v2_context {
 // Test only retry policy and state restoration. This controlled decoder does
 // not claim to reproduce neural inference or recognition quality.
 bool greedy(cohere_v2_context* c, const float*, int, const std::vector<int32_t>&, int limit,
-            std::vector<int32_t>& ids, std::vector<float>* lp, std::vector<float>*) {
+            std::vector<int32_t>& ids, std::vector<float>* lp, std::vector<float>*, double*, const void*, int*) {
     ++c->calls;
     c->used_beam = c->params.beam_size;
     c->used_limit = limit;

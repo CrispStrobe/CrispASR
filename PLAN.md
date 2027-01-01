@@ -1,3 +1,29 @@
+### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
+
+- Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
+- Fixed RIFF padding for odd PCM24 payloads, dimension validation, rejected
+  encodings before destination truncation, and write/close error accounting.
+  Valid PCM16 output stays byte-identical to the legacy serializer.
+- Validation: 24/24 focused CTest entries passed: 22 Catch2 cases, 11 filesystem
+  methods, and 30 real FFmpeg decoder roundtrips. The filesystem/decoder tests
+  also passed under UBSan. Padding, truncation and failed-write controls fail
+  on the original PR head. No model inference, full backend build or GPU run.
+
+### Cohere v2 early-abort review — #823 (reviewed 2027-01-01, Codex)
+
+- Preserve the contributor's incremental detector, beam guard and full replay
+  behavior. Review found no production blocker. CTest now discovers the early
+  abort suite and a production-extracted recovery/replay suite.
+- Local CTest ran 40 Python-driven cases, including 378 paired beam searches and
+  eight failed-split/replay cases. The recovery suite also passed address and
+  undefined-behavior sanitizers (leak detection unavailable in the sandbox).
+- The real-model memory workflow now compares explicit ON/OFF arms of the same
+  executable byte for byte, including tokens, scores, words and timestamps.
+  This ordinary-speech check does not establish abort-path activation or the
+  reported long-form speedup. The eight-hour report establishes 52 matching
+  recovery events; full transcript equality and its assumed timing labels are
+  separate claims. Merge only the combined candidate with green CI.
+
 ### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
 
 - PR: https://github.com/CrispStrobe/CrispASR/pull/832 (branch `feat/tiny-voca-tts-20261231`).
