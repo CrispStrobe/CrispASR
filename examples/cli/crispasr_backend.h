@@ -422,6 +422,10 @@ public:
     // multilingual backend — that would wrongly force its output language.
     virtual const char* sole_language() const { return nullptr; }
 
+    // Does the model transcribe by the audio alone when `language` stays "auto"? Without a language-ID model the caller
+    // names English otherwise, and a model that is told the wrong language may answer in it.
+    virtual bool language_optional() const { return false; }
+
     // sole_language() for a model that is not loaded yet: the CLI's guard
     // against an unsatisfiable `-l` runs before init(). A backend whose
     // checkpoints differ in language coverage answers it from the model file

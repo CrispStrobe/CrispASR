@@ -12,6 +12,7 @@
 #include "ggml-backend.h"
 #include "ggml-cpu.h"
 #include "gguf.h"
+#include "core/gguf_loader.h"
 
 #include <algorithm>
 #include <chrono>
@@ -86,8 +87,7 @@ struct mbn_model {
     int num_classes = 2;
     float frame_ms = 10.0f; // hop_length / sr * 1000; stride-2 in block0 → 20ms output
 
-    ggml_context* ctx_w = nullptr;
-    ggml_backend_buffer_t buf_w = nullptr;
+    core_gguf::WeightLoad weights;
 
     ggml_tensor* mel_fb = nullptr;  // [80, 257]
     ggml_tensor* mel_win = nullptr; // [400]
@@ -102,6 +102,7 @@ struct marblenet_vad_context {
     mbn_model model;
     ggml_backend_t backend = nullptr;
     ggml_backend_sched_t sched = nullptr;
+    std::vector<float> probs; // of the last call
 };
 
 // #305 audit: the ggml graph is multi-threaded (CPU backend), but the mel FFT
@@ -167,20 +168,19 @@ static void mbn_fft(float* in, int N, float* out) {
     }
 }
 
+// NeMo's FilterbankFeatures: pre-emphasis, a window in the middle of each FFT frame, zeros around the clip.
 static std::vector<float> mbn_compute_mel(const float* pcm, int n_samples, const float* hann, int win_len,
                                           const float* fb, int n_mels, int n_fft, int hop, int* out_T) {
     const int n_freqs = n_fft / 2 + 1;
-    // NeMo uses center=True: pad n_fft/2 zeros on each side
-    int pad = n_fft / 2;
-    int padded_len = n_samples + 2 * pad;
-    std::vector<float> padded(padded_len, 0);
-    memcpy(padded.data() + pad, pcm, n_samples * sizeof(float));
-
-    int n_frames = (padded_len - n_fft) / hop + 1;
-    if (n_frames <= 0) {
-        *out_T = 0;
+    const int n_frames = n_samples / hop; // NeMo masks the one after
+    *out_T = n_frames;
+    if (n_frames <= 0)
         return {};
-    }
+    std::vector<float> emphasized(n_samples);
+    emphasized[0] = pcm[0];
+    for (int i = 1; i < n_samples; i++)
+        emphasized[i] = pcm[i] - 0.97f * pcm[i - 1];
+    const int win_off = (n_fft - win_len) / 2;
 
     std::vector<float> mel((size_t)n_mels * n_frames, 0);
 
@@ -189,12 +189,11 @@ static std::vector<float> mbn_compute_mel(const float* pcm, int n_samples, const
     core_parallel::for_each_chunk(n_frames, marblenet_vad_nthreads(), [&](int t0, int t1) {
         std::vector<float> si(4 * n_fft, 0), so(8 * n_fft, 0);
         for (int t = t0; t < t1; t++) {
-            // Window (win_len) centered in n_fft-sized frame, zero-padded
             for (int i = 0; i < n_fft; i++)
                 si[i] = 0;
-            int frame_start = t * hop;
-            for (int i = 0; i < win_len && (frame_start + i) < padded_len; i++)
-                si[i] = padded[frame_start + i] * hann[i];
+            const int first = t * hop - n_fft / 2 + win_off;
+            for (int i = std::max(0, -first); i < win_len && first + i < n_samples; i++)
+                si[win_off + i] = emphasized[first + i] * hann[i];
             mbn_fft(si.data(), n_fft, so.data());
             // Power spectrum
             for (int f = 0; f < n_freqs; f++) {
@@ -205,11 +204,9 @@ static std::vector<float> mbn_compute_mel(const float* pcm, int n_samples, const
             }
         }
     });
-    // Log + dither
     for (auto& v : mel)
-        v = logf(v + 1e-5f);
+        v = logf(v + 1.0f / (1 << 24));
 
-    *out_T = n_frames;
     return mel; // [n_mels, T] row-major
 }
 
@@ -219,10 +216,16 @@ extern "C" struct marblenet_vad_context* marblenet_vad_init(const char* path) {
     auto* ctx = new marblenet_vad_context();
     auto& m = ctx->model;
 
-    struct gguf_init_params gp = {true, &m.ctx_w};
-    gguf_context* gctx = gguf_init_from_file(path, gp);
+    gguf_context* gctx = core_gguf::open_metadata(path);
     if (!gctx) {
-        fprintf(stderr, "marblenet_vad: failed to open '%s'\n", path);
+        delete ctx;
+        return nullptr;
+    }
+    if (gguf_find_key(gctx, "marblenet.batch_norm_eps") < 0) {
+        // Its weights were fused with the wrong constant, and the probabilities mean little.
+        fprintf(stderr, "marblenet_vad: '%s' is an old, wrong conversion of the model: get marblenet-vad-r2.gguf\n",
+                path);
+        gguf_free(gctx);
         delete ctx;
         return nullptr;
     }
@@ -263,30 +266,19 @@ extern "C" struct marblenet_vad_context* marblenet_vad_init(const char* path) {
     ctx->backend = core_cpu_backend::init();
     core_cpu_backend::set_n_threads(ctx->backend, 4);
 
-    struct gguf_init_params gp2 = {true, &m.ctx_w};
-    gguf_context* gctx2 = gguf_init_from_file(path, gp2);
-
-    size_t buf_size = 0;
-    for (ggml_tensor* t = ggml_get_first_tensor(m.ctx_w); t; t = ggml_get_next_tensor(m.ctx_w, t))
-        buf_size += ggml_nbytes(t) + 64;
-    m.buf_w = ggml_backend_alloc_buffer(ctx->backend, buf_size);
-    ggml_tallocr alloc = ggml_tallocr_new(m.buf_w);
-    for (ggml_tensor* t = ggml_get_first_tensor(m.ctx_w); t; t = ggml_get_next_tensor(m.ctx_w, t)) {
-        ggml_tallocr_alloc(&alloc, t);
-        size_t off = gguf_get_data_offset(gctx2) + gguf_get_tensor_offset(gctx2, gguf_find_tensor(gctx2, t->name));
-        FILE* fp = fopen(path, "rb");
-        if (!fp)
-            return nullptr;
-        fseek(fp, (long)off, SEEK_SET);
-        std::vector<uint8_t> tmp(ggml_nbytes(t));
-        size_t nr = fread(tmp.data(), 1, tmp.size(), fp);
-        (void)nr;
-        fclose(fp);
-        ggml_backend_tensor_set(t, tmp.data(), 0, tmp.size());
+    if (!core_gguf::load_weights(path, ctx->backend, "marblenet_vad", m.weights)) {
+        marblenet_vad_free(ctx);
+        return nullptr;
     }
-    gguf_free(gctx2);
-
-    auto get = [&](const char* name) -> ggml_tensor* { return ggml_get_tensor(m.ctx_w, name); };
+    bool complete = true;
+    auto get = [&](const char* name) -> ggml_tensor* {
+        const auto it = m.weights.tensors.find(name);
+        if (it != m.weights.tensors.end())
+            return it->second;
+        fprintf(stderr, "marblenet_vad: tensor '%s' is missing\n", name);
+        complete = false;
+        return nullptr;
+    };
 
     m.mel_fb = get("mel_filters");
     m.mel_win = get("mel_window");
@@ -295,8 +287,10 @@ extern "C" struct marblenet_vad_context* marblenet_vad_init(const char* path) {
         auto& b = m.blocks[i];
         char buf[64];
         for (int s = 0; s < b.repeat; s++) {
-            snprintf(buf, sizeof(buf), "enc.%d.sub.%d.dw.weight", i, s);
-            b.subs[s].dw_w = get(buf);
+            if (b.separable) {
+                snprintf(buf, sizeof(buf), "enc.%d.sub.%d.dw.weight", i, s);
+                b.subs[s].dw_w = get(buf);
+            }
             snprintf(buf, sizeof(buf), "enc.%d.sub.%d.pw.weight", i, s);
             b.subs[s].pw_w = get(buf);
             snprintf(buf, sizeof(buf), "enc.%d.sub.%d.pw.bias", i, s);
@@ -311,11 +305,15 @@ extern "C" struct marblenet_vad_context* marblenet_vad_init(const char* path) {
     }
     m.dec_w = get("decoder.weight");
     m.dec_b = get("decoder.bias");
+    if (!complete) {
+        marblenet_vad_free(ctx);
+        return nullptr;
+    }
 
     ggml_backend_t backends[1] = {ctx->backend};
     ctx->sched = ggml_backend_sched_new(backends, nullptr, 1, 8192, false, false);
 
-    fprintf(stderr, "marblenet_vad: %d blocks, %d classes, %d KB\n", m.n_blocks, m.num_classes, (int)(buf_size / 1024));
+    fprintf(stderr, "marblenet_vad: %d blocks, %d classes\n", m.n_blocks, m.num_classes);
     return ctx;
 }
 
@@ -373,8 +371,9 @@ static std::vector<float> mbn_forward(marblenet_vad_context* ctx, const float* m
                 h = ggml_cont(ctx0, ggml_transpose(ctx0, h)); // [T, C_out]
             }
 
-            // ReLU
-            h = ggml_relu(ctx0, h);
+            // The last one comes after the residual connection.
+            if (si + 1 < b.repeat)
+                h = ggml_relu(ctx0, h);
         }
 
         // Residual connection (1x1 conv = Linear)
@@ -389,6 +388,7 @@ static std::vector<float> mbn_forward(marblenet_vad_context* ctx, const float* m
             res = ggml_cont(ctx0, ggml_transpose(ctx0, res)); // [T, C_out]
             h = ggml_add(ctx0, h, res);
         }
+        h = ggml_relu(ctx0, h);
     }
 
     // Decoder: h is [T_out, 128]. Transpose to [128, T_out], matmul with dec_w [2, 128].
@@ -408,14 +408,8 @@ static std::vector<float> mbn_forward(marblenet_vad_context* ctx, const float* m
         return {};
     }
 
-    // Set mel input: need [T, n_mels] from our [n_mels, T] row-major mel
-    std::vector<float> mel_t((size_t)T * n_mels);
-    for (int m_idx = 0; m_idx < n_mels; m_idx++)
-        for (int t = 0; t < T; t++)
-            mel_t[(size_t)t * n_mels + m_idx] = mel[(size_t)m_idx * T + t];
-
-    ggml_tensor* mt = ggml_graph_get_tensor(gf, "mel");
-    ggml_backend_tensor_set(mt, mel_t.data(), 0, mel_t.size() * sizeof(float));
+    // One row of T frames per mel band, as in the tensor.
+    ggml_backend_tensor_set(mel_in, mel, 0, (size_t)T * n_mels * sizeof(float));
 
     if (ggml_backend_sched_graph_compute(ctx->sched, gf) != GGML_STATUS_SUCCESS) {
         ggml_free(ctx0);
@@ -444,30 +438,37 @@ static std::vector<float> mbn_forward(marblenet_vad_context* ctx, const float* m
 
 // ── Detect ─────────────────────────────────────────────────────────────────
 
-extern "C" int marblenet_vad_detect(struct marblenet_vad_context* ctx, const float* samples, int n_samples,
-                                    struct marblenet_vad_segment** segments, int* n_segments, float threshold,
-                                    float min_speech_sec, float min_silence_sec) {
-    if (!ctx || !samples || n_samples <= 0)
+extern "C" int marblenet_vad_probs(struct marblenet_vad_context* ctx, const float* samples, int n_samples,
+                                   const float** probs) {
+    if (!ctx || !samples || n_samples <= 0 || !probs)
         return -1;
     auto& m = ctx->model;
+    ctx->probs.clear();
+    *probs = nullptr;
 
     marblenet_vad_bench_stage _bs_total("detect_total");
 
     // Compute mel
     std::vector<float> hann(m.win_length), fb((size_t)m.n_mels * (m.n_fft / 2 + 1));
-    if (m.mel_win)
-        ggml_backend_tensor_get(m.mel_win, hann.data(), 0, m.win_length * sizeof(float));
-    if (m.mel_fb)
-        ggml_backend_tensor_get(m.mel_fb, fb.data(), 0, fb.size() * sizeof(float));
+    ggml_backend_tensor_get(m.mel_win, hann.data(), 0, m.win_length * sizeof(float));
+    ggml_backend_tensor_get(m.mel_fb, fb.data(), 0, fb.size() * sizeof(float));
 
     int T_mel = 0;
     auto mel = mbn_compute_mel(samples, n_samples, hann.data(), m.win_length, fb.data(), m.n_mels, m.n_fft,
                                m.hop_length, &T_mel);
-    if (mel.empty())
-        return -1;
+    if (T_mel == 0)
+        return 0; // under 10 ms
+    ctx->probs = mbn_forward(ctx, mel.data(), T_mel);
+    *probs = ctx->probs.data();
+    return ctx->probs.empty() ? -1 : (int)ctx->probs.size();
+}
 
-    auto probs = mbn_forward(ctx, mel.data(), T_mel);
-    if (probs.empty())
+extern "C" int marblenet_vad_detect(struct marblenet_vad_context* ctx, const float* samples, int n_samples,
+                                    struct marblenet_vad_segment** segments, int* n_segments, float threshold,
+                                    float min_speech_sec, float min_silence_sec) {
+    const float* probs = nullptr;
+    const int nf = marblenet_vad_probs(ctx, samples, n_samples, &probs);
+    if (nf < 0)
         return -1;
 
     // Block 0 has stride=2, so output frame rate = 20ms (2 * hop_length/sr)
@@ -481,7 +482,6 @@ extern "C" int marblenet_vad_detect(struct marblenet_vad_context* ctx, const flo
     std::vector<marblenet_vad_segment> segs;
     bool in_speech = false;
     int start = 0, temp_end = 0;
-    int nf = (int)probs.size();
 
     for (int i = 0; i < nf; i++) {
         if (probs[i] >= threshold && !in_speech) {
@@ -520,10 +520,7 @@ extern "C" void marblenet_vad_free(struct marblenet_vad_context* ctx) {
         return;
     if (ctx->sched)
         ggml_backend_sched_free(ctx->sched);
-    if (ctx->model.buf_w)
-        ggml_backend_buffer_free(ctx->model.buf_w);
-    if (ctx->model.ctx_w)
-        ggml_free(ctx->model.ctx_w);
+    core_gguf::free_weights(ctx->model.weights);
     if (ctx->backend)
         ggml_backend_free(ctx->backend);
     delete ctx;

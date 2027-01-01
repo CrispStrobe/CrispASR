@@ -25,6 +25,8 @@ public:
 
     const char* name() const override { return "higgs-stt"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         // CAP_UNBOUNDED_INPUT | CAP_INTERNAL_CHUNKING: higgs-audio handles long
         // audio internally the same way the upstream blueprint does — split the

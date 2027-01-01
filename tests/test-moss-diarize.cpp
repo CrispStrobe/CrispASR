@@ -1,7 +1,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include "core/bpe.h"
+#include "core/moss_diarize_segments.h"
 #include "moss_diarize_diff.h"
+#include <climits>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <limits>
 
@@ -19,6 +22,50 @@ TEST_CASE("MOSS speaker examples respect Qwen punctuation boundaries", "[unit][m
     CHECK(core_bpe::tokenize_qwen(vocab, merges, examples) == expected);
     // The same merge is valid when the opening bracket begins the string.
     CHECK(core_bpe::tokenize_qwen(vocab, merges, "[S01]") == std::vector<int32_t>{42474, '0', '1', ']'});
+}
+
+TEST_CASE("MOSS token limit follows the length of the recording", "[unit][moss-diarize]") {
+    CHECK(moss_diarize_token_budget(16000 * 10, 16000) == 1024);
+    CHECK(moss_diarize_token_budget(16000 * 600, 16000) == 7200);
+    CHECK(moss_diarize_token_budget(INT_MAX, 16000) == 131072);
+}
+
+TEST_CASE("MOSS windows keep the time of the whole recording", "[unit][moss-diarize]") {
+    std::string all;
+    moss_diarize_append_window(all, "[0.5][S01] a [2][S02] b [S] [3.25]", 0.0);
+    moss_diarize_append_window(all, "[0.5][S01] in [S02] 1999 [2]", 590.4);
+    CHECK(all == "[0.5][S01] a [2][S02] b [S] [3.25][590.90][S01] in [S02] 1999 [592.40]");
+    const auto segs = moss_diarize_parse_output("[0.5][S01] a [2.0]" + all.substr(all.find("[590")));
+    REQUIRE(segs.size() == 2);
+    CHECK(segs[1].t0_cs == 59090);
+    CHECK(segs[1].t1_cs == 59240);
+}
+
+TEST_CASE("MOSS segments keep text that is longer than one buffer", "[unit][moss-diarize]") {
+    std::string cjk, words;
+    for (int i = 0; i < 1000; i++) {
+        cjk += "日";
+        words += "word" + std::to_string(i) + " ";
+    }
+    words.pop_back();
+    auto segs = moss_diarize_parse_output("[1.0][S03]" + cjk + "[9.0]");
+    REQUIRE(segs.size() == 3);
+    std::string joined;
+    for (const auto& s : segs) {
+        CHECK(strlen(s.text) % 3 == 0);
+        CHECK(s.speaker_id == 3);
+        CHECK(s.t0_cs == 100);
+        CHECK(s.t1_cs == 900);
+        joined += s.text;
+    }
+    CHECK(joined == cjk);
+    joined.clear();
+    for (const auto& s : moss_diarize_parse_output("[1.0][S01] " + words + " [9.0]"))
+        joined += (joined.empty() ? "" : " ") + std::string(s.text);
+    CHECK(joined == words);
+    CHECK(moss_diarize_parse_output("[1.0][S01][2.0]").size() == 1);
+    // A segment without its closing time, long enough to overflow a recursive matcher.
+    CHECK(moss_diarize_parse_output("[1.0][S01]" + std::string(400000, 'x')).empty());
 }
 
 TEST_CASE("Japanese MOSS v1.1 uses the upstream token IDs", "[live][moss-diarize]") {

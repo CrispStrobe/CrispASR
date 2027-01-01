@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>مراجعة التشكيل في السياق</title>
+<style>
+*{box-sizing:border-box}body{max-width:48rem;margin:auto;padding:1rem;background:#faf8f2;color:#182f33;font:1.15rem/1.8 system-ui}
+fieldset{border:1px solid #d5dad4;border-radius:.7rem;background:white;margin:1.2rem 0;padding:1rem;min-width:0}
+legend,button{background:#145650;color:white;border-radius:.5rem;padding:.2rem .8rem}
+p{margin:.4rem 0}fieldset p,input{font:1.55rem/2 serif}
+mark{background:#ffe5a0;padding:.1em;border-radius:.2em}
+input,select,button{max-width:100%;border:1px solid #567873;border-radius:.4rem;padding:.3rem .6rem}
+input{width:13rem}select,button{font:inherit}button{cursor:pointer}input:disabled{background:#eee}
+footer{margin-top:2rem;font-size:.95rem}a{color:#145650}
+</style>
+<h1>مراجعة التشكيل في السياق</h1>
+<p>اكتب الكلمة المظلّلة كاملة التشكيل كما تُقرأ في الوصل، مع ضبط آخرها. لا تغيّر حروفها. إذا احتمل السياق أكثر من قراءة، فاختر «أكثر من قراءة». وإذا تعذّر الحكم، فتجاوز الكلمة.</p>
+<p>تبقى الإجابات على جهازك. احفظ الملف قبل إغلاق الصفحة.</p>
+<label>رمز المراجع <input id="reviewer" required maxlength="60" autocomplete="off"></label>
+<main>
+<fieldset id="94.1:31:6"><p>وقد يتعدد الخبر، <mark>نحو</mark> ( وهو الغفورُ الودودُ ). وقد يتقدمُ، نحو ( في الدار زيدٌ ) و ( أين زيدٌ ).</p></fieldset>
+<fieldset id="flag:7:12"><p>رفع <mark>الطالب</mark> العلم فوق المدرسة.</p></fieldset>
+<fieldset id="knowledge:0:6"><p><mark>طلب</mark> الطالب العلم في المدرسة.</p></fieldset>
+<fieldset id="knowledge:7:12"><p>طلب <mark>الطالب</mark> العلم في المدرسة.</p></fieldset>
+<fieldset id="books:9:10"><p>قرأت <mark>صفحات</mark> من كتب قديمة.</p></fieldset>
+<fieldset id="5:35:12"><p>عندما فتح «المربع» <mark>الهدية</mark></p></fieldset>
+<fieldset id="6:0:6"><p><mark>وجد</mark> في داخلها قبعة مثلثة جميلة</p></fieldset>
+<fieldset id="6:45:10"><p>وجد في داخلها قبعة مثلثة <mark>جميلة</mark></p></fieldset>
+<fieldset id="13:9:12"><p>تنهض <mark>النملة</mark> نم نم باكرا</p></fieldset>
+</main>
+<button id="save">حفظ الإجابات (JSON)</button>
+<output id="message" aria-live="polite"></output>
+<footer>
+١. ابن هشام، قطر الندى، ويكي مصدر، مراجعة 498519.
+<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> ·
+٢–٥. أمثلة CrispASR ·
+٦–٩. نصوص من <a href="https://huggingface.co/datasets/cstr/crispfolio-sources/tree/4a701d2e73bade7de82eb7f96dc2437e05d3f60a/authors/nahw-ai/works/arabic-tashkeel-speech">Nahw.ai</a>
+<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+أُضيف التظليل لتحديد الكلمات المطلوبة.
+</footer>
+<script>
+const cards = [...document.querySelectorAll('fieldset')];
+const reviewer = document.getElementById('reviewer');
+const message = document.getElementById('message');
+function validate(word, value) {
+  const text = value.normalize('NFC');
+  if (text.replace(/[\u064b-\u0652\u0670]/g, '') !== word || text === word ||
+      /^[\u064b-\u0652\u0670]/.test(text)) return false;
+  return !/[\u064b-\u0650\u0652]{2}|ّّ|ٰٰ/.test(text);
+}
+cards.forEach((card, i) => {
+  const word = card.querySelector('mark').textContent;
+  const legend = document.createElement('legend');
+  legend.textContent = (i+1) + ' / ' + cards.length;
+  card.prepend(legend);
+  const choice = document.createElement('select');
+  choice.setAttribute('aria-label','الحكم على ' + word);
+  choice.required = true;
+  choice.add(new Option('اختر الحكم',''));
+  choice.add(new Option('قراءة واحدة','reading'));
+  choice.add(new Option('أكثر من قراءة','ambiguous'));
+  choice.add(new Option('تجاوز','skip'));
+  const input = document.createElement('input');
+  input.setAttribute('aria-label','تشكيل ' + word);
+  input.value = word;
+  input.disabled = true;
+  input.oninput = () => input.setCustomValidity(validate(word, input.value) ? '' : 'اضبط الكلمة مع الحفاظ على حروفها.');
+  choice.onchange = () => {
+    input.disabled = choice.value !== 'reading';
+    if (!input.disabled) { input.oninput(); input.focus(); }
+  };
+  card.append(choice, ' ', input);
+});
+document.getElementById('save').onclick = () => {
+  reviewer.setCustomValidity(reviewer.value.trim() ? '' : 'اكتب رمز المراجع.');
+  if (!reviewer.reportValidity()) return;
+  const records = [];
+  for (const card of cards) {
+    const choice = card.querySelector('select'), input = card.querySelector('input');
+    if (!choice.reportValidity()) return;
+    if (choice.value === 'reading') {
+      input.oninput();
+      if (!input.reportValidity()) return;
+    }
+    records.push({id: card.id, decision: choice.value, reading: choice.value === 'reading' ? input.value : null});
+  }
+  const result = {panel:'arabic-reader-v2', reviewer:reviewer.value.trim(), records};
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(result,null,2)], {type:'application/json'}));
+  link.download = 'arabic-review.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  message.textContent = 'طُلب حفظ الملف في مجلد التنزيلات.';
+};
+</script>
+</html>

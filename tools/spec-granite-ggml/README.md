@@ -79,6 +79,25 @@ With the models and audio from that workflow, run these checks separately.
    acceptance criterion for these single runs. See the
    [local measurements](../../docs/validation/spec-granite-cpu-20261224.md).
 
+5. `attention_ab.py` uses the pinned JFK and German WAVs and compares the
+   old padded graph to the ragged local-attention graph on one resident
+   model (including deterministic boundary crops). It compares all 21
+   retained stages, collapsed IDs and text, then alternates timed calls
+   without dumps. The old layout is selectable per call via
+   `CRISPASR_SPEC_GRANITE_PADDED_ATTENTION=1`; use `0` or unset for ragged.
+   Timings are diagnostic, not a target speedup gate. See the
+   [2026-12-29 receipt](../../docs/validation/spec-granite-attention-20261229.md).
+
+For an optional model-free x86 diagnostic, build this standalone project with
+`GGML_NATIVE=OFF`, AVX2 and dispatch variants (not a single native ISA), then
+run `python "$PORT/isa_ab.py" --probe native-build/spec-granite-isa-probe
+--levels 0 2 --output isa-ab.json` on an AVX512-VNNI host. Add level 1 only
+when AVX-VNNI is available. The tool refuses silent fallback or missing
+variant symbols. These fixed-input matrices are not a full-model gate.
+The distinct Granite Speech 5.0 regression also supports `--isa-pair`, or
+manual workflow input `granite5_only=true, granite5_isa_pair=true`, to retain
+fixed-input results and compare both ISA paths without doubling build jobs.
+
 For debugging only, `CRISPASR_GGUF_REPACK=0` disables the shared loader's packing.
 It affects the target as well, so use the initial unpacked draft build with the
 same target probe to isolate the effect of the draft loader.

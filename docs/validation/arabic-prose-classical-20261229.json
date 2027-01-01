@@ -1,0 +1,52 @@
+{
+  "pilot": "9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae",
+  "trial": "88faba443b55b34e75f39d116dfd7e859150f8339adce2aad20806e32652b8cf",
+  "works": {
+    "uyun-akhbar-al-rida-vol-1.csv": {
+      "pilot": {
+        "words": 72517,
+        "exact": 39018,
+        "internal": 47187,
+        "marked_letters": 210101,
+        "letters_matched": 183505,
+        "supplied_endings": 54904,
+        "endings_matched": 43511
+      },
+      "trial": {
+        "words": 72517,
+        "exact": 38122,
+        "internal": 45083,
+        "marked_letters": 210101,
+        "letters_matched": 183664,
+        "supplied_endings": 54904,
+        "endings_matched": 43710
+      },
+      "fixes": 1936,
+      "regressions": 2832,
+      "sha256": "3eb69eb7d986bb425bbec8bc4237acf4434e3f764f898146a4f21f2e209f73bc"
+    },
+    "uyun-akhbar-al-rida-vol-2.csv": {
+      "pilot": {
+        "words": 73689,
+        "exact": 43364,
+        "internal": 52024,
+        "marked_letters": 220770,
+        "letters_matched": 193715,
+        "supplied_endings": 55396,
+        "endings_matched": 43615
+      },
+      "trial": {
+        "words": 73689,
+        "exact": 42156,
+        "internal": 49582,
+        "marked_letters": 220770,
+        "letters_matched": 193711,
+        "supplied_endings": 55396,
+        "endings_matched": 43598
+      },
+      "fixes": 2193,
+      "regressions": 3401,
+      "sha256": "7a0ed2f8df4104a35e0c5f8af902c8306b53d1552b347c6904e4d392a87df867"
+    }
+  }
+}

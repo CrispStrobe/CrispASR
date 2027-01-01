@@ -279,6 +279,14 @@ jobs:
       - name: Install dependencies
         run: bash tools/ci-apt.sh update && bash tools/ci-apt.sh install -y cmake ninja-build g++ libopenblas-dev patchelf
 
+      # The Go static build disables the in-process phonemizer, but Kokoro's
+      # built-in G2Ps and subprocess fallback must still compile. Check both
+      # permissive configurations cheaply without a second full build/job.
+      - name: Check Kokoro with and without in-process eSpeak
+        run: |
+          g++ -std=c++17 -fsyntax-only -Isrc -Iinclude -Iggml/include -Iggml/src src/kokoro.cpp
+          g++ -std=c++17 -fsyntax-only -Isrc -Iinclude -Iggml/include -Iggml/src -DCRISPASR_ESPEAK_DLOPEN=1 src/kokoro.cpp
+
       - name: Install pinned capability-table formatter
         run: |
           python3 -m pip install clang-format==18.1.8

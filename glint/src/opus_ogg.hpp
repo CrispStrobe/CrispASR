@@ -69,8 +69,13 @@ public:
     void begin(int channels, int pre_skip, uint32_t input_sample_rate);
     // samples48: duration of this packet per channel at 48 kHz.
     void add_packet(const uint8_t* data, size_t len, int samples48);
-    // Marks the final page (EOS) and returns the file bytes.
-    const std::vector<uint8_t>& finish();
+    // Take completed pages. Keep the last packet for EOS and continue
+    // counting page numbers and granules across calls.
+    std::vector<uint8_t> drain();
+    // Return remaining pages, marking EOS. Optional audible_samples is the
+    // total after pre-skip at 48 kHz. Only the last packet may be trimmed.
+    // An invalid trim returns an empty buffer.
+    const std::vector<uint8_t>& finish(int64_t audible_samples = -1);
 
 private:
     void write_page(const uint8_t* body, size_t len, int htype,

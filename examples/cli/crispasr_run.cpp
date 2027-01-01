@@ -1832,7 +1832,12 @@ int process_one_input(CrispasrBackend& backend, const std::string& fname_inp, co
             // real language code (e.g. canary embeds "<|en|>" directly), causing
             // empty/garbage transcripts. Fall back to "en" — the safest default
             // when LID is unavailable. The user can override with `-l <code>`.
-            if (params.language == "auto") {
+            // Models that take no language as well keep "auto".
+            if (params.language == "auto" && backend.language_optional()) {
+                if (!params.no_prints)
+                    fprintf(stderr, "crispasr: LID failed and no -l was set — %s goes by the audio alone\n",
+                            backend.name());
+            } else if (params.language == "auto") {
                 if (!params.no_prints) {
                     fprintf(stderr, "crispasr: LID failed and no -l was set — "
                                     "defaulting to 'en'. Pass `-l <code>` to override.\n");
@@ -4288,12 +4293,12 @@ int crispasr_run_backend(const whisper_params& params_in) {
         }
     }
 
-    // Every piper voice speaks one language, and the default one is American: it read German with English
+    // Every piper voice speaks one language, and the default one is British English: it read German with English
     // sounds. An explicit voice file stays as it is.
     if (model_is_auto && backend_name == "piper" && !params.language.empty() && params.language != "auto" &&
         params.language.compare(0, 2, "en") != 0) {
         if (params.language.compare(0, 2, "de") == 0) {
-            params.model = "piper-de_DE-thorsten-medium-f16.gguf";
+            params.model = "piper-de_DE-thorsten_emotional-rdh-20261228-medium-f16.gguf";
             if (!params.no_prints)
                 fprintf(stderr, "crispasr: -l %s with --backend piper — using the voice %s\n", params.language.c_str(),
                         params.model.c_str());
@@ -5587,7 +5592,7 @@ int crispasr_run_backend(const whisper_params& params_in) {
         const int step_samples = (params.stream_step_ms * SR) / 1000;
         const int length_samples = (params.stream_length_ms * SR) / 1000;
         const int keep_samples = (params.stream_keep_ms * SR) / 1000;
-        const std::string stream_vad_path = crispasr_resolve_vad_model(params);
+        std::string stream_vad_path = crispasr_resolve_vad_model(params);
 
         crispasr_vad_options stream_vad_opts;
         stream_vad_opts.threshold = params.vad_threshold;
@@ -5602,6 +5607,26 @@ int crispasr_run_backend(const whisper_params& params_in) {
             stream_vad_opts.post_merge_policy = crispasr_vad_post_merge_policy::streaming_json;
             stream_vad_opts.stream_close_gap_ms = params.stream_vad_merge_gap_ms;
             stream_vad_opts.stream_final_silence_ms = params.stream_final_silence_ms;
+        }
+        // A VAD that cannot be used finds no speech at every step, and nothing would ever be decoded.
+        if (stream_vad_path.empty() ? params.vad || !params.vad_model.empty() : stream_vad_path != "webrtc") {
+            bool failed = stream_vad_path.empty();
+            if (!failed) {
+                const std::vector<float> silence(SR / 2, 0.0f);
+                crispasr_compute_vad_slices(silence.data(), (int)silence.size(), SR, stream_vad_path.c_str(),
+                                            stream_vad_opts, &failed);
+            }
+            if (failed && crispasr_compute_strict_reqs(params).vad) {
+                fprintf(stderr,
+                        "crispasr: error: required VAD model '%s' failed to load "
+                        "(--require-vad/--strict-pipeline).\n",
+                        params.vad_model.c_str());
+                return CRISPASR_STRICT_RC_VAD;
+            }
+            if (failed) {
+                fprintf(stderr, "crispasr: warning: streaming without VAD\n");
+                stream_vad_path.clear();
+            }
         }
         // Silero and Euphon VAD-R score each new frame once and keep their state, rather
         // than re-scoring the window from a reset state every step.

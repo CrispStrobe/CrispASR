@@ -209,6 +209,7 @@ struct canary_model {
 
     ggml_context* ctx = nullptr;
     ggml_backend_buffer_t buf = nullptr;
+    ggml_backend_buffer_t buf_plain = nullptr; // the weights that are not packed, if some are
 
     // Q8_0 repack of the F16 conv pw1/pw2 weights (issue #81, CRISPASR_FC_PW_Q8)
     core_conformer::PwRepackBuf pw_q8;
@@ -669,11 +670,13 @@ static bool canary_load_model(canary_model& model, canary_vocab& vocab, const ch
 
     // ---- pass 2: tensor data via shared helper ----
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, backend, "canary", wl)) {
+    if (!core_gguf::load_weights_repack_if_faster(path, backend, core_conformer::is_matrix_to_pack, nullptr, "canary",
+                                                  wl)) {
         return false;
     }
     model.ctx = wl.ctx;
     model.buf = wl.buf;
+    model.buf_plain = wl.buf_cpu;
     model.tensors = std::move(wl.tensors);
 
     // ---- bind named tensors ----
@@ -1923,6 +1926,8 @@ extern "C" void canary_free(struct canary_context* ctx) {
     ctx->model.qkv_fused.free();
     if (ctx->model.buf)
         core_gguf::release_weight_buffer(ctx->model.buf);
+    if (ctx->model.buf_plain)
+        core_gguf::release_weight_buffer(ctx->model.buf_plain);
     if (ctx->model.ctx)
         ggml_free(ctx->model.ctx);
     if (ctx->backend && ctx->backend != ctx->backend_cpu)

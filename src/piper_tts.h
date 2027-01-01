@@ -68,6 +68,12 @@ void piper_tts_set_speaker_id(struct piper_tts_context* ctx, int speaker_id);
 // Query model info.
 int piper_tts_sample_rate(const struct piper_tts_context* ctx);
 int piper_tts_num_speakers(const struct piper_tts_context* ctx);
+
+// Name of a speaker, or NULL if the file has no names. Owned by the context.
+const char* piper_tts_get_speaker_name(const struct piper_tts_context* ctx, int speaker_id);
+
+// Select a speaker by name. 0, or -2 if there is none. The names in some voices are numbers, too, but not the index.
+int piper_tts_set_speaker_by_name(struct piper_tts_context* ctx, const char* name);
 const char* piper_tts_espeak_voice(const struct piper_tts_context* ctx);
 
 // Returns true if phonemization is available (built-in G2P, espeak-ng, or popen).

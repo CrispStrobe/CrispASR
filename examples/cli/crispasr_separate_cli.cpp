@@ -17,8 +17,10 @@
 #include "voice_isolator.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -45,19 +47,36 @@ int interleave(const std::vector<float>& mono, const std::vector<std::vector<flo
 
 // Write the selected stems of a result view to disk. Returns files written.
 int write_stems(const crispasr_separation_view& v, const std::string& input, const whisper_params& params) {
+    core_wav_fmt::WavSampleFormat wav_fmt = core_wav_fmt::WavSampleFormat::Pcm16;
+    if (!core_wav_fmt::parse_wav_format(params.wav_format, wav_fmt)) {
+        fprintf(stderr, "crispasr: --separate: invalid WAV format '%s'\n", params.wav_format.c_str());
+        return 0;
+    }
     int written = 0;
     for (int s = 0; s < v.n_sources; s++) {
-        const std::string name = v.source_names[s] ? v.source_names[s] : ("stem" + std::to_string(s));
+        const std::string name =
+            (v.source_names && v.source_names[s]) ? v.source_names[s] : ("stem" + std::to_string(s));
         if (!crispasr_stem_selected(params.stems, name))
             continue;
         const std::string path = crispasr_stem_output_path(input, name, params.sep_output_dir);
-        const std::string blob = crispasr_stem_to_wav(v, s);
+        const std::string blob = crispasr_stem_to_wav(v, s, wav_fmt);
+        if (blob.empty()) {
+            fprintf(stderr, "crispasr: error: cannot encode stem '%s' as %s\n", name.c_str(),
+                    core_wav_fmt::wav_format_name(wav_fmt));
+            continue;
+        }
         std::ofstream f(path, std::ios::binary);
         if (!f) {
             fprintf(stderr, "crispasr: error: cannot write '%s'\n", path.c_str());
             continue;
         }
         f.write(blob.data(), (std::streamsize)blob.size());
+        // A buffered write may fail when close flushes the stream.
+        f.close();
+        if (!f) {
+            fprintf(stderr, "crispasr: error: cannot finish writing '%s'\n", path.c_str());
+            continue;
+        }
         if (!params.no_prints)
             fprintf(stderr, "crispasr: wrote %s (%d ch x %d @ %d Hz)\n", path.c_str(), v.n_channels, v.n_frames,
                     v.sample_rate);
@@ -72,6 +91,15 @@ int crispasr_run_separate(const whisper_params& params) {
     if (params.fname_inp.empty()) {
         fprintf(stderr, "crispasr: --separate needs an input file (-f)\n");
         return 2;
+    }
+    if (!params.sep_output_dir.empty()) {
+        // Before the separation, which can take minutes
+        std::error_code ec;
+        std::filesystem::create_directories(params.sep_output_dir, ec);
+        if (!std::filesystem::is_directory(params.sep_output_dir, ec)) {
+            fprintf(stderr, "crispasr: error: cannot create the folder '%s'\n", params.sep_output_dir.c_str());
+            return 1;
+        }
     }
     // Resolve the model. A separation model must be named/pathed or auto-
     // resolved via a separation backend key (--backend htdemucs|mel-band-roformer).
@@ -149,6 +177,7 @@ int crispasr_run_separate(const whisper_params& params) {
             mp.diarizer_path = diarizer.c_str();
             mp.batch_speakers = params.mtsidon_batch_speakers;
             mp.match_input_level = params.mtsidon_match_input_level;
+            mp.refresh_cache = params.mtsidon_refresh_cache;
             auto* ctx = mt_sidon_init_from_file(model.c_str(), mp);
             if (!ctx) {
                 rc = 2;
@@ -296,7 +325,8 @@ int crispasr_run_separate(const whisper_params& params) {
             v.sample_rate = r->sample_rate;
             v.sources = r->sources;
             v.source_names = r->source_names;
-            write_stems(v, fname, params);
+            if (write_stems(v, fname, params) == 0)
+                rc = 1;
             mel_band_roformer_result_free(r);
             mel_band_roformer_free(ctx);
 
@@ -336,7 +366,8 @@ int crispasr_run_separate(const whisper_params& params) {
             v.sample_rate = r->sample_rate;
             v.sources = r->sources;
             v.source_names = r->source_names;
-            write_stems(v, fname, params);
+            if (write_stems(v, fname, params) == 0)
+                rc = 1;
             htdemucs_result_free(r);
             htdemucs_free(ctx);
 

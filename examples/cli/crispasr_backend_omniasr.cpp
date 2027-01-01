@@ -21,6 +21,8 @@ public:
     ~OmniasrBackend() override { OmniasrBackend::shutdown(); }
 
     const char* name() const override { return "omniasr"; }
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         // Beam-search applies only to the LLM variant; the matrix lists it
         // there. CTC variant ignores beam_size at the decode layer.
@@ -44,12 +46,6 @@ public:
         cp.use_gpu = crispasr_backend_should_use_gpu(params);
         if (crispasr_env::get("CRISPASR_OMNIASR_DEBUG"))
             cp.verbosity = 2;
-        // Pass language for LLM variant (e.g. "eng_Latn" from -l en)
-        // The LLM model uses this for language conditioning
-        if (!params.language.empty() && params.language != "auto")
-            lang_str_ = params.language;
-        if (!lang_str_.empty())
-            cp.language = lang_str_.c_str();
         ctx_ = omniasr_init_from_file(params.model.c_str(), cp);
         return ctx_ != nullptr;
     }
@@ -62,7 +58,7 @@ public:
             return out;
 
         constexpr int SR = 16000;
-        omniasr_set_ctc_language(ctx_, params.language.c_str()); // "auto" is no code: the audio decides
+        omniasr_set_language(ctx_, params.language.c_str()); // "auto" is no code: the audio decides
         // LLM variant: capture per-token confidence. CTC variant returns
         // nullptr from the with_probs path — fall back to the plain entry.
         // Best-of-N: when temperature > 0 and best_of > 1, run N seeded
@@ -177,7 +173,6 @@ public:
 
 private:
     omniasr_context* ctx_ = nullptr;
-    std::string lang_str_;
     crispasr_ctc_logits last_logits_;
 };
 

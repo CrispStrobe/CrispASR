@@ -149,19 +149,14 @@ int main(){
         fixture = json.loads(
             (ROOT / "tests/fixtures/melotts-rqs-original.json").read_text()
         )
-        source = (ROOT / "src/melotts.cpp").read_text()
-        code = (
-            """#include <vector>
-#include <cmath>
-#include <algorithm>
-"""
-            + function(source, "static float rqs_inverse(")
-            + """
+        self.assertIn(
+            "core_rq_spline::inverse(", (ROOT / "src/melotts.cpp").read_text()
+        )
+        code = """#include "core/rq_spline.h"
 extern "C" float evaluate(float y,const float* w,const float* h,const float* d){
- return rqs_inverse(y,w,h,d,10,-5,5);
+ return core_rq_spline::inverse(y,w,h,d,10,-5,5);
 }
 """
-        )
         guard()
         with tempfile.TemporaryDirectory(prefix="melo-rqs-") as temp:
             path = Path(temp)
@@ -173,6 +168,8 @@ extern "C" float evaluate(float y,const float* w,const float* h,const float* d){
                     "-std=c++17",
                     "-shared",
                     "-fPIC",
+                    "-I",
+                    str(ROOT / "src"),
                     str(path / "test.cpp"),
                     "-o",
                     str(library),

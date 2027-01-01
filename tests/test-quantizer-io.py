@@ -103,6 +103,21 @@ class QuantizerIO(unittest.TestCase):
                 self.assertIn('injected tensor failure', run.stderr)
                 self.assert_failed(run)
 
+    def test_threads_that_do_not_start(self):
+        # The first of three starts, the main thread does the work of the others.
+        header = b'GGUF' + struct.pack('<IQQ', 3, 1, 1)
+        header += string('general.architecture') + struct.pack('<I', 8) + string('test')
+        header += string('linear.weight') + struct.pack('<IQQIQ', 2, 32, 8, 0, 0)
+        self.source.write_bytes(header + bytes(-len(header) % 32) + struct.pack('<256f', *range(256)))
+        self.original = self.source.read_bytes()
+        one, few = self.root / 'one.gguf', self.root / 'few.gguf'
+        run = self.run_quant(one, None, ('--threads', '1'))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        run = self.run_quant(few, 'thread', ('--threads', '4'))
+        self.assertIn('injected thread failure', run.stderr)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(one.read_bytes(), few.read_bytes())
+
     def test_successful_interposer_control(self):
         normal, observed = self.root / 'normal.gguf', self.root / 'observed.gguf'
         for output, fault in ((normal, None), (observed, 'none')):

@@ -26,6 +26,7 @@
 #include "core/dither.h"
 #include "core/mel.h"
 #include "core/parallel_for.h"
+#include "core/repetition_guard.h"
 #include "core/sched_prof.h"
 #include "core/step_graph_cache.h"
 #include "core/spm_bpe.h"
@@ -439,8 +440,8 @@ bool load(model& m, const char* path, ggml_backend_t backend) {
     int n_repacked = 0;
     const bool loaded =
         core_cpu_backend::is_cpu(backend)
-            ? core_gguf::load_weights_repack(path, backend, is_matmul_weight, nullptr, kTag, wl, &n_repacked,
-                                             /*prefer_amx=*/true)
+            ? core_gguf::load_weights_repack_if_faster(path, backend, is_matmul_weight, nullptr, kTag, wl, &n_repacked,
+                                                       /*on_others=*/true)
             : core_gguf::load_weights(path, backend, kTag, wl);
     if (!loaded)
         return false;
@@ -1987,7 +1988,9 @@ std::vector<int> spec_widths(const char* config, int ctx_len) {
 
 bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt, int max_new,
             std::vector<int32_t>& out, std::vector<float>* logprobs, std::vector<float>* all_logits,
-            double* replay_ms = nullptr, const ctc_shadow_draft* ctc_draft = nullptr) {
+            double* replay_ms = nullptr, const ctc_shadow_draft* ctc_draft = nullptr, int* repetition_step = nullptr) {
+    if (repetition_step)
+        *repetition_step = 0;
     decode_scratch scratch_guard{c};
     const auto& hp = c->m.hp;
     if (c->params.beam_size > 1 && !all_logits && c->batch_beam && !c->flash) {
@@ -2000,6 +2003,7 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
             return false;
         core_beam_decode::Config bc;
         bc.semantics = core_beam_decode::Semantics::HF;
+        bc.repetition_step = repetition_step;
         bc.max_new_tokens = std::min(hp.max_length, (int)c->bt.kv_k->ne[1]) - P;
         if (max_new > 0)
             bc.max_new_tokens = std::min(bc.max_new_tokens, max_new);
@@ -2073,6 +2077,7 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
         };
         core_beam_decode::Config bc;
         bc.semantics = core_beam_decode::Semantics::HF;
+        bc.repetition_step = repetition_step;
         bc.max_new_tokens = limit;
         bc.eos_id = hp.eos;
         bc.vocab_size = hp.vocab;
@@ -2101,6 +2106,7 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
     core_context_bias::MatchState hw;
     std::vector<int> counts(c->frequency_penalty > 0.0f ? (size_t)hp.vocab : 0);
     std::vector<float> scratch;
+    core_repetition::State repetition;
     for (int step = 0; step < limit; step++) {
         if (all_logits)
             all_logits->insert(all_logits->end(), logits.begin(), logits.end());
@@ -2115,6 +2121,10 @@ bool greedy(cohere_v2_context* c, const float* enc, int T_enc, const std::vector
             logprobs->push_back(log_softmax_at(logits, t));
         if (step + 1 == limit)
             break;
+        if (repetition_step && !shadow && !all_logits && repetition.advance(out.data(), out.size())) {
+            *repetition_step = step + 1;
+            break; // drain any queued K-step block below
+        }
         // the block's next row is valid only if it was computed from this token
         if (pi > 0 && pi < pending.size() && dev[pi - 1] == t) {
             logits.swap(pending[pi++]);
@@ -2321,7 +2331,7 @@ bool decoder_kstep_batch(cohere_v2_context* c, const std::vector<int32_t>& ids, 
 // (stop at EOS or the length limit); finished sequences keep stepping in lockstep, their logits unused.
 bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, const std::vector<int>& T_encs,
                   const std::vector<int32_t>& prompt, int max_new, std::vector<std::vector<int32_t>>& outs,
-                  std::vector<std::vector<float>>& lps) {
+                  std::vector<std::vector<float>>& lps, std::vector<int>* repetition_steps = nullptr) {
     decode_scratch scratch_guard{c};
     const auto& hp = c->m.hp;
     const int B = (int)encs.size(), V = hp.vocab, P = (int)prompt.size();
@@ -2340,6 +2350,9 @@ bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, c
     if (!decoder_step_batch(c, ids, P, 0, logits))
         return false;
     std::vector<char> done(B, 0);
+    std::vector<core_repetition::State> repetition(repetition_steps ? B : 0);
+    if (repetition_steps)
+        repetition_steps->assign(B, 0);
     int n_past = P;
     // K-step blocks (c->kstep > 1): pend[i] are the logits after feeding the device tokens dev[i-1]
     std::vector<std::vector<float>> pend;
@@ -2365,6 +2378,11 @@ bool greedy_batch(cohere_v2_context* c, const std::vector<const float*>& encs, c
                 counts[b][(size_t)t]++;
             core_context_bias::advance(c->hotword_trie, hws[b], t);
             lps[b].push_back(log_softmax_at(lb, t));
+            if (repetition_steps && step + 1 < limit && repetition[b].advance(outs[b].data(), outs[b].size())) {
+                (*repetition_steps)[b] = step + 1;
+                done[b] = 1;
+                continue;
+            }
             ids[b] = t;
             live++;
         }
@@ -2840,34 +2858,19 @@ std::vector<word_labels> map_to_ctc_labels(const model& m, const std::string& te
 // Inspect the entire sequence: a loop may end before EOS, so a tail-only test
 // misses the reported 183-token あ run.
 bool excessive_repetition(const std::vector<int32_t>& ids) {
-    constexpr size_t min_repeats = 32;
-    for (size_t period = 1; period <= 4; ++period) {
-        size_t matching = 0;
-        for (size_t i = period; i < ids.size(); ++i) {
-            matching = ids[i] == ids[i - period] ? matching + 1 : 0;
-            if (matching >= period * (min_repeats - 1))
-                return true;
-        }
-    }
-    constexpr size_t window = 128, max_distinct = 40;
-    std::unordered_map<int32_t, int> in_window;
-    for (size_t i = 0; i < ids.size(); ++i) {
-        ++in_window[ids[i]];
-        if (i >= window) {
-            const auto old = in_window.find(ids[i - window]);
-            if (--old->second == 0)
-                in_window.erase(old);
-        }
-        if (i + 1 >= window && in_window.size() <= max_distinct)
+    core_repetition::State repetition;
+    for (size_t n = 1; n <= ids.size(); ++n)
+        if (repetition.advance(ids.data(), n))
             return true;
-    }
     return false;
 }
 
 bool retry_repetitive_decode(cohere_v2_context* c, const float* enc, int T_enc, const std::vector<int32_t>& prompt,
-                             std::vector<int32_t>& ids, std::vector<float>& logprobs) {
+                             std::vector<int32_t>& ids, std::vector<float>& logprobs, int* repetition_step = nullptr) {
     const int requested_beam = c->params.beam_size;
-    if (requested_beam >= 5 || !excessive_repetition(ids))
+    // An aborted beam search has no winning tokens to inspect.
+    const bool aborted = repetition_step && *repetition_step;
+    if (requested_beam >= 5 || (!aborted && !excessive_repetition(ids)))
         return false;
     std::vector<int32_t> retry_ids;
     std::vector<float> retry_lp;
@@ -2877,9 +2880,15 @@ bool retry_repetitive_decode(cohere_v2_context* c, const float* enc, int T_enc, 
         ~restore_beam() { beam = saved; }
     } restore{c->params.beam_size, requested_beam};
     c->params.beam_size = 5;
-    const bool ok = greedy(c, enc, T_enc, prompt, c->params.max_new_tokens, retry_ids, &retry_lp, nullptr);
-    if (!ok || retry_ids.empty() || excessive_repetition(retry_ids) || detok(c->m, retry_ids).empty())
+    int retry_step = 0;
+    const bool ok = greedy(c, enc, T_enc, prompt, c->params.max_new_tokens, retry_ids, &retry_lp, nullptr, nullptr,
+                           nullptr, repetition_step ? &retry_step : nullptr);
+    if (retry_step && std::getenv("CRISPASR_COHERE_V2_BENCH"))
+        fprintf(stderr, "%s: bench beam-5 retry stopped at step %d (repetition)\n", kTag, retry_step);
+    if (!ok || retry_step || retry_ids.empty() || excessive_repetition(retry_ids) || detok(c->m, retry_ids).empty())
         return false;
+    if (repetition_step)
+        *repetition_step = 0;
     ids.swap(retry_ids);
     logprobs.swap(retry_lp);
     return true;
@@ -2895,6 +2904,7 @@ struct chunk_state {
     bool ctc_ready = false;
     double mel_ms = 0, enc_ms = 0, dec_ms = 0;
     bool looping = false;
+    int repetition_step = 0; // nonzero: incomplete, never emit this decode
 };
 
 // An explicit width selects a real decode. Never inherit a sweep, a shadow
@@ -3011,7 +3021,7 @@ bool decode_in_parts(const float* s, int a, int b, int sr, int hop, const std::f
         st.b = part.second;
         if (!decode(st))
             return false;
-        st.looping = excessive_repetition(st.ids);
+        st.looping = st.repetition_step || excessive_repetition(st.ids);
         if (st.looping && st.b - st.a >= 2 * sr) {
             if (!decode_in_parts(s, st.a, st.b, sr, hop, decode, out))
                 return false;
@@ -4074,6 +4084,9 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
     const bool want_head_shadow = !head_widths.empty();
     const bool want_ctc_shadow = !ctc_widths.empty();
     const int decode_width = spec_decode_width(ctx, want_words, lang, md, spans.size());
+    const char* oracle = std::getenv("CRISPASR_COHERE_V2_SPEC_ORACLE");
+    const bool early_abort = !core_env::explicitly_off("CRISPASR_COHERE_V2_EARLY_ABORT") && !decode_width &&
+                             !want_head_shadow && !want_ctc_shadow && !(oracle && *oracle);
     const int n_batches = (int)((spans.size() + group - 1) / group);
     int workers = group > 1 ? std::min(ctx->batch_workers, n_batches) : 1;
     // Step-cache and single-sequence K-step allocate directly, outside allocate_graph.
@@ -4155,10 +4168,14 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 return false;
             double replay_ms = 0;
             const auto t0 = clk::now();
+            // Below the split limit keep a complete original in case the retry also loops.
+            const bool can_split = st.b - st.a >= 2 * hp.sample_rate;
             if (!greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
-                        &replay_ms, st.ctc_ready ? &st.ctc_draft : nullptr))
+                        &replay_ms, st.ctc_ready ? &st.ctc_draft : nullptr,
+                        early_abort && can_split ? &st.repetition_step : nullptr))
                 return false;
-            retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
+            retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp,
+                                    early_abort ? &st.repetition_step : nullptr);
             st.dec_ms = ms(t0, clk::now()) - replay_ms;
             return true;
         };
@@ -4184,7 +4201,8 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 }
                 if ((!decode_width || fallback) &&
                     !greedy(c, st.enc.data(), st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr,
-                            &replay_ms, st.ctc_ready && !decode_width ? &st.ctc_draft : nullptr))
+                            &replay_ms, st.ctc_ready && !decode_width ? &st.ctc_draft : nullptr,
+                            early_abort ? &st.repetition_step : nullptr))
                     return false;
                 st.dec_ms = ms(t_dec, clk::now()) - replay_ms + (decode_width ? st.ctc_draft.draft_ms : 0);
                 if (fallback) {
@@ -4202,27 +4220,36 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
                 }
             }
         }
+        // Keep the original batch layout available for a full replay even after earlier
+        // chunks have been moved to the output or replaced by their parts.
+        std::vector<std::vector<float>> batch_enc;
+        std::vector<const float*> encs;
+        std::vector<int> tes;
+        std::vector<std::vector<int32_t>> outs;
+        std::vector<std::vector<float>> lps;
         if (group > 1) {
-            std::vector<const float*> encs;
-            std::vector<int> tes;
+            batch_enc.reserve(cs.size());
             for (auto& st : cs) {
-                encs.push_back(st.enc.data());
+                batch_enc.push_back(std::move(st.enc));
+                encs.push_back(batch_enc.back().data());
                 tes.push_back(st.T_enc);
             }
-            std::vector<std::vector<int32_t>> outs;
-            std::vector<std::vector<float>> lps;
             double replay_ms = 0;
             const auto t_dec = clk::now();
             if (cs.size() == 1) { // a lone last chunk: the single-sequence path
                 if (!greedy(c, encs[0], tes[0], prompt, c->params.max_new_tokens, cs[0].ids, &cs[0].lp, nullptr,
-                            &replay_ms))
+                            &replay_ms, nullptr, early_abort ? &cs[0].repetition_step : nullptr))
                     return false;
             } else {
-                if (!greedy_batch(c, encs, tes, prompt, c->params.max_new_tokens, outs, lps))
+                std::vector<int> steps;
+                if (!greedy_batch(c, encs, tes, prompt, c->params.max_new_tokens, outs, lps,
+                                  early_abort ? &steps : nullptr))
                     return false;
                 for (size_t k = 0; k < cs.size(); k++) {
                     cs[k].ids = std::move(outs[k]);
                     cs[k].lp = std::move(lps[k]);
+                    if (early_abort)
+                        cs[k].repetition_step = steps[k];
                 }
             }
             const double dt =
@@ -4230,23 +4257,50 @@ extern "C" struct cohere_v2_result* cohere_v2_transcribe_with_timestamps(struct 
             for (auto& st : cs)
                 st.dec_ms = dt;
         }
+        bool replayed = false;
         std::vector<chunk_state> done;
-        for (auto& st : cs) {
+        for (size_t k = 0; k < cs.size(); k++) {
+            auto& st = cs[k];
             // Retry only pathological chunks: first with beam 5 on the encoder
             // output we already have (this also covers batched greedy output),
             // then in parts. Never truncate repetitions and call that recovery.
-            if (!excessive_repetition(st.ids)) {
+            if (!st.repetition_step && !excessive_repetition(st.ids)) {
                 done.push_back(std::move(st));
                 continue;
             }
             const double t0 = st.a / (double)hp.sample_rate, t1 = st.b / (double)hp.sample_rate;
             const auto retry_start = clk::now();
-            const bool recovered = retry_repetitive_decode(c, st.enc.data(), st.T_enc, prompt, st.ids, st.lp);
+            const float* enc = group > 1 ? encs[k] : st.enc.data();
+            if (bench && st.repetition_step)
+                fprintf(stderr, "%s: bench %.2f-%.2f s beam %d stopped at step %d (repetition)\n", kTag, t0, t1,
+                        c->params.beam_size, st.repetition_step);
+            const bool recovered = retry_repetitive_decode(c, enc, st.T_enc, prompt, st.ids, st.lp,
+                                                           early_abort ? &st.repetition_step : nullptr);
             st.dec_ms += ms(retry_start, clk::now());
             std::vector<chunk_state> parts;
             if (recovered || !decode_in_parts(samples, st.a, st.b, hp.sample_rate, hp.hop, decode_part, parts)) {
-                st.looping = !recovered;
                 parts.clear();
+                if (st.repetition_step) {
+                    // Splitting failed. Rebuild the original without early stopping, at most once per batch.
+                    const auto start = clk::now();
+                    if (cs.size() == 1) {
+                        st.ids.clear();
+                        st.lp.clear();
+                        if (!greedy(c, enc, st.T_enc, prompt, c->params.max_new_tokens, st.ids, &st.lp, nullptr))
+                            return false;
+                    } else {
+                        if (!replayed && !greedy_batch(c, encs, tes, prompt, c->params.max_new_tokens, outs, lps))
+                            return false;
+                        replayed = true;
+                        st.ids = std::move(outs[k]);
+                        st.lp = std::move(lps[k]);
+                    }
+                    st.repetition_step = 0;
+                    st.dec_ms += ms(start, clk::now());
+                    if (bench)
+                        fprintf(stderr, "%s: bench %.2f-%.2f s using full replay after failed split\n", kTag, t0, t1);
+                }
+                st.looping = !recovered;
                 parts.push_back(std::move(st));
             }
             if (c->params.verbosity > 0) {

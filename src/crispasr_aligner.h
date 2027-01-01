@@ -2,8 +2,8 @@
 //
 // LLM-based backends (qwen3, voxtral, voxtral4b, granite) emit plain text
 // without per-word timestamps. A second pass through a CTC aligner
-// produces frame-aligned word timings. Three model families are supported behind
-// one entry point:
+// produces frame-aligned word timings. The following model families share one
+// entry point:
 //
 //   * canary-ctc-aligner   FastConformer + CTC head, 16k SentencePiece
 //                          vocab covering 25+ European languages. The
@@ -21,6 +21,11 @@
 //                          (wav2vec2, HuBERT, data2vec CTC). Selected when
 //                          the filename or GGUF architecture identifies that
 //                          family. Uses the shared CTC Viterbi DP.
+//
+//   * nemotron-fa-reference Original CPU, opt-in SentencePiece/ICU build.
+//                          Selected by exact GGUF architecture, not filename.
+//                          Explicit ASCII-whitespace units, no CJK splitting.
+//                          Hybrid companion GGUF is not runnable here.
 //
 // Shared by the CLI, the C-ABI wrapper `crispasr_align_words_abi` in
 // crispasr_c_api.cpp, and every language binding that reaches through
@@ -44,9 +49,10 @@ struct CrispasrAlignedWord {
     int64_t t0_cs = 0; // centiseconds, absolute (includes t_offset_cs)
     int64_t t1_cs = 0;
     std::vector<CrispasrAlignedCharacter> characters{}; // measured wav2vec2 CTC labels only
-    // Number of transcript alignment units represented by this measured span.
+    // Number of transcript alignment units represented by this span.
     // Qwen3's 80 ms grid can tie one or two adjacent characters; they are
-    // coalesced into a neighboring positive span, not given invented times.
+    // coalesced into a neighboring measured span. An isolated single zero
+    // retains one bounded grid cell with input_units == 1 (#816).
     size_t input_units = 1;
 };
 
@@ -77,7 +83,7 @@ CrispasrAlignmentAudioRange crispasr_alignment_audio_range(int64_t segment_t0_cs
 
 /// Split text into alignment "words": whitespace-delimited for
 /// space-delimited languages, per-character for CJK. This is the exact
-/// splitter the aligner backends use — callers that map aligned words back
+/// splitter used for legacy models and grouping counts — callers that map aligned words back
 /// onto larger units (SRT cues, lines) must count with this, not with a
 /// naive space count.
 // True when the aligner model path selects the Qwen3 forced-aligner runtime

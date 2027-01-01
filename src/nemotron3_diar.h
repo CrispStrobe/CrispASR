@@ -24,6 +24,10 @@ struct nemotron3_diar_params {
     int n_threads;
     bool use_gpu;
     int verbosity; // 0 silent, 1 normal, 2 verbose
+    // Sidon PR #27 cache ranking for long recordings: once the speaker cache has been
+    // compressed, favor clear recent frames and retain strong old examples per active
+    // channel. Default false keeps transformers' rule; MT-Sidon enables it.
+    bool refresh_cache;
 };
 
 struct nemotron3_diar_params nemotron3_diar_default_params(void);

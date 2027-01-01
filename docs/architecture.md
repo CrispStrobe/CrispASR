@@ -833,8 +833,10 @@ know the language, so the decoder settles for one script per text, plus Latin
 (`src/core/ctc_script.h`); `-l` helps where the audio leaves it open.
 
 **LLM variant** (`omniasr-llm-300m-v2`): Encoder projection (1024→4096)
-+ language conditioning (1694 FLORES-200 codes) + autoregressive decode.
-Best quality for the 1600+ language family.
++ language conditioning (1693 languages, `src/core/omniasr_langs.h`) +
+autoregressive decode. `-l` takes `de`, `deu` or `deu_Latn`; without a
+language the model gets none and goes by the audio. Best quality for the
+1600+ language family.
 
 **Unlimited variant** (`omniasr-llm-unlimited-300m-v2`): Same architecture
 but trained with a streaming segment-token protocol. Audio is split into
@@ -1268,6 +1270,12 @@ a start/end timestamp in seconds and a speaker label (`[S01]`, `[S02]`,
 etc.). The CLI adapter parses these into `crispasr_segment` entries with
 native timestamps and speaker IDs.
 
+**Long recordings:** up to 5 minutes are decoded in one pass, so speakers keep
+their number and no sentence is cut at a 30 s mark. Longer ones are split at
+quiet points, and the speaker numbers start again in each part. `--chunk-seconds 0`
+forces one pass (the model takes 90 minutes; about 0.2 GB of memory per minute,
+and it leaves out more sentences), `--chunk-seconds N` smaller pieces.
+
 **Prompt format:** ChatML with a system instruction requesting timestamped,
 speaker-labelled transcription. Hotwords are injected into the system prompt
 via `热词提示：word1, word2`. The user turn wraps the audio pad sequence
@@ -1615,6 +1623,60 @@ Deterministic output — same input always produces the same audio.
 Tokenizer: ARPABET vocabulary (115 tokens: space + 24 consonants +
 45 stressed vowels + 26 lowercase chars + apostrophe + 15 punct +
 pad/blank/oov). Currently character-level; G2P not yet implemented.
+
+### tiny-voca
+
+Tiny-Voca v2 (`oddadmix/tiny-voca-arabic-code-switching`, Apache-2.0,
+4.54M params), GGUF (184 tensors, PyTorch state_dict names, 22.24 MB F32
+reference), 24 kHz mono, two voices (`arcs_male`, `arcs_female`). **Not VITS.**
+Published at `cstr/tiny-voca-GGUF`: F16 13.22 MB (default of `-m auto`), guard
+`q4_0` recipe 13.59 MB (44 block matmuls F16 + 8 small matrices F32), F32
+22.24 MB. A
+feed-forward transformer with a pitch-driven source-filter waveform head
+(verified from the Hugging Face reference code `tiny_voca/model.py`):
+
+- **Phoneme encoder** — Embedding(86, 192) + stress Embedding(3, 192) + voice
+  Embedding(2, 192), 4 transformer blocks: pre-LN rotary self-attention (4
+  heads × 48 dims, scale 1/√48), depthwise Conv1d(k=7, pad 3), GELU
+  feed-forward 192→640→192, final LayerNorm (eps 1e-5). 86-symbol shared
+  Arabic+English IPA inventory (ids 0–3 specials, 5–11 punctuation, 12+ phones,
+  `<unk>` counts as a phone).
+- **Duration predictor** — Conv1d(k=3, 192→128) + GELU + LN → Conv1d(k=3,
+  128→128) + GELU + LN → Linear(128→2): `log(1+frames)` and a "has a pause"
+  logit. `frames = round((exp(clamp(log_frames + calibration, 0, log 401)) − 1)
+  / speed).clamp_min(1)`; calibration phone +0.008 / pause +0.0 (checkpoint
+  metadata). A token is present if it is a phone or the pause logit > 0;
+  absent tokens get 0 frames.
+- **Frame expansion** — repeat token states by duration, add
+  `frame_position(rel, 1−rel, log1p(owned)/4)` + voice embedding.
+- **Prosody stack** — 2 blocks → Linear(192→3): log(F0/200), voiced logit,
+  normalised log-energy. Vowel frames (by owning token) clamp their voicing
+  logit to ≥ 2.0 and are gated voiced = 1. `pitch_range` widens the contour
+  around the utterance's voiced mean; `pitch_shift` is added to log F0;
+  F0 = clamp(200·exp(pitch), 50, 600).
+- **Acoustic stack** — condition `[clamp(pitch,−2,1.5), voiced?, clamp(energy,
+  −4.5,3)]` projected to 192 and added to the prosody hidden; 5 blocks.
+- **Source-filter head** — two linear heads from the acoustic state:
+  harmonic 192→98 (80 causal + 16 anti-causal cepstrum coefficients + 2
+  sub-frame gains) and noise 192→36 (32 coefficients + 4 gains). Cepstra are
+  interpolated over 2 (synth FFT 512, hop 128) and 4 (noise FFT 256, hop 64)
+  sub-frames per frame, liftered, and turned into complex responses
+  `exp(clamp(rfft(cepstrum), −14, 6))` (anti-causal coefficients mirrored to
+  the end). The harmonic source is a unit-power band-limited pulse train
+  (harmonics < 0.47·24 kHz, float64 phase) interpolated in log-F0, gated by
+  `0.1 + 0.9·moving_average(voiced, 97 samples)`; the noise source is gaussian
+  (seedable) with no pulsed-noise modulation (`pulsed_noise` off in this
+  checkpoint). Both are filtered with a centred STFT, overlap-add / Hann
+  (periodic, 4× overlap) and summed: hop 256 samples per frame, 24 kHz out.
+- **Text front end** — `src/core/tiny_voca_text.cpp`: Arabic MSA rules on
+  vowelled text (CATT-derived glossary stands in for the neural diacritizer),
+  English via the bundled dizione lexicon (124,926 words) + digits as English
+  cardinals + letter-name fallback, Arabic numbers via the upstream tables.
+  See [docs/tts.md](tts.md#tiny-voca--arabic--english-code-switching).
+- **Runtime** — `src/tiny_voca_tts.cpp`, hand-written CPU float loops with
+  `core_cpu_linear` for the projections and `core_fft` radix-2 for the STFT;
+  no ggml graph (so `use_gpu` is accepted and ignored). Numeric parity against
+  the PyTorch reference: audio cos 0.99999999, max abs 4.77e-05.
 
 ### bananamind-tts
 

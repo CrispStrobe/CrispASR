@@ -15,6 +15,11 @@
 #include "gguf.h"
 #include "qwen3_asr.h"
 #include "wav2vec2-ggml.h"
+#ifdef CRISPASR_HAVE_NEMOTRON_FA
+#include "nemotron_fa_dispatch.h"
+#include "nemotron_fa_original_gguf.h"
+#include <exception>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -33,12 +38,15 @@
 // are 300 MB–1 GB and the load/free dominates wall time for short segments.
 namespace {
 
-enum class AlignerType { None, Qwen3FA, Wav2Vec2, CanaryCTC };
+enum class AlignerType { None, Qwen3FA, Wav2Vec2, CanaryCTC, NemotronOriginal };
 
 static std::mutex g_aligner_cache_mtx;
 static void* g_aligner_cache_ctx = nullptr;
 static std::string g_aligner_cache_path;
 static AlignerType g_aligner_cache_type = AlignerType::None;
+#ifdef CRISPASR_HAVE_NEMOTRON_FA
+static int g_nemotron_cache_threads = 0;
+#endif
 
 static void aligner_cache_free_locked() {
     if (!g_aligner_cache_ctx)
@@ -59,6 +67,12 @@ static void aligner_cache_free_locked() {
     case AlignerType::CanaryCTC:
         canary_ctc_free((canary_ctc_context*)g_aligner_cache_ctx);
         break;
+#ifdef CRISPASR_HAVE_NEMOTRON_FA
+    case AlignerType::NemotronOriginal:
+        delete static_cast<nemotron_fa::gguf_original*>(g_aligner_cache_ctx);
+        g_nemotron_cache_threads = 0;
+        break;
+#endif
     default:
         break;
     }
@@ -235,7 +249,7 @@ std::string gguf_architecture(const std::string& path) {
 
     std::string arch;
     const int key = gguf_find_key(gctx, "general.architecture");
-    if (key >= 0) {
+    if (key >= 0 && gguf_get_kv_type(gctx, key) == GGUF_TYPE_STRING) {
         if (const char* s = gguf_get_val_str(gctx, key))
             arch = s;
     }
@@ -266,9 +280,14 @@ static constexpr int QWEN3_FA_MAX_CHUNK_SAMPLES = 120 * 16000; // 120 s @ 16 kHz
 
 // The timestamp head has an 80 ms grid, so a fast syllable can tie its neighbor.
 // Coalesce at most two tied units into an adjacent *measured* positive span.
-// A longer run, a tie without an adjacent span, or an all-zero result is not a
-// usable alignment. Never invent sub-frame timestamps to make it look valid.
-static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<CrispasrAlignedWord> words) {
+// An isolated single zero between pauses instead retains its own grid cell
+// (#816), bounded by the next word and the clip's existing final-cell allowance.
+// This is quantization uncertainty, not a newly measured word duration. Never
+// spread collapsed runs across silence or turn an all-zero result into speech.
+static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<CrispasrAlignedWord> words,
+                                                            int64_t max_end_cs) {
+    if (std::none_of(words.begin(), words.end(), [](const CrispasrAlignedWord& w) { return w.t1_cs > w.t0_cs; }))
+        return {};
     std::vector<CrispasrAlignedWord> out;
     for (size_t i = 0; i < words.size();) {
         if (words[i].t1_cs > words[i].t0_cs) {
@@ -299,6 +318,15 @@ static std::vector<CrispasrAlignedWord> coalesce_qwen3_ties(std::vector<Crispasr
                 joined.input_units += words[i].input_units;
             }
             out.push_back(std::move(joined));
+        } else if (end - i == 1 && (i == 0 || words[i - 1].t1_cs > words[i - 1].t0_cs) &&
+                   (end == words.size() || words[end].t1_cs > words[end].t0_cs)) {
+            // Use raw neighbours: a repaired zero must not anchor another zero.
+            const int64_t limit = end < words.size() ? std::min(max_end_cs, words[end].t0_cs) : max_end_cs;
+            if (tick >= limit)
+                return {};
+            // Subtract before adding to avoid overflowing an absolute timestamp.
+            words[i].t1_cs = tick + std::min<int64_t>(8, limit - tick);
+            out.push_back(std::move(words[i++]));
         } else {
             fprintf(stderr, "crispasr[aligner-qwen3]: isolated zero-duration unit at %lld cs; discarding alignment\n",
                     (long long)tick);
@@ -360,7 +388,7 @@ static std::vector<CrispasrAlignedWord> align_qwen3_fa_one_chunk(qwen3_asr_conte
         previous_end_cs = stop_cs;
         previous_end_ms = end_ms[i];
     }
-    return coalesce_qwen3_ties(std::move(out));
+    return coalesce_qwen3_ties(std::move(out), t_offset_cs + end_cs + 8);
 }
 
 std::vector<CrispasrAlignedWord> align_qwen3_fa(const std::string& model_path, const std::vector<std::string>& words,
@@ -484,6 +512,9 @@ std::vector<CrispasrAlignedWord> align_wav2vec2_ctc(const std::string& model_pat
 // Ultra checkpoint "Qwen3-ForcedAligner-Ultra" (no hyphen), so accept that
 // spelling too; a miss silently routes to the CTC aligner (#579).
 bool crispasr_aligner_is_qwen3_forced_aligner(const std::string& aligner_model) {
+    const auto filename = aligner_model.substr(aligner_model.find_last_of("/\\\\") + 1);
+    if (path_contains_ci(filename, "nemotron"))
+        return false;
     return path_contains_ci(aligner_model, "forced-aligner") || path_contains_ci(aligner_model, "forcedaligner") ||
            path_contains_ci(aligner_model, "forced_aligner") || path_contains_ci(aligner_model, "qwen3-fa") ||
            path_contains_ci(aligner_model, "qwen3-forced");
@@ -718,16 +749,125 @@ static void align_sentinel_check(std::vector<CrispasrAlignedWord>& words, int n_
     fprintf(stderr, "crispasr[aligner]: redistributed %zu words across %.2fs\n", words.size(), (double)audio_sec);
 }
 
+// Authoritative metadata precedes legacy filename heuristics. The Hybrid
+// reference bundle is a companion, not a standalone production aligner.
+static bool nemotron_reference_arch(const std::string& arch) {
+    return arch == "nemotron-fa-reference" || arch == "nemotron-fa-hybrid-reference";
+}
+
+static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::string& model, const std::string& transcript,
+                                                                const float* samples, int n_samples, int64_t offset,
+                                                                int threads, bool* out_load_failed) {
+#ifdef CRISPASR_HAVE_NEMOTRON_FA
+    using namespace nemotron_fa;
+    if (n_samples < original_min_samples || n_samples > original_max_samples ||
+        offset > std::numeric_limits<int64_t>::max() - n_samples / 160)
+        return {};
+    try {
+        std::vector<std::string> units;
+        if (!split_explicit_units(transcript, units))
+            return {};
+        std::vector<size_t> counts;
+        for (const auto& unit : units) {
+            const size_t count = tokenise_words(unit).size();
+            if (!count)
+                return {};
+            counts.push_back(count);
+        }
+        for (int i = 0; i < n_samples; ++i)
+            if (!std::isfinite(samples[i]))
+                return {};
+
+        const int effective_threads = threads > 0 ? threads : 4;
+        std::lock_guard<std::mutex> lock(g_aligner_cache_mtx);
+        if (g_aligner_cache_type != AlignerType::NemotronOriginal || g_aligner_cache_path != model ||
+            g_nemotron_cache_threads != effective_threads) {
+            aligner_cache_free_locked();
+            auto candidate = std::make_unique<gguf_original>();
+            std::string error;
+            if (!candidate->load(model.c_str(), effective_threads, error)) {
+                if (out_load_failed)
+                    *out_load_failed = true;
+                fprintf(stderr, "crispasr[aligner]: Nemotron Original load failed: %s\n", error.c_str());
+                return {};
+            }
+            g_aligner_cache_path = model;
+            g_aligner_cache_type = AlignerType::NemotronOriginal;
+            g_nemotron_cache_threads = effective_threads;
+            g_aligner_cache_ctx = candidate.release();
+        }
+        auto* native = static_cast<gguf_original*>(g_aligner_cache_ctx);
+        original_alignment alignment;
+        std::string error;
+        if (!native->align(std::vector<float>(samples, samples + n_samples), units, {}, alignment, error)) {
+            fprintf(stderr, "crispasr[aligner]: Nemotron Original alignment failed: %s\n", error.c_str());
+            return {};
+        }
+        if (alignment.words.size() != units.size())
+            return {};
+        std::vector<std::pair<double, double>> intervals;
+        for (size_t i = 0; i < units.size(); ++i) {
+            const auto& word = alignment.words[i];
+            if (word.text != units[i])
+                return {};
+            intervals.emplace_back(word.start, word.end);
+        }
+        std::vector<std::pair<int64_t, int64_t>> rounded;
+        if (!round_original_intervals(intervals, n_samples, offset, rounded)) {
+            fprintf(stderr, "crispasr[aligner]: Nemotron Original intervals cannot be represented in centiseconds\n");
+            return {};
+        }
+        std::vector<CrispasrAlignedWord> output;
+        output.reserve(units.size());
+        for (size_t i = 0; i < units.size(); ++i)
+            output.push_back({std::move(units[i]), rounded[i].first, rounded[i].second, {}, counts[i]});
+        return output;
+    } catch (const std::exception& ex) {
+        fprintf(stderr, "crispasr[aligner]: Nemotron Original failed: %s\n", ex.what());
+        return {};
+    }
+#else
+    (void)model;
+    (void)transcript;
+    (void)samples;
+    (void)n_samples;
+    (void)offset;
+    (void)threads;
+    if (out_load_failed)
+        *out_load_failed = true;
+    fprintf(stderr, "crispasr[aligner]: Nemotron Original requires CRISPASR_NEMOTRON_FA_TOKENIZER=ON\n");
+    return {};
+#endif
+}
+
 static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& aligner_model,
                                                          const std::string& transcript, const float* samples,
                                                          int n_samples, int64_t t_offset_cs, int n_threads,
-                                                         bool* out_load_failed, int chunk_seconds);
+                                                         bool* out_load_failed, int chunk_seconds,
+                                                         const std::string& arch);
 
 std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string& aligner_model, const std::string& transcript,
                                                       const float* samples, int n_samples, int64_t t_offset_cs,
                                                       int n_threads, bool* out_load_failed, int chunk_seconds) {
+    if (out_load_failed)
+        *out_load_failed = false;
+    if (aligner_model.empty() || transcript.empty() || !samples || n_samples <= 0 || chunk_seconds < 0)
+        return {};
+    const std::string arch = gguf_architecture(aligner_model);
+    if (arch == "nemotron-fa-reference")
+        // The native pipeline already repairs and validates physical intervals.
+        // Never allow the legacy heuristic to redistribute measured endpoints.
+        return align_nemotron_original(aligner_model, transcript, samples, n_samples, t_offset_cs, n_threads,
+                                       out_load_failed);
+    const auto filename = aligner_model.substr(aligner_model.find_last_of("/\\\\") + 1);
+    if (arch == "nemotron-fa-hybrid-reference" || (arch.empty() && path_contains_ci(filename, "nemotron"))) {
+        if (out_load_failed)
+            *out_load_failed = true;
+        fprintf(stderr, "crispasr[aligner]: unsupported or unreadable Nemotron aligner bundle\n");
+        return {};
+    }
     std::vector<CrispasrAlignedWord> out = align_words_impl(aligner_model, transcript, samples, n_samples, t_offset_cs,
-                                                            n_threads, out_load_failed, chunk_seconds);
+                                                            n_threads, out_load_failed, chunk_seconds, arch);
     align_sentinel_check(out, n_samples, t_offset_cs);
     return out;
 }
@@ -737,6 +877,8 @@ bool crispasr_align_words_ultra(const std::string& aligner_model, const std::str
                                 std::vector<CrispasrUltraAlignedWord>& output) {
     if (aligner_model.empty() || head_model.empty() || transcript.empty() || !samples || n_samples <= 0 ||
         n_samples > QWEN3_FA_MAX_CHUNK_SAMPLES || !crispasr_aligner_is_qwen3_forced_aligner(aligner_model))
+        return false;
+    if (nemotron_reference_arch(gguf_architecture(aligner_model)))
         return false;
     for (int i = 0; i < n_samples; ++i)
         if (!std::isfinite(samples[i]))
@@ -787,7 +929,8 @@ bool crispasr_align_words_ultra(const std::string& aligner_model, const std::str
 static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& aligner_model,
                                                          const std::string& transcript, const float* samples,
                                                          int n_samples, int64_t t_offset_cs, int n_threads,
-                                                         bool* out_load_failed, int chunk_seconds) {
+                                                         bool* out_load_failed, int chunk_seconds,
+                                                         const std::string& arch) {
     std::vector<CrispasrAlignedWord> out;
     if (out_load_failed)
         *out_load_failed = false;
@@ -796,7 +939,7 @@ static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& alig
 
     const bool is_qwen3_fa = crispasr_aligner_is_qwen3_forced_aligner(aligner_model);
 
-    const bool is_wav2vec2 = !is_qwen3_fa && is_wav2vec2_aligner_model(aligner_model, gguf_architecture(aligner_model));
+    const bool is_wav2vec2 = !is_qwen3_fa && is_wav2vec2_aligner_model(aligner_model, arch);
 
     // #252: auto-romanize non-Latin reference text for CTC aligners with Latin
     // vocab. #419: romanization is an ALIGNMENT KEY, never a display

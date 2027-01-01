@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "core/g2p_dictionary.h"
+
 #include <set>
 #include <string>
 #include <vector>
@@ -31,7 +33,9 @@ bool phonemize_espeak_dlopen(const std::string& lang, const std::string& text, s
 
 // Built-in backend: espeak-ng via popen subprocess.
 // Returns false if the espeak-ng binary is not on $PATH.
-bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out);
+// `punctuation`: with the marks that end clauses, see core/espeak_clauses.h.
+bool phonemize_espeak_popen(const std::string& lang, const std::string& text, std::string& out,
+                            bool punctuation = false);
 
 // "de" for "de-DE", which espeak does not know. For a second try only: "pt-BR" and others it does know.
 inline std::string espeak_base_language(const std::string& lang) {
@@ -72,6 +76,8 @@ struct g2p_style {
     bool emit_punctuation = false;
     // Keep a hyphenated compound as one word.
     bool join_hyphenated = false;
+    // Read frequent words as espeak-ng does inside a sentence (core/g2p_sentence_forms.h): "the" is ðə, not ðˈə.
+    bool sentence_forms = false;
 };
 
 // Same English G2P, with the conventions stated explicitly instead of chosen by
@@ -98,7 +104,8 @@ const char* builtin_g2p_language(const std::string& lang);
 // This is the whole point of phonemizer.cpp living in crispasr-core: any backend
 // that links the core lib can now reach a non-GPL G2P for en/de/fr/es/ru
 // without depending on kokoro.
-bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out);
+// `sentence`: frequent words as inside a sentence (core/g2p_sentence_forms.h); false for models that heard single words.
+bool phonemize_builtin_tts(const std::string& lang, const std::string& text, std::string& out, bool sentence = true);
 
 // #316: same, but Tier 0 is misaki's own lexicon (Kokoro's G2P, Apache-2.0)
 // instead of CMUdict — ~94% phoneme agreement with misaki on ordinary prose vs
@@ -115,8 +122,7 @@ bool misaki_lexicon_available();
 // or CRISPASR_DE_DICT_PATH env var, CC-BY-SA from open-dict-data).
 // For non-German, returns false and falls through.
 // `tts_punctuation` keeps `,.;:!?` in the phoneme string. Kokoro's vocabulary
-// has them and they are how it pauses; piper's espeak inventory has never been
-// fed them. See g2p_en::style — same split, one language further on.
+// has them and they are how it pauses, and so do Piper's voices. See g2p_en::style — same split, one language further on.
 bool phonemize_builtin_de(const std::string& lang, const std::string& text, std::string& out,
                           bool tts_punctuation = false);
 
@@ -177,38 +183,16 @@ inline bool phonemize(const std::string& lang, const std::string& text, std::str
 // when it detects a mid-sentence language switch. TTS backends don't
 // understand them and read them literally (#169).
 inline void strip_espeak_lang_markers(std::string& ipa) {
-    size_t out = 0;
-    size_t len = ipa.size();
-    for (size_t i = 0; i < len;) {
-        if (ipa[i] == '(' && i + 3 < len) {
-            size_t j = i + 1;
-            size_t alpha_start = j;
-            while (j < len && j - alpha_start < 3 && ipa[j] >= 'a' && ipa[j] <= 'z')
-                j++;
-            if (j - alpha_start >= 2) {
-                size_t before_region = j;
-                if (j < len && ipa[j] == '-') {
-                    j++;
-                    size_t reg_start = j;
-                    while (j < len && j - reg_start < 4 &&
-                           ((ipa[j] >= 'a' && ipa[j] <= 'z') || (ipa[j] >= 'A' && ipa[j] <= 'Z') ||
-                            (ipa[j] >= '0' && ipa[j] <= '9')))
-                        j++;
-                    if (j - reg_start < 2)
-                        j = before_region;
-                }
-                if (j < len && ipa[j] == ')') {
-                    j++;
-                    if (j < len && ipa[j] == ' ')
-                        j++;
-                    i = j;
-                    continue;
-                }
-            }
-        }
-        ipa[out++] = ipa[i++];
-    }
-    ipa.resize(out);
+    core_g2p_dictionary::strip_language_marks(ipa);
+}
+
+// What espeak-ng returned, made fit for a voice. Version 1.51 (Debian, Ubuntu) writes the German vowel ʊɐ of "wurde" and
+// "durch" as "??", which voices know as two questions. The Danish "?" is a single one and right.
+inline void clean_espeak_ipa(std::string& ipa, const std::string& lang) {
+    strip_espeak_lang_markers(ipa);
+    if (espeak_base_language(lang) == "de")
+        for (size_t at = 0; (at = ipa.find("??", at)) != std::string::npos;)
+            ipa.replace(at, 2, "ʊɐ");
 }
 
 // Filter IPA output to only contain characters present in a model's

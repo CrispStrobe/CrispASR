@@ -1,0 +1,7725 @@
+{
+  "source": "ab59f40cc0e70d8100cea07c18d3c5cf1e30d556",
+  "ggml": "1954f130d2ba20a40cd026b321edb61603b67906",
+  "inputs": {
+    "arabic-q8_0.gguf": "9f4d5564611149d8f062fb1580c5e6bda22ef7e105ae34f1e5c9408c1c4b73ae",
+    "embed-candidate.bin": "41f0385c2c835da8dd2f7288b6286a969279ef296fef2953ed9c288b9d30d4c4",
+    "ggml-cpu-source.bin": "c5ebbbe4c1771d4adeec2cb012e6a34df7de75121bfe0420634fef229c98d169",
+    "ichkil-q8_0.gguf": "58512cdcb82777174786fee001cf03a6c81e527369ae2a4328e32a01070f19fd",
+    "nahw.jsonl": "eb03d8c4be104aa807205b25083b1e06c9e71c2c01ca6ca523439fd07737f0bb",
+    "qatr.csv": "f1c7e92d22b7acc3d2711c501311c29c7d152db76768041b0b9c4d573d7f0d3f"
+  },
+  "probes": [],
+  "qatr": [],
+  "comparison": {
+    "same_criteria": [
+      {
+        "ref": "19",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "26",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 5
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "32",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "33",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              9,
+              10
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "internal": 1,
+              "final": 1
+            },
+            "original": "النمل",
+            "primary": "النَّمْلُ",
+            "suggestion": "النَّمْلَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 3,
+              "total": 6
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 5,
+              "total": 6
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 1
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 1,
+            "letter_index": 4,
+            "scope": "final",
+            "reference_marks": [
+              "ُ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "34",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "39",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "40",
+        "suggestions": 2,
+        "offered": [
+          {
+            "input": [
+              0,
+              6
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 2,
+              "final": 1
+            },
+            "original": "هجم",
+            "primary": "هَجَمَ",
+            "suggestion": "هَجَمُ"
+          },
+          {
+            "input": [
+              7,
+              10
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "internal": 1,
+              "final": 1
+            },
+            "original": "النمل",
+            "primary": "النَّمْلُ",
+            "suggestion": "النَّمْلِ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 0,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 0,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 2
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 2,
+            "scope": "final",
+            "reference_marks": [
+              "َ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ُ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          },
+          {
+            "word_index": 1,
+            "letter_index": 4,
+            "scope": "final",
+            "reference_marks": [
+              "ُ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "ِ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": [
+            0
+          ]
+        }
+      },
+      {
+        "ref": "42",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 10
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "43",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 12,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 4
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "45",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              40,
+              12
+            ],
+            "word_index": 4,
+            "reference_positions": {
+              "internal": 1
+            },
+            "original": "الصغير",
+            "primary": "الصَّغِيرَ",
+            "suggestion": "الصَّغِيرُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "47",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "48",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "51",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 20,
+              "total": 20
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 20,
+              "total": 20
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 20,
+              "total": 20
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 5,
+            "tashkeel": 5,
+            "suggestions_preview": 5
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "52",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 5,
+            "tashkeel": 4,
+            "suggestions_preview": 5
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "55",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 14
+            },
+            "final": {
+              "hit": 0,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 0,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "58",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              14
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 5,
+              "final": 1
+            },
+            "original": "فالتفتت",
+            "primary": "فَالْتَفَتَتْ",
+            "suggestion": "فَالْتَفَتَتُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 14
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 1
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 6,
+            "scope": "final",
+            "reference_marks": [
+              "ْ"
+            ],
+            "primary_marks": [
+              "ْ"
+            ],
+            "suggested_marks": [
+              "ُ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": [
+            0
+          ]
+        }
+      },
+      {
+        "ref": "59",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "64",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 14,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 6,
+          "hits": {
+            "ichkil": 6,
+            "tashkeel": 5,
+            "suggestions_preview": 6
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "67",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "69",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "73",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "75",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 15,
+              "total": 15
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "76",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              31,
+              6
+            ],
+            "word_index": 3,
+            "reference_positions": {
+              "internal": 1
+            },
+            "original": "باك",
+            "primary": "بَاكٍ",
+            "suggestion": "بَاكَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 2,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "77",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              7,
+              6
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "internal": 2,
+              "final": 1
+            },
+            "original": "لست",
+            "primary": "لَسْتَ",
+            "suggestion": "لَسْتُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 1,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 1,
+            "letter_index": 2,
+            "scope": "final",
+            "reference_marks": [
+              "ُ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ُ"
+            ],
+            "primary_hit": false,
+            "suggested_hit": true
+          }
+        ],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 4,
+            "suggestions_preview": 4
+          },
+          "fixes": [
+            1
+          ],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "79",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 13
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "81",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 16,
+              "total": 16
+            },
+            "final": {
+              "hit": 5,
+              "total": 6
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 14,
+              "total": 16
+            },
+            "final": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 16,
+              "total": 16
+            },
+            "final": {
+              "hit": 5,
+              "total": 6
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 7,
+          "hits": {
+            "ichkil": 5,
+            "tashkeel": 5,
+            "suggestions_preview": 5
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "85",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "89",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "93",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "94",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              8
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 3,
+              "final": 1
+            },
+            "original": "تكلم",
+            "primary": "تَكَلَّمَ",
+            "suggestion": "تَكَلَّمْ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 13
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 13,
+              "total": 13
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 1,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 3,
+            "scope": "final",
+            "reference_marks": [
+              "ْ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ْ"
+            ],
+            "primary_hit": false,
+            "suggested_hit": true
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [
+            0
+          ],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "97",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 14,
+              "total": 14
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "98",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "99",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 4
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "102",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "103",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "104",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "117",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "118",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 6
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "119",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 8,
+              "total": 8
+            }
+          },
+          "tashkeel": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 6,
+              "total": 8
+            }
+          },
+          "suggestions_preview": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 8,
+              "total": 8
+            }
+          }
+        },
+        "suggestion_effect": {
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "121",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "124",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "125",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "tashkeel": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 4,
+              "total": 6
+            }
+          },
+          "suggestions_preview": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          }
+        },
+        "suggestion_effect": {
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "126",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "128",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              16
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 4
+            },
+            "original": "واعتبروا",
+            "primary": "وَاعْتَبَرُوا",
+            "suggestion": "وَاعْتَبِرُوا"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 12
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 12
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 1
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 4,
+            "scope": "internal",
+            "reference_marks": [
+              "َ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ِ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "129",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "final": {
+              "hit": 3,
+              "total": 4
+            },
+            "internal": {
+              "hit": 13,
+              "total": 13
+            }
+          },
+          "tashkeel": {
+            "final": {
+              "hit": 3,
+              "total": 4
+            },
+            "internal": {
+              "hit": 12,
+              "total": 13
+            }
+          },
+          "suggestions_preview": {
+            "final": {
+              "hit": 3,
+              "total": 4
+            },
+            "internal": {
+              "hit": 13,
+              "total": 13
+            }
+          }
+        },
+        "suggestion_effect": {
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "131",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 4,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 12
+            },
+            "final": {
+              "hit": 4,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 4,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "133",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "136",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "145",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "final": {
+              "hit": 3,
+              "total": 3
+            },
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "148",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "150",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 10
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 10
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 1,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "215",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              12
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 5,
+              "final": 1
+            },
+            "original": "ووضعته",
+            "primary": "وَوَضَعَتْهُ",
+            "suggestion": "وَوَضَعَتُهُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 1
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 4,
+            "scope": "internal",
+            "reference_marks": [
+              "ْ"
+            ],
+            "primary_marks": [
+              "ْ"
+            ],
+            "suggested_marks": [
+              "ُ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": [
+            0
+          ]
+        }
+      },
+      {
+        "ref": "243",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              10
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 3,
+              "final": 1
+            },
+            "original": "ففتحت",
+            "primary": "فَفُتَحَتْ",
+            "suggestion": "فَفَتَحَتْ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 1,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 1,
+            "scope": "internal",
+            "reference_marks": [
+              "َ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": false,
+            "suggested_hit": true
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      }
+    ],
+    "broader": [
+      {
+        "ref": "0",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "1",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 1,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "2",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              9,
+              6
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "final": 1
+            },
+            "original": "ناس",
+            "primary": "نَاسٌ",
+            "suggestion": "نَاسَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 1
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 1,
+            "letter_index": 2,
+            "scope": "final",
+            "reference_marks": [
+              "ٌ"
+            ],
+            "primary_marks": [
+              "ٌ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "3",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              12
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 3,
+              "final": 1
+            },
+            "original": "رؤوسهم",
+            "primary": "رُؤُوسُهُمْ",
+            "suggestion": "رُؤُوسَهُمْ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 1
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 3,
+            "scope": "internal",
+            "reference_marks": [
+              "ُ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "4",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "10",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "12",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 0,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "14",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              10
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 4
+            },
+            "original": "لتؤدي",
+            "primary": "لِتُؤَدِّيَ",
+            "suggestion": "لِتُؤَدِّي"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "15",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 10,
+              "total": 12
+            },
+            "final": {
+              "hit": 0,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 0,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "16",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              8
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 1,
+              "final": 1
+            },
+            "original": "تطير",
+            "primary": "تَطِيرُ",
+            "suggestion": "تَطِيَّرُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "17",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "20",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 6
+            },
+            "final": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 6
+            },
+            "final": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 6
+            },
+            "final": {
+              "hit": 5,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "21",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "22",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "23",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "24",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 9
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 5,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "25",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "27",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "28",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "29",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "30",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "31",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 10
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "35",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "36",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 7
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "37",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 1,
+              "total": 3
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "38",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "41",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "44",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "46",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "49",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              16
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 4,
+              "final": 1
+            },
+            "original": "والأزهار",
+            "primary": "وَالْأَزْهَارُ",
+            "suggestion": "وَالْأَزْهَارَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 8
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 7,
+            "scope": "final",
+            "reference_marks": [
+              "ِ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "َ"
+            ],
+            "primary_hit": false,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "50",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "53",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "54",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 3
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 3,
+              "total": 3
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "56",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "57",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "60",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              22,
+              10
+            ],
+            "word_index": 2,
+            "reference_positions": {
+              "internal": 3
+            },
+            "original": "ثانية",
+            "primary": "ثَانِيَةً",
+            "suggestion": "ثَانِيَةٌ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "62",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "63",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "65",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "66",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "68",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 15,
+              "total": 17
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 15,
+              "total": 17
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 15,
+              "total": 17
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 3,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "71",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "72",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "74",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              60,
+              8
+            ],
+            "word_index": 8,
+            "reference_positions": {
+              "internal": 2
+            },
+            "original": "وماء",
+            "primary": "وَمَاءٍ",
+            "suggestion": "وَمَاءِ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 17,
+              "total": 18
+            },
+            "final": {
+              "hit": 6,
+              "total": 6
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 16,
+              "total": 18
+            },
+            "final": {
+              "hit": 5,
+              "total": 6
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 17,
+              "total": 18
+            },
+            "final": {
+              "hit": 6,
+              "total": 6
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 7,
+          "hits": {
+            "ichkil": 7,
+            "tashkeel": 6,
+            "suggestions_preview": 7
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "78",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 9,
+              "total": 12
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 12,
+              "total": 12
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 4,
+            "tashkeel": 3,
+            "suggestions_preview": 4
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "80",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "82",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 1,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "83",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 4
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "84",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 3,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 3,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 0,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "87",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 2,
+            "tashkeel": 2,
+            "suggestions_preview": 2
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "91",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              54,
+              8
+            ],
+            "word_index": 6,
+            "reference_positions": {
+              "internal": 3
+            },
+            "original": "قوتي",
+            "primary": "قُوَّتِي",
+            "suggestion": "قُوتِي"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 20,
+              "total": 20
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 19,
+              "total": 20
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 19,
+              "total": 20
+            },
+            "final": {
+              "hit": 4,
+              "total": 4
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 1
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 6,
+            "letter_index": 1,
+            "scope": "internal",
+            "reference_marks": [
+              "َ",
+              "ّ"
+            ],
+            "primary_marks": [
+              "َ",
+              "ّ"
+            ],
+            "suggested_marks": [],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 8,
+          "hits": {
+            "ichkil": 8,
+            "tashkeel": 7,
+            "suggestions_preview": 7
+          },
+          "fixes": [],
+          "regressions": [
+            6
+          ]
+        }
+      },
+      {
+        "ref": "96",
+        "suggestions": 2,
+        "offered": [
+          {
+            "input": [
+              0,
+              10
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 2
+            },
+            "original": "افتحي",
+            "primary": "افْتَحِي",
+            "suggestion": "افْتَحِيَ"
+          },
+          {
+            "input": [
+              11,
+              6
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "internal": 1,
+              "final": 1
+            },
+            "original": "باب",
+            "primary": "بَابَ",
+            "suggestion": "بَابُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 5
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 1
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 1,
+            "letter_index": 2,
+            "scope": "final",
+            "reference_marks": [
+              "َ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ُ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": [
+            1
+          ]
+        }
+      },
+      {
+        "ref": "100",
+        "suggestions": 2,
+        "offered": [
+          {
+            "input": [
+              38,
+              8
+            ],
+            "word_index": 4,
+            "reference_positions": {
+              "internal": 3
+            },
+            "original": "قوتي",
+            "primary": "قُوَّتِي",
+            "suggestion": "قُوتِي"
+          },
+          {
+            "input": [
+              47,
+              10
+            ],
+            "word_index": 5,
+            "reference_positions": {
+              "internal": 4
+            },
+            "original": "وفرحي",
+            "primary": "وَفَرَحِي",
+            "suggestion": "وَفَرْحِي"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 17,
+              "total": 17
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 11,
+              "total": 17
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 15,
+              "total": 17
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 2
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 4,
+            "letter_index": 1,
+            "scope": "internal",
+            "reference_marks": [
+              "َ",
+              "ّ"
+            ],
+            "primary_marks": [
+              "َ",
+              "ّ"
+            ],
+            "suggested_marks": [],
+            "primary_hit": true,
+            "suggested_hit": false
+          },
+          {
+            "word_index": 5,
+            "letter_index": 2,
+            "scope": "internal",
+            "reference_marks": [
+              "َ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ْ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 6,
+          "hits": {
+            "ichkil": 5,
+            "tashkeel": 1,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": [
+            4,
+            5
+          ]
+        }
+      },
+      {
+        "ref": "105",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 3,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "106",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 4,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "107",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "final": {
+              "hit": 1,
+              "total": 1
+            },
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "final": {
+              "hit": 1,
+              "total": 1
+            },
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "final": {
+              "hit": 1,
+              "total": 1
+            },
+            "internal": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "116",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 4
+            },
+            "final": {
+              "hit": 0,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 4,
+              "total": 4
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "120",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 5
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 5
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 0,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "122",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "123",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 2,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "127",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              10
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 4,
+              "final": 1
+            },
+            "original": "فأعجب",
+            "primary": "فَأَعْجَبَ",
+            "suggestion": "فَأَعْجِبَ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 4,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 1,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 3,
+            "scope": "internal",
+            "reference_marks": [
+              "ِ"
+            ],
+            "primary_marks": [
+              "َ"
+            ],
+            "suggested_marks": [
+              "ِ"
+            ],
+            "primary_hit": false,
+            "suggested_hit": true
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "130",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              10
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 4,
+              "final": 1
+            },
+            "original": "ويخلق",
+            "primary": "وَيَخْلُقُ",
+            "suggestion": "وَيَخْلِقُ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 6,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 5,
+              "total": 6
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 1
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 0,
+            "letter_index": 3,
+            "scope": "internal",
+            "reference_marks": [
+              "ُ"
+            ],
+            "primary_marks": [
+              "ُ"
+            ],
+            "suggested_marks": [
+              "ِ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 1,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": [
+            0
+          ]
+        }
+      },
+      {
+        "ref": "132",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 10
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 10,
+              "total": 10
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 3,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "134",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 0,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "135",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              15,
+              12
+            ],
+            "word_index": 1,
+            "reference_positions": {
+              "internal": 3,
+              "final": 1
+            },
+            "original": "والزهر",
+            "primary": "وَالزَّهْرِ",
+            "suggestion": "وَالزُّهْرِ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 8,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 8
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 1
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [
+          {
+            "word_index": 1,
+            "letter_index": 3,
+            "scope": "internal",
+            "reference_marks": [
+              "َ",
+              "ّ"
+            ],
+            "primary_marks": [
+              "َ",
+              "ّ"
+            ],
+            "suggested_marks": [
+              "ُ",
+              "ّ"
+            ],
+            "primary_hit": true,
+            "suggested_hit": false
+          }
+        ],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": [
+            1
+          ]
+        }
+      },
+      {
+        "ref": "146",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 1,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 0,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "147",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 6,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 7,
+              "total": 7
+            },
+            "final": {
+              "hit": 2,
+              "total": 2
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 2,
+          "hits": {
+            "ichkil": 1,
+            "tashkeel": 1,
+            "suggestions_preview": 1
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "149",
+        "suggestions": 1,
+        "offered": [
+          {
+            "input": [
+              0,
+              16
+            ],
+            "word_index": 0,
+            "reference_positions": {
+              "internal": 3,
+              "final": 1
+            },
+            "original": "وإعجابهم",
+            "primary": "وَإِعْجَابِهُمْ",
+            "suggestion": "وَإِعْجَابِهِمْ"
+          }
+        ],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 8,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 9,
+              "total": 9
+            },
+            "final": {
+              "hit": 1,
+              "total": 1
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 0,
+          "hits": {
+            "ichkil": 0,
+            "tashkeel": 0,
+            "suggestions_preview": 0
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "212",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 18,
+              "total": 18
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 17,
+              "total": 18
+            },
+            "final": {
+              "hit": 1,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 18,
+              "total": 18
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 6,
+          "hits": {
+            "ichkil": 5,
+            "tashkeel": 3,
+            "suggestions_preview": 5
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      },
+      {
+        "ref": "499",
+        "suggestions": 0,
+        "offered": [],
+        "scores": {
+          "ichkil": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "tashkeel": {
+            "internal": {
+              "hit": 10,
+              "total": 11
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          },
+          "suggestions_preview": {
+            "internal": {
+              "hit": 11,
+              "total": 11
+            },
+            "final": {
+              "hit": 3,
+              "total": 3
+            }
+          }
+        },
+        "suggestion_effect": {
+          "internal": {
+            "fixes": 0,
+            "regressions": 0
+          },
+          "final": {
+            "fixes": 0,
+            "regressions": 0
+          }
+        },
+        "scored_mark_changes": [],
+        "exact": {
+          "total": 4,
+          "hits": {
+            "ichkil": 3,
+            "tashkeel": 2,
+            "suggestions_preview": 3
+          },
+          "fixes": [],
+          "regressions": []
+        }
+      }
+    ]
+  },
+  "scope": "Standalone native dispatch and real models. Full CLI and Folio are separate.",
+  "excluded_pilot": [
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "11",
+    "13",
+    "18"
+  ]
+}

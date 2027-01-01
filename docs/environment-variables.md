@@ -101,7 +101,8 @@ These are not tied to a single backend.
 | `CRISPASR_FAST_CONV=0\|1` | CPU only: the long convolutions of `core/cpu_fast_conv1d.h`, which need a third to a half of the multiplications. On by default in the vocoders of Kokoro, KittenTTS, Piper, MeloTTS, SpeechT5, FastPitch and BananaMind and in the audio decoders of Dia, Parler, Zonos, OmniVoice, Irodori and Sidon; `0` turns them off, `1` turns them on in every model with tiled convolutions. |
 | `CRISPASR_GGUF_REPACK=0` | CPU only: keep weights in their file layout instead of ggml's packed ones. Packing makes CPU decoding faster at the cost of load time; the packed weights are a copy in memory, the others stay mapped from the file. |
 | `CRISPASR_BYTE_WEIGHTS=0` | CPU only: TADA, VibeVoice TTS and Mini-Omni2 read the F16 matrices of their flow, prediction and output heads as they are in the file instead of from copies with 8 bits per weight (`core/cpu_byte_weights.h`). The copies take a little more than half the size of those matrices (0.7 GB for TADA 1B Q4_K, 43 MB for VibeVoice Realtime 0.5B, 180 MB for Mini-Omni2 Q4_K) and halve the time of the head. |
-| `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster; a layout this CPU lacks leaves weights plain. |
+| `CRISPASR_Q5_AS_Q8` | CPU only: `0` keeps the matrices of `q5_0` and `q5_1` files as they are. By default they become `q8_0` while loading where ggml can pack that (Whisper and the models with packed weights): faster, for half as much memory again. On Macs only with `1`. |
+| `CRISPASR_GGUF_EXTRA_BUFT` | CPU only: force the packed layout, `CPU_REPACK` or `AMX`. Unset, each model picks the one that measured faster, some by the kind of CPU (AMX, VNNI or AVX2 alone); a layout this CPU lacks leaves weights plain. |
 | `CRISPASR_MLOCK` | mlock model weights into RAM. |
 | `CRISPASR_IGNORE_CPU_ISA` | `=1` exactly (no other value works) continues past the startup build-vs-host CPU instruction-set check (#380) instead of exiting; the process will SIGILL at the first compute op the CPU can't run. |
 
@@ -210,6 +211,8 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_RU_HETERONYMS_PATH` | Path to the Russian heteronym list. Only read when `CRISPASR_G2P_RU_HETERONYM_WARN` is on — it is diagnostic data, not a lookup tier. |
 | `CRISPASR_G2P_RU_HETERONYM_WARN` | `1` prints one line per input word that the upstream project flagged as genuinely ambiguous. Those 17,359 words are DISJOINT from the 812,953-entry vocabulary — they were removed because upstream could not choose a reading — so they have no dictionary entry and the letter-to-sound rules pick one reading from spelling alone. Common words are in that set (`все`, `уже`, `потом`, `чем`, `небо`, `тест`). Off by default; on, it turns a mispronunciation that looks like a rule bug into a named, explained limitation. Writing the `ё` or an explicit combining acute (`замо́к`) in the input resolves many of them, and both are honoured. |
 | `CRISPASR_G2P_RU_ANALOGY` | `0` disables the Russian stress-analogy tier, which finds a known relative of an OOV word (strip up to 3 letters, glue a short list of inflectional endings back on) and borrows its stress. On by default and measured on 10,000 held-out dictionary words: stressed-syllable index right 93.9% with it and 47.1% without; exact IPA match 79.4% vs 40.9%. The lever exists because it is the one tier that can take a stress from a word that merely LOOKS related. |
+| `CRISPASR_G2P_SENTENCE` | `0`: the built-in G2Ps for English, German, French and Spanish read every word as if it stood alone ("the" is ðˈə). By default frequent words get the form that espeak-ng gives them inside a sentence (ðə, ðɪ before a vowel), with French elision and liaison and the Spanish sounds between words. Used by Piper, Kokoro (not its English), KittenTTS and Zonos. |
+| `CRISPASR_PIPER_PUNCT` | `0`: Piper gets no punctuation, as before December 2026. Its voices were trained with it and pause by it. |
 | `CRISPASR_G2P_DICT_SOURCE` / `_G2P_MODEL_PATH` | G2P dictionary source / neural G2P model path. |
 | `CRISPASR_ESPEAK_DATA_PATH` | eSpeak-NG data directory. |
 | `CRISPASR_MISAKI_DICT_PATH` | Path to the misaki US contextual-word dictionary (default `~/.cache/crispasr/misaki-us.txt`) used by the English misaki G2P (#316). |
@@ -225,7 +228,7 @@ surviving artifact. Applied on both the CLI and the session C-ABI.
 | `CRISPASR_M2M100_BEAM_REPLAY` | `1` restores the old m2m100 / Opus-MT beam search that replays each beam's whole prefix per step instead of snapshotting the decoder cache. Same output, 2–4× slower; for A/B only. |
 | `CRISPASR_STREAM_VAD_FULL` | `1` makes `--stream` re-score the whole window with the VAD on every step from a reset state, as before 2026-10. The default scores each new 32 ms frame once and keeps Silero's recurrent state (30-86 ms → 3-6 ms per step, same segments in A/B). Other VAD models always re-scan. |
 | `CRISPASR_LT_DRAFT_AGREE` | `0` makes `--live-translate` drafts translate the whole open text instead of only the words the last two partials agree on. The default rewrites what it shows 2–13× less (normalized erasure 0.71/0.64/0.05 against 1.98/1.45/0.66, German speech, Opus-MT) at ~12 % fewer correct early words. |
-| `CRISPASR_KOKORO_PUNCT` | `0` drops punctuation from the phoneme string for the German/French/Spanish built-in G2Ps, restoring pre-0.8.26 behaviour for A/B. On by default: Kokoro's vocabulary contains `,.;:!?` and they are how it pauses (#316). English is not gated — it is settled against misaki. |
+| `CRISPASR_KOKORO_PUNCT` | `0` drops punctuation from the phonemes, as before 0.8.26 for the German, French and Spanish built-in G2Ps and before December 2026 for the languages read by espeak-ng. On by default: Kokoro's vocabulary contains `,.;:!?` and they are how it pauses (#316). English is not gated. |
 
 ### Watermark / provenance
 
@@ -337,6 +340,7 @@ intentionally *not* renamed to the `CRISPASR_` prefix:
 | `GGML_CPU_TEAM` | Linux and Android. `0`: OpenMP's threads, or in builds without OpenMP new ones for every graph, compute instead of ggml's own. They are slower when other programs use the CPU too (Qwen3-TTS with one of four cores taken: 19 instead of 5 s); the results are the same. In builds with OpenMP also the choice, unless this variable says `1`, if one of `OMP_PROC_BIND`, `OMP_PLACES`, `OMP_WAIT_POLICY`, `OMP_THREAD_LIMIT`, `GOMP_CPU_AFFINITY`, `GOMP_SPINCOUNT` and `KMP_AFFINITY` is set. |
 | `GGML_CPU_TEAM_ADAPT` | `0`: ggml's own threads (see above) always compute with the number given with `-t`. Otherwise with fewer, but at least half, while one of them has to wait for a core. |
 | `CRISPASR_PARALLEL_TEAM` | Linux and Android. `0`: the loops of `core/parallel_for.h` (spectrograms, loading of weights and others) run on OpenMP's threads, or on new ones, instead of `core/thread_team.h`. |
+| `GGML_CPU_SPIN_US` | Linux and Android. Microseconds that a thread of ggml waits actively for the others before it sleeps. ARM: 10; before December 2026 0.6 on a Neoverse N2, 6 % slower for Qwen3-ASR. x86: 2000 rounds, 20 to 100 µs, also with `0`. The results are the same. |
 | `GGML_CPU_PREFETCH` | `0`: ggml on x86 does not read weights ahead in matrix products with one column, as before. The results are the same, decoding is slower. |
 | `GGML_VK_VISIBLE_DEVICES` | ggml Vulkan device selection. |
 | `GGML_VK_DISABLE_COOPMAT` | Set to anything: ggml Vulkan without cooperative matrices. CrispASR sets it for Mesa's software driver llvmpipe, see `CRISPASR_VK_LLVMPIPE_COOPMAT`. |
@@ -1704,6 +1708,17 @@ All three optimisation gates are output-equivalent: the per-stage diff reports
   without it a `.wav` voice reference is still rejected with `-2`, preserving the
   historical behaviour until the decoded-output roundtrip has validated the path.
 
+### Tiny-Voca TTS
+
+The Arabic + English code-switching TTS backend (`tiny-voca`). No gate changes
+model behaviour; the switches are timing and the parity harness.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `CRISPASR_TINY_VOCA_BENCH` | unset | `1` prints per-stage milliseconds on stderr (encoder, duration, expand+prosody, acoustic, vocoder). |
+| `CRISPASR_TINY_VOCA_DUMP` | unset | Directory for float32 per-stage dumps (`hidden.f32`, `prosody.f32`, `acoustic.f32`, `voicing.f32`, `pulses.f32`, `f0.f32`, `harm.f32`, `noise_wave.f32`, `wave.f32`, `noise.f32`). Used by `tools/reference_backends/tiny_voca_tts.py compare`. |
+| `CRISPASR_TINY_VOCA_NOISE_FILE` | unset | Read the gaussian noise stream (`frames*hop` float32 samples) from this file instead of the seeded RNG. Parity harness only; mismatched length is reported and ignored. |
+
 ### TitaNet speaker
 
 - `CRISPASR_TITANET_BENCH`
@@ -1958,8 +1973,6 @@ end-to-end cosine cannot do.
 
 ### Whisper (Tiron speaker attribution)
 
-- `CRISPASR_WHISPER_Q5_AS_Q8` — `0` keeps the matrices of `q5_0` and `q5_1` files as they are on a CPU. By default they become `q8_0` while
-  loading where ggml can pack that: two to three times as fast, for half as much memory again. On Macs only with `1`.
 - `CRISPASR_WHISPER_REUSE_ENCODING` — `0` encodes the first window again after automatic language detection, for A/B. By default the
   transcription uses the encoding that the detection made, if its input is the same.
 - `CRISPASR_WHISPER_STREAM_AUDIO_CTX` — bounds Whisper encoder audio context during streaming (in 20 ms frames, e.g. `1024` for 33% speedup, `1` for adaptive window bounds; default: `0` = full 1500 padding / 30s).
@@ -2018,6 +2031,10 @@ end-to-end cosine cannot do.
   a lever because a different consumer (a piper or kokoro Russian voice trained
   on espeak) may want it, but it must not be enabled for zonos without a new
   measurement.
+- `CRISPASR_ZONOS_WORDS` — `0` gives espeak-ng whole sentences, as before December 2026:
+  "mɪt" instead of "mˈɪt", and no commas, quotes or hyphens. By default Zonos
+  gets what the original gives it: every word read alone, all marks kept.
+  The built-in G2P does that for French and Spanish only; `1`: for all languages.
 - `CRISPASR_ZONOS_G2P_DEBUG` — `1` prints the phonemisation readout to stderr:
   which path ran, the IPA, the full phoneme-ID sequence, and how many emitted
   codepoints zonos's inventory could not map (with a histogram of which). Off

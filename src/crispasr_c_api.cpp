@@ -331,6 +331,10 @@
 #include "fastpitch_tts.h"
 #define CA_HAVE_FASTPITCH 1
 #endif
+#if __has_include("tiny_voca_tts.h")
+#include "tiny_voca_tts.h"
+#define CA_HAVE_TINY_VOCA 1
+#endif
 #if __has_include("speecht5_tts.h")
 #include "speecht5_tts.h"
 #define CA_HAVE_SPEECHT5 1
@@ -2571,6 +2575,9 @@ struct crispasr_session {
 #ifdef CA_HAVE_FASTPITCH
     fastpitch_tts_context* fastpitch_ctx = nullptr;
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    tiny_voca_context* tiny_voca_ctx = nullptr;
+#endif
 #ifdef CA_HAVE_SPEECHT5
     speecht5_tts_context* speecht5_ctx = nullptr;
     std::vector<float> speecht5_speaker; // 512-d x-vector
@@ -4435,6 +4442,22 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->backend == "tiny-voca" || s->backend == "tiny-voca-tts" || s->backend == "tiny_voca" ||
+        s->backend == "tinyvoca") {
+        s->backend = "tiny-voca";
+        tiny_voca_params p = tiny_voca_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        s->tiny_voca_ctx = tiny_voca_init_from_file(model_path, p);
+        if (!s->tiny_voca_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 #ifdef CA_HAVE_SPEECHT5
     if (s->backend == "speecht5" || s->backend == "speecht5-tts" || s->backend == "speecht5_tts") {
         s->backend = "speecht5";
@@ -5228,6 +5251,10 @@ CA_EXPORT int crispasr_session_output_sample_rate(crispasr_session* s) {
     if (s->fastpitch_ctx)
         return fastpitch_tts_sample_rate(s->fastpitch_ctx);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_sample_rate(s->tiny_voca_ctx);
+#endif
 #ifdef CA_HAVE_IRODORI_TTS
     if (s->irodori_ctx)
         return irodori_tts_sample_rate(s->irodori_ctx);
@@ -5704,6 +5731,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_FASTPITCH
     list += ",fastpitch";
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    list += ",tiny-voca";
 #endif
 #ifdef CA_HAVE_SPEECHT5
     list += ",speecht5";
@@ -6813,6 +6843,10 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                                                   const char* language) {
     const std::string lang = (language && *language) ? language : "en";
     const bool lang_set = (language && *language);
+    // The language of the call wins over that of the session. Empty if neither names one, or for "auto".
+    std::string source_lang = lang_set ? lang : s->source_language;
+    if (source_lang == "auto")
+        source_lang.clear();
 
     // §5.26.2 — Hotword injection for LLM backends. Temporarily prepend
     // the hotword phrasing to s->ask so every LLM dispatch path picks it
@@ -7469,11 +7503,11 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         // Dolphin's language is two-level: "zh" (region predicted) or "zh-SICHUAN"
         // (both forced); empty lets the decoder predict both, as upstream does.
         std::string lang, region;
-        if (!s->source_language.empty() && s->source_language != "auto") {
-            const size_t dash = s->source_language.find('-');
-            lang = s->source_language.substr(0, dash);
+        if (!source_lang.empty()) {
+            const size_t dash = source_lang.find('-');
+            lang = source_lang.substr(0, dash);
             if (dash != std::string::npos)
-                region = s->source_language.substr(dash + 1);
+                region = source_lang.substr(dash + 1);
         }
         dolphin_result* dr =
             dolphin_transcribe_ex(s->dolphin_ctx, pcm, n_samples, lang.empty() ? nullptr : lang.c_str(),
@@ -7493,8 +7527,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
 #endif
 #ifdef CA_HAVE_NEMOTRON
     if (s->backend == "nemotron" && s->nemotron_ctx) {
-        if (lang_set)
-            nemotron_set_language(s->nemotron_ctx, lang.c_str());
+        nemotron_set_language(s->nemotron_ctx, source_lang.empty() ? "auto" : source_lang.c_str());
         nemotron_result* nr = nemotron_transcribe_ex(s->nemotron_ctx, pcm, n_samples, 0);
         if (!nr) {
             delete r;
@@ -7664,8 +7697,8 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         const char* lfm2_prompt = nullptr;
         if (!s->ask.empty())
             lfm2_prompt = s->ask.c_str();
-        else if (lang_set)
-            lfm2_prompt = lang.c_str();
+        else if (!source_lang.empty())
+            lfm2_prompt = source_lang.c_str();
         char* text = lfm2_audio_transcribe(s->lfm2_audio_ctx, pcm, n_samples, lfm2_prompt, 0);
         if (!text) {
             delete r;
@@ -8907,7 +8940,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (s->beam_size_explicit) {
             omniasr_set_beam_size((omniasr_context*)s->omniasr_ctx, s->beam_size);
         }
-        omniasr_set_ctc_language((omniasr_context*)s->omniasr_ctx, s->source_language.c_str());
+        omniasr_set_language((omniasr_context*)s->omniasr_ctx, source_lang.c_str());
         // LLM variant produces per-token probs; CTC variant returns nullptr
         // here — fall through to the plain-text path below.
         omniasr_result* oar = omniasr_transcribe_with_probs((omniasr_context*)s->omniasr_ctx, pcm, n_samples);
@@ -8979,8 +9012,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
         if (!text && s->backend == "funasr" && s->funasr_ctx) {
             if (s->beam_size_explicit)
                 funasr_set_beam_size(s->funasr_ctx, s->beam_size);
-            if (!s->source_language.empty())
-                funasr_set_language(s->funasr_ctx, s->source_language.c_str());
+            funasr_set_language(s->funasr_ctx, source_lang.c_str());
             funasr_set_max_new_tokens(s->funasr_ctx, s->max_new_tokens); // #292
             text = funasr_transcribe(s->funasr_ctx, pcm, n_samples);
             need_free = true;
@@ -9016,8 +9048,8 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                 sensevoice_set_beam_size(s->sensevoice_ctx, s->beam_size, /*gamma=*/2.3f);
             else if (s->beam_size_explicit)
                 sensevoice_set_beam_size(s->sensevoice_ctx, 1, /*gamma=*/0.0f);
-            const char* lang = s->source_language.empty() ? nullptr : s->source_language.c_str();
-            text = sensevoice_transcribe(s->sensevoice_ctx, pcm, n_samples, lang, /*use_itn=*/true);
+            text = sensevoice_transcribe(s->sensevoice_ctx, pcm, n_samples,
+                                         source_lang.empty() ? nullptr : source_lang.c_str(), /*use_itn=*/true);
             need_free = true;
         }
 #endif
@@ -9222,7 +9254,7 @@ static crispasr_session_result* transcribe_single(crispasr_session* s, const flo
                 moss_diarize_set_ask(s->moss_diarize_ctx, nullptr);
             }
             // #292: forward the session's max_new_tokens (crispasr_session_set_max_new_tokens).
-            // <= 0 keeps the backend's 1024 default, matching the CLI adapter.
+            // <= 0: the limit follows the length of the recording, as in the CLI adapter.
             moss_diarize_set_max_new_tokens(s->moss_diarize_ctx, s->max_new_tokens);
             // #564: beam width and sampling, matching the CLI adapter.
             moss_diarize_set_beam_size(s->moss_diarize_ctx, s->beam_size);
@@ -11213,6 +11245,14 @@ CA_EXPORT int crispasr_session_set_speaker_name(crispasr_session* s, const char*
         return rc;
     }
 #endif
+#ifdef CA_HAVE_PIPER
+    if (s->piper_ctx)
+        return piper_tts_set_speaker_by_name(s->piper_ctx, name);
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_set_speaker_by_name(s->tiny_voca_ctx, name);
+#endif
     return -3;
 }
 
@@ -11252,6 +11292,13 @@ CA_EXPORT int crispasr_session_set_speaker_id(crispasr_session* s, int id) {
         return 0;
     }
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx) {
+        if (id >= tiny_voca_n_speakers(s->tiny_voca_ctx))
+            return -2;
+        return tiny_voca_set_speaker_id(s->tiny_voca_ctx, id);
+    }
+#endif
     return -3;
 }
 
@@ -11284,6 +11331,10 @@ CA_EXPORT int crispasr_session_n_speakers(crispasr_session* s) {
     if (s->fastpitch_ctx)
         return fastpitch_tts_n_speakers(s->fastpitch_ctx);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_n_speakers(s->tiny_voca_ctx);
+#endif
     return 0;
 }
 
@@ -11304,6 +11355,14 @@ CA_EXPORT const char* crispasr_session_get_speaker_name(crispasr_session* s, int
 #ifdef CA_HAVE_QWEN3_TTS
     if (s->qwen3_tts_ctx && qwen3_tts_is_custom_voice(s->qwen3_tts_ctx))
         return qwen3_tts_get_speaker_name(s->qwen3_tts_ctx, i);
+#endif
+#ifdef CA_HAVE_PIPER
+    if (s->piper_ctx)
+        return piper_tts_get_speaker_name(s->piper_ctx, i);
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_speaker_name(s->tiny_voca_ctx, i);
 #endif
     return nullptr;
 }
@@ -11783,6 +11842,19 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         float* pcm = nullptr;
         int sr = 0;
         int n = fastpitch_tts_synthesize(s->fastpitch_ctx, text, &pcm, &sr);
+        if (n <= 0 || !pcm)
+            return nullptr;
+        if (out_n_samples)
+            *out_n_samples = n;
+        return pcm;
+    }
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx) {
+        // Tiny-Voca emits 24 kHz mono float; noise is seeded (deterministic per seed).
+        float* pcm = nullptr;
+        int sr = 0;
+        int n = tiny_voca_synthesize(s->tiny_voca_ctx, text, &pcm, &sr);
         if (n <= 0 || !pcm)
             return nullptr;
         if (out_n_samples)
@@ -14231,6 +14303,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
     if (s->fastpitch_ctx)
         fastpitch_tts_free(s->fastpitch_ctx);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        tiny_voca_free(s->tiny_voca_ctx);
+#endif
 #ifdef CA_HAVE_SPEECHT5
     if (s->speecht5_ctx)
         speecht5_tts_free(s->speecht5_ctx);
@@ -14958,6 +15034,12 @@ CA_EXPORT int crispasr_session_set_tts_seed(crispasr_session* s, uint64_t seed) 
     if (!s)
         return -1;
     int touched = 0;
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx) {
+        tiny_voca_set_seed(s->tiny_voca_ctx, (uint32_t)seed);
+        return 0;
+    }
+#endif
 #ifdef CA_HAVE_BT2_TTS
     if (s->bt2_ctx) {
         breeze_tts_2_set_seed(s->bt2_ctx, seed);

@@ -449,6 +449,47 @@ python3 tools/validation/arabic_reader_review.py docs/validation/arabic-reader-k
 python3 -B -m unittest discover -s tools/validation -p 'test_arabic_reader_*.py'
 ```
 
+### Additional Nahw prompts
+
+On 29 December 2026, version 3 of the same offline Kaggle CPU kernel
+passed the native contract and evaluated the remaining 123 prompts
+with at least three aligned speakers. It excluded the eight original
+prompts before inference. The 53 matching prompts have four to eight
+words, multiple distinct transcriptions and agreed marks at both internal
+and final positions. The other 70 meet the speaker requirement but fall
+outside at least one of those conditions.
+
+| Prompts | Measure | Ichkil | Crisp Tashkeel | Ichkil accepting all offers |
+|---|---|---:|---:|---:|
+| 53 matching | Exact marked words | 104/174 | 85/174 | 103/174 |
+| | Internal positions | 532/541 | 471/541 | 531/541 |
+| | Final positions | 122/141 | 111/141 | 120/141 |
+| 70 broader | Exact marked words | 82/151 | 58/151 | 76/151 |
+| | Internal positions | 476/494 | 409/494 | 471/494 |
+| | Final positions | 99/107 | 86/107 | 97/107 |
+
+Exact agreement requires identical NFC word readings across every aligned
+transcript and at least one supplied sign. Extra marks can break that
+agreement while still recovering every supplied sign. A transcript can
+be partially marked. These counts describe the transcripts and cannot
+establish pronunciation quality or grammatical correctness.
+
+Of 27 offers, 10 lacked a unanimous word reference and six missed it
+with both readings. The matching set had two corrections and three
+regressions. The broader set had zero corrections and six regressions.
+Across the two sets, the two corrections were لَسْتَ → لَسْتُ and
+تَكَلَّمَ → تَكَلَّمْ. On agreed positions, accepting all offers fixed
+four and spoiled 14. Keep Ichkil preferred and the panel on hold.
+
+The [native receipt](arabic-reader-kaggle-v3-20261229.json) has SHA-256
+`df4de391faec81a6c78e5c9455aff220aa490f456dbc4f6f730c793a43c3162d`.
+All six input hashes, source revisions and CPU settings match v2.
+Set `FOLLOWUP = True` in the Kaggle template and embed the reader and
+remote modules as above. The submitted script SHA-256 was
+`ae4e00f85e3e30580ee553543dc52a21a9b419cd058b382b2a13e20869ed5ca2`.
+Run the offline review with this receipt and the same pinned Nahw file
+to check each offered word. No Folio, GPU or training job ran here.
+
 ### Folio integration gate
 
 The [networked worker](../../tools/validation/arabic_second_opinion_remote.py)
@@ -464,3 +505,33 @@ a native offer. Folio abstentions are recorded separately.
 Colab refused the CPU allocation before execution. Twenty lightweight tests
 passed, including mock forwarding and comparison with the Kaggle artifact.
 The full Folio command with real native inference still awaits hosted proof.
+
+### Blind review of the nine offers
+
+Download the [Arabic form](arabic-reader-blind.html) and open it locally in a
+browser. Give each independent reviewer only that file. It contains nine
+source passages with the specific occurrence highlighted, including separate
+questions for two words in one sentence. It contains neither model's answers.
+The reviewer supplies a code and a complete reading in connected speech, or
+marks the case ambiguous or skipped. The form generates a local JSON download.
+Keep the answers private. Unsaved entries disappear on reload.
+
+Score a returned file from the repository root with Python 3.11 or newer.
+
+```sh
+python3 tools/validation/arabic_reader_blind.py arabic-review.json
+```
+
+The scorer checks the frozen Kaggle receipt digest, requires a decision for
+each distinct UTF-8 occurrence and compares NFC readings with both candidates.
+It reports ambiguity and skips separately. A reviewer can supply a third
+reading. The tool checks spelling and basic mark consistency. Completeness
+and grammatical quality still require a human. Compare reviewers independently
+before resolving disagreements. These nine selected examples cannot estimate
+general accuracy or qualify training data.
+
+All nine passages matched the pinned source texts. The 23 reader tests
+passed. A Node DOM mock exercised incomplete, invalid and completed forms
+through the JSON scorer. Browser and human review remain pending. The
+[commentary review tool](https://github.com/CrispStrobe/crisp-diacritics/blob/202dfe01488b20ec137c49ec5ad48664965adaf7/experiments/arabic-context/adjudicate_review.mjs)
+handles a separate set of letter-level annotations.

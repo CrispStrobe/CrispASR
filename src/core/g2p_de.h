@@ -10,7 +10,9 @@
 
 #pragma once
 
+#include "core/g2p_dictionary.h"
 #include "core/g2p_de_unstressed.h"
+#include "core/g2p_sentence_forms.h"
 #include "core/g2p_letters.h"
 #include "core/num2words_de.h" // #316: spell digits out before phonemizing
 #include "core/g2p_alnum.h"
@@ -32,42 +34,7 @@ struct dictionary {
 
 // Load open-dict-data format: "word\t/IPA1/, /IPA2/\n"
 inline int load_ipa_dict_file(dictionary& dict, const std::string& path) {
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f)
-        return 0;
-    char line[1024];
-    int count = 0;
-    while (fgets(line, sizeof(line), f)) {
-        if (line[0] == '#' || line[0] == '\n')
-            continue;
-        size_t len = strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-            line[--len] = 0;
-        char* tab = strchr(line, '\t');
-        if (!tab)
-            continue;
-        *tab = 0;
-        std::string word = line;
-        for (auto& c : word)
-            c = (char)tolower((unsigned char)c);
-        if (dict.entries.count(word))
-            continue;
-        char* ipa_start = tab + 1;
-        while (*ipa_start == '/' || *ipa_start == ' ')
-            ipa_start++;
-        std::string ipa;
-        for (char* p = ipa_start; *p && *p != '/' && *p != ','; p++)
-            ipa += *p;
-        while (!ipa.empty() && (ipa.back() == ' ' || ipa.back() == '/'))
-            ipa.pop_back();
-        if (!ipa.empty() && !word.empty()) {
-            dict.entries[word] = ipa;
-            count++;
-        }
-    }
-    fclose(f);
-    dict.loaded = count > 0;
-    return count;
+    return core_g2p_dictionary::load(dict, path);
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -634,10 +601,12 @@ struct context {
     // 178-symbol vocabulary contains `,.;:!?…—"«»“”` — they are how the model
     // knows to pause, and dropping them delivers a paragraph in one breath.
     // English proved it (misaki emits them and we did not); this is the same
-    // defect in the same shape. Off by default: piper's phoneme inventory is
-    // espeak's, and that consumer has never been fed punctuation, so the flag
-    // is the caller's to set. See g2p_en::style.
+    // defect in the same shape. Off by default, the caller sets it. See
+    // g2p_en::style.
     bool emit_punctuation = false;
+
+    // Read frequent words as espeak-ng does inside a sentence, see core/g2p_sentence_forms.h.
+    bool sentence_forms = false;
 
     // Read the German closed class the way espeak reads it IN A SENTENCE.
     // `espeak_de.tsv` was generated one word at a time, so every entry is the
@@ -718,18 +687,22 @@ inline std::string word_to_ipa(const context& ctx, const std::string& word) {
     if (ctx.dict.loaded) {
         auto parts = split_compound(ctx.dict, lower);
         if (parts.size() > 1) {
+            // as espeak-ng says it: one word with one main stress, and with the "s" that joins the parts
             std::string ipa;
+            size_t letters = 0;
             for (const auto& part : parts) {
-                auto it = ctx.dict.entries.find(part);
-                if (it != ctx.dict.entries.end()) {
-                    if (!ipa.empty())
-                        ipa += "."; // syllable boundary
-                    ipa += it->second;
-                } else {
-                    if (!ipa.empty())
-                        ipa += ".";
-                    ipa += lts_word_to_ipa(part);
+                const auto it = ctx.dict.entries.find(part);
+                std::string sound = it != ctx.dict.entries.end() ? it->second : lts_word_to_ipa(part);
+                if (!ipa.empty()) {
+                    if (lower.compare(letters, part.size(), part) != 0) {
+                        ipa += "s";
+                        letters++;
+                    }
+                    for (size_t at; (at = sound.find("ˈ")) != std::string::npos;)
+                        sound.replace(at, std::string("ˈ").size(), "ˌ");
                 }
+                ipa += sound;
+                letters += part.size();
             }
             return ipa;
         }
@@ -754,24 +727,16 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
     // want still separates its neighbours — with ONE space, not the two the old
     // loop produced around every comma. `-` is a separator only: it is in no
     // TTS vocabulary here.
-    std::string ipa;
-    bool pending_space = false;
     const bool capitals = core_g2p_letters::applies(text);
+    std::vector<std::string> parts(words.size()); // pronunciations, none for marks
+    std::vector<bool> is_mark(words.size());
     for (size_t n = 0; n < words.size(); n++) {
         const std::string& w = words[n];
-        const bool punct = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
-        if (punct && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
-            if (!ipa.empty())
-                pending_space = true;
+        is_mark[n] = w.size() == 1 && strchr(",.!?;:-\"()[]'", w[0]) != nullptr;
+        if (is_mark[n])
             continue;
-        }
-        if (punct) {
-            ipa += w; // attaches to the word before it
-            pending_space = true;
-            continue;
-        }
         // "EU", "BMW": letter by letter
-        std::string ph;
+        std::string& ph = parts[n];
         if (capitals) {
             const bool known = ctx.dict.loaded && ctx.dict.entries.count(to_lower_de(w)) > 0;
             const size_t len = core_g2p_letters::spelled_length(w, "de", known);
@@ -780,20 +745,42 @@ inline std::string text_to_ipa(const context& ctx, const std::string& text) {
         }
         if (ph.empty())
             ph = word_to_ipa(ctx, w);
-        if (ph.empty())
-            continue;
-        if (ctx.unstress_function_words) {
+        if (ctx.unstress_function_words && !ctx.sentence_forms) {
             std::string lower;
             for (char c : w)
                 lower += (char)tolower((unsigned char)c);
             const std::string un = core_g2p_de_unstressed::lookup(lower);
-            if (!un.empty())
+            if (!un.empty() && !ph.empty())
                 ph = un;
         }
+    }
+    if (ctx.sentence_forms) {
+        std::vector<std::string> lower;
+        for (const auto& w : words)
+            lower.push_back(to_lower_de(w));
+        core_g2p_sentence::apply(core_g2p_sentence::de(), lower, is_mark, parts);
+    }
+
+    std::string ipa;
+    bool pending_space = false;
+    for (size_t n = 0; n < words.size(); n++) {
+        const std::string& w = words[n];
+        if (is_mark[n] && (!ctx.emit_punctuation || w[0] == '-' || w[0] == '\'')) {
+            if (!ipa.empty())
+                pending_space = true;
+            continue;
+        }
+        if (is_mark[n]) {
+            ipa += w; // attaches to the word before it
+            pending_space = true;
+            continue;
+        }
+        if (parts[n].empty())
+            continue;
         if (!ipa.empty() && (pending_space || ipa.back() != ' '))
             ipa += ' ';
         pending_space = false;
-        ipa += ph;
+        ipa += parts[n];
     }
     return ipa;
 }

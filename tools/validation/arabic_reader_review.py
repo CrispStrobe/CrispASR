@@ -96,25 +96,65 @@ def whole_word_agreement(offer, sentence, rows):
 
 
 def add_speech_agreement(report, native, data):
-    from arabic_reader_cases import NAHW, speech_cases, speech_groups
+    from arabic_reader_cases import NAHW, speech_panels, speech_groups
 
     expected = native.get('reader_cases', native).get('nahw_sha256') or native.get('inputs', {}).get('nahw.jsonl')
     if expected != NAHW[-1] or hashlib.sha256(data).hexdigest() != expected:
         raise ValueError('Speech transcript digest differs from the pinned reader evidence')
     groups = speech_groups(data)
-    sentences = {ref: text for ref, text, _ in speech_cases(data)}
+    panels = speech_panels(data)
+    panels['speech_agreement'] = panels.pop('pilot')
+    sentences = {(name, ref): text for name, rows in panels.items() for ref, text, _ in rows}
     outcomes = Counter()
     for case in report['cases']:
-        if case['dataset'] != 'speech_agreement':
+        if case['dataset'] not in panels:
             continue
         if case['evidence'] != 'per_offer':
             raise ValueError('Whole-word agreement requires a per-offer speech receipt')
-        sentence = sentences[case['ref']]
+        sentence = sentences[case['dataset'], case['ref']]
         for offer in case['offers']:
             result = whole_word_agreement(offer, sentence, groups[sentence])
             offer['whole_word'] = result
             outcomes[result['outcome']] += 1
     report['speech_word_outcomes'] = dict(outcomes)
+
+
+def followup_summary(native):
+    """Pool hits and denominators separately for each preselected set."""
+    excluded = native['excluded_pilot']
+    if excluded != ['5', '6', '7', '8', '9', '11', '13', '18']:
+        raise ValueError('Wrong pilot exclusions')
+    seen = set(excluded)
+    result = {}
+    for domain, size in [('same_criteria', 53), ('broader', 70)]:
+        rows = native['comparison'][domain]
+        if len(rows) != size:
+            raise ValueError(f'Incomplete {domain} panel')
+        counts = defaultdict(Counter)
+        totals = Counter()
+        for row in rows:
+            ref = row['ref']
+            if ref in seen:
+                raise ValueError(f'Repeated speech prompt {ref}')
+            seen.add(ref)
+            exact = row['exact']
+            fixes, losses = set(exact['fixes']), set(exact['regressions'])
+            indices = {offer['word_index'] for offer in row['offered']}
+            if (not (fixes | losses) <= indices or fixes & losses
+                    or exact['hits']['suggestions_preview'] - exact['hits']['ichkil'] != len(fixes) - len(losses)):
+                raise ValueError(f'Inconsistent exact-word changes in {ref}')
+            totals.update(offers=row['suggestions'], fixes=len(fixes), regressions=len(losses))
+            for name in ('ichkil', 'tashkeel', 'suggestions_preview'):
+                counts['exact_words'][name] += exact['hits'][name]
+                for scope, score in row['scores'][name].items():
+                    if score['total'] != row['scores']['ichkil'][scope]['total']:
+                        raise ValueError('Different denominators for paired readings')
+                    counts[scope][name] += score['hit']
+            counts['exact_words']['total'] += exact['total']
+            for scope, score in row['scores']['ichkil'].items():
+                counts[scope]['total'] += score['total']
+        result[domain] = dict(totals, prompts=size, scores=dict(counts))
+    return result
 
 
 def review_receipt(receipt, nahw=None):
@@ -146,6 +186,8 @@ def review_receipt(receipt, nahw=None):
         'unattributed_changes': sum(len(case.get('unattributed_changes', [])) for case in cases),
         'cases': cases,
     }
+    if 'excluded_pilot' in native:
+        report['panels'] = followup_summary(native)
     if nahw is not None:
         add_speech_agreement(report, native, nahw)
     return report

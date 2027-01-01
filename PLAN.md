@@ -11,9 +11,466 @@
 - [Evidence and English reply draft](docs/validation/windows-cuda-cpu-portability-20261229.md).
   Branch pushed and draft PR opened with authorization. Temporary verification
   trigger removed; issue response remains unposted. No merge or release made.
+### Separation WAV serialization — #836 (completed locally 2027-01-01, Codex)
+
+- Base: PR head `6da695fbe56937fd9eb7427e60cd59e25c8eb445`.
+- Fixed RIFF padding for odd PCM24 payloads, dimension validation, rejected
+  encodings before destination truncation, and write/close error accounting.
+  Valid PCM16 output stays byte-identical to the legacy serializer.
+- Validation: 24/24 focused CTest entries passed: 22 Catch2 cases, 11 filesystem
+  methods, and 30 real FFmpeg decoder roundtrips. The filesystem/decoder tests
+  also passed under UBSan. Padding, truncation and failed-write controls fail
+  on the original PR head. No model inference, full backend build or GPU run.
+
+### Cohere v2 early-abort review — #823 (reviewed 2027-01-01, Codex)
+
+- Preserve the contributor's incremental detector, beam guard and full replay
+  behavior. Review found no production blocker. CTest now discovers the early
+  abort suite and a production-extracted recovery/replay suite.
+- Local CTest ran 40 Python-driven cases, including 378 paired beam searches and
+  eight failed-split/replay cases. The recovery suite also passed address and
+  undefined-behavior sanitizers (leak detection unavailable in the sandbox).
+- The real-model memory workflow now compares explicit ON/OFF arms of the same
+  executable byte for byte, including tokens, scores, words and timestamps.
+  This ordinary-speech check does not establish abort-path activation or the
+  reported long-form speedup. The eight-hour report establishes 52 matching
+  recovery events; full transcript equality and its assumed timing labels are
+  separate claims. Merge only the combined candidate with green CI.
+
+### Tiny-Voca Arabic code-switching TTS — `tiny-voca` (2026-12-31)
+
+- PR: https://github.com/CrispStrobe/CrispASR/pull/832 (branch `feat/tiny-voca-tts-20261231`).
+
+- Source `oddadmix/tiny-voca-arabic-code-switching` (Apache-2.0, 4.54M params,
+  24 kHz, voices `arcs_male`/`arcs_female`, 86-symbol Arabic+English IPA
+  inventory), built on Muhammed Nazeem's Tiny-Voca v2 architecture. Verified
+  from the Hugging Face reference code: **not VITS** — a feed-forward
+  transformer (4 encoder / 2 prosody / 5 acoustic rotary+conv+FFN blocks) with
+  a pitch-driven source-filter head (harmonic pulse train + gaussian noise
+  shaped by complex-cepstrum STFT filters). `config.json` from the
+  safetensors metadata: 192 ch, 4 heads, FF 640, hop 256, synth FFT 512/128,
+  noise FFT 256/64, cepstra 80+16/32, `voicing_gate=true`, `pulsed_noise=false`,
+  duration calibration phone +0.008 / pause 0.0. ONNX inputs `tokens, stress,
+  voice, speed, pitch_shift, pitch_range`; outputs `audio, durations`.
+- Landed on branch `feat/tiny-voca-tts-20261231`:
+  - `models/convert-tiny-voca-to-gguf.py` — safetensors/.pt → GGUF (arch
+    `tiny-voca`), bakes the 86 symbols, voices and dizione's 124,926-word
+    English lexicon (`phonemizer/lexicon.tsv`, every phone already in the
+    inventory) and an optional CATT-derived Arabic vowel glossary
+    (`tools/tiny_voca_ar_glossary.tsv`, 19,829 words, from top-20k
+    FrequencyWords AR + curated; `tools/gen_tiny_voca_ar_glossary.py`). Verifies
+    all 184 tensors bit-exact on read-back.
+  - `src/tiny_voca_tts.{h,cpp}` + `src/core/tiny_voca_text.{h,cpp}` — CPU
+    runtime and text front end; CLI adapter, factory/filename/arch-map/caps
+    wiring, session C ABI (open/synthesize/speaker id+name/n_speakers/seed/
+    sample rate/available-backends/free), python binding docstrings.
+  - `tools/reference_backends/tiny_voca_tts.py` — PyTorch reference dumper +
+    per-stage comparator.
+  - `tests/test-tiny-voca-tts.cpp` — params/null guards, front-end tokens
+    against reference `tiny_voca.text.phonemize` (vowelled Arabic MSA rules,
+    article+English assimilation, tanween, punctuation, 5G digits, glossary
+    prefix split), and a model test gated on `CRISPASR_TINY_VOCA_GGUF`.
+  - `tools/tts_asr_roundtrip.py` sanity run and docs (README table, docs/tts.md,
+    docs/architecture.md#tiny-voca, docs/environment-variables.md, feature
+    matrix regenerated).
+- Measured local parity (M1 CPU, tokens from the reference front end, noise
+  pinned to seed 0, 177 frames / 45,312 samples): hidden 1.43e-06, prosody
+  4.77e-06, acoustic 9.06e-06, voicing 4.77e-07, audio max abs 4.77e-05,
+  cos 0.99999999; durations exact.
+- Approximations (documented in docs/tts.md): no neural CATT diacritizer in
+  C++ (CATT-derived word glossary + prefix split + default vowel rule;
+  pre-vowelled input runs the exact reference MSA rules); dizione's
+  sentence-level function-word de-stressing, homograph/morphology and
+  date/money/unit normalizers are not ported (digits become English cardinals
+  inside English names, Arabic cardinals elsewhere).
+- Quantize/diff phase (2026-12-31, same PR): `crispasr-quantize` built and run
+  for q8_0/q6_k/q5_k/q4_k/q4_0 (q6_k falls back to q8_0; q5_k to q5_0; q4_k to
+  q4_0 because every row is 192/640 wide). Measured on the pinned probe +
+  both voices + Moonshine English roundtrip + Jais-ASR: Q8_0 9.40 MB, acoustic
+  cos 0.99998, EN ASR 0/110, Jais equal, waveform cos 0.707 (phase drift);
+  unguarded Q4_0 7.22 MB acoustic cos 0.70, 5 drifted durations, EN ASR 1/110;
+  minimal high-precision set = 44 block matmuls F16 + 8 small matrices F32
+  (13.59 MB, exact durations, waveform cos 0.9993 male/0.9998 female, EN ASR
+  0/110, Jais equal to F32), now a guard in `examples/crispasr-quantize/main.cpp`
+  for arch tiny-voca; runtime dequantises quantized tensors to F32 at load.
+  Evidence + JSON: docs/validation/tiny-voca-20261231.md#quantization,
+  docs/validation/tiny-voca-quant-20261231.json.
+- Published (2026-12-31, follow-up lane `feat/tiny-voca-hf-publish-20261231`,
+  PR https://github.com/CrispStrobe/CrispASR/pull/833):
+  `cstr/tiny-voca-GGUF` revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`
+  (public; uploaded private, read back + SHA-256 checked, then public) with
+  `tiny-voca-f16.gguf` (13,222,624 B, sha256 `1925f109…5b416e`, default),
+  `tiny-voca-q4_0.gguf` (13,589,088 B, sha256 `74e38dc7…bbcd7b`, guard recipe)
+  and `tiny-voca-f32.gguf` (22,239,776 B, sha256 `8cec8315…2bf089`, reference);
+  card `hf_readmes/tiny-voca-GGUF.md` + upstream LICENSE/NOTICE/UPSTREAM.md/
+  manifest.json. All three reproduce byte-for-byte from upstream
+  `model.safetensors` (revision `3b44d63e…09e807`) on merged main `d5bdac3cd`.
+  Registry: `tiny-voca` (F16 default) + aliases `tiny-voca-f16`,
+  `tiny-voca-q4_0`, `tiny-voca-f32` pinned to that revision, published quants
+  allowlisted (`--model-quant f16|q4_0|f32`; q8_0 refused), `CAP_AUTO_DOWNLOAD`
+  added (`src/core/backend_caps_table.h` regenerated). Online smoke: `-m auto`,
+  each alias and `--model-quant q4_0` downloaded with matching SHA-256 and
+  synthesized; `tts_asr_roundtrip.py` on the downloaded F16 read 0/110 English
+  words with both moonshine-tiny and parakeet-tdt-0.6b-v3 q4_k. Evidence:
+  docs/validation/tiny-voca-20261231.md#publication-hugging-face--registry-20261231;
+  regression manifest entry `tiny-voca-f16-en`. Q8_0/Q6_K, Q5_K and unguarded
+  Q4_0/Q4_K stay unpublished (lossy).
+- Open: reuse CrispEmbed Ichkil/crisp-tashkeel instead of the glossary; ggml
+  graph path for GPU (runtime is CPU-only today; quantized files dequantise to
+  F32 at load, so they are a disk-size win only); hosted CI consumer test of
+  the tiny-voca auto-download path (local online smoke only); multi-split
+  sentence parity against the reference tokenizer for arbitrary texts; larger
+  ASR-roundtrip sweep on Kaggle/Colab if desired.
+
+### Whisper full JSON token boundaries — #829 (2026-12-31, Codex)
+
+- The legacy Whisper `-ojf` writer now shares the #475 UTF-8 carry logic.
+  The reported split of 串 passes the model-free JSON tests. Token IDs and
+  timings remain on their original entries. No inference run.
+- The model-free legacy fixture invokes the production writer with token IDs
+  940 and 110 and checks strict UTF-8/JSON decoding, the reconstructed Japanese
+  text, and original token timing and scores. The pre-fix writer at `a2deee449`
+  fails both fixture methods with `UnicodeDecodeError`. Both methods pass on
+  the repaired writer. All four entries pass in the focused CTest project,
+  including the three existing Catch2 cases (20 assertions).
+
+### Nemotron Ultra V2 forced alignment — #813 (claimed 2026-12-30, Codex)
+
+- Source `04304624a79ff0e457d6d8c9dbec6b73e13fcb2a`; [request and reported comparison](https://github.com/CrispStrobe/CrispASR/issues/813).
+  Scope: plain-text forced alignment of supplied audio/transcript, including
+  explicitly segmented Japanese. Speaker-tagged alignment and the 30B LLM
+  are out of scope. Existing `nemotron` streaming FastConformer/RNN-T is a
+  different model. Use a distinct GGUF architecture and shared alignment
+  dispatch; do not identify a Nemotron aligner as Qwen by filename.
+- Upstream [V2 checkpoint](https://huggingface.co/17slever17/Nemotron-3.5-ForcedAligner-Ultra-V2)
+  pinned to `9c07ef0d53d33916f9ad57ce6765c9c20f4bf8e1`, OpenMDW-1.1.
+  Main weights 1,669,272,382 bytes; five weight files together 1,684,548,064
+  bytes (not measured runtime memory). Config: 128 mel features, 10 ms hop,
+  32-layer width-1280 RoPE Transformer at 80 ms, two-layer CTC timestamp
+- [Combined Arabic ending trial](docs/validation/arabic-prose-trial.md#combining-the-two-training-changes) reduced duplicate endings from 26 to 1 and recovered 18 classical words versus the balanced control. The pilot still led on classical exact words.
+  adapter at 40 ms, Start/End Local Heads, Dense Boundary and Adaptive
+  Fusion. Reference wheel 0.7.0; full plain-text hybrid is CUDA BF16 with
+  both local heads and interval repair. Other device/precision paths may
+  fall back; record actual active path.
+- Evidence: seven Japanese drama scenes, 24 min, 305 subtitle lines.
+  Within 250 ms of subtitle starts for measurable lines (2.5/8 s groups):
+  XLSR-ja Q4_K 65/59%, Qwen3 0.6B Q4_K 68/66%, Qwen Ultra base Q8_0
+  72/70%, full Nemotron BF16 Python 75/74%. Reporter discloses missing
+  Qwen head and uncertain 3/4-point lead. Exact common denominators,
+  paired endpoints, exclusions, segmentation and runtimes unavailable.
+  The 80/501 collapse warnings are heuristic flags, not proven failures.
+  Linked WhisperJAV discussion #537 was not independently retrieved.
+- Qwen Ultra local head already exists in v0.8.58
+  ([guide](docs/qwen3-ultra-local-head-port.md), [#579 update](https://github.com/CrispStrobe/CrispASR/issues/579#issuecomment-7908657622)).
+  F16 CPU + F32 head matches upstream on 22 English JFK words to
+  0.00460 ms (implementation difference, not acoustic accuracy). Japanese,
+  Q8_0 + head and GPU remain unqualified. No evidence that it removes
+  Nemotron's lead. Existing CJK character splitting differs from upstream
+  presegmented word lists; compare common subtitle units explicitly.
+- Implementation started on `cae8167d481a716913a4a0d4f1ab04f1c63b0dbc`.
+  [Groundwork and local test receipt](docs/validation/issue813-nemotron-aligner.md):
+  pinned artifact inventory, reference/CLI capture and common-denominator
+  paired scoring; shared native CTC word-span function for explicit label
+  sequences. Seven Python controls and standalone production-linked native
+  UBSan/optimized checks pass. No model or upstream wheel execution, full
+  build, GPU validation, native encoder, or refinement parity yet.
+- [Hosted inventory 52834783534](https://github.com/CrispStrobe/CrispASR/actions/runs/52834783534)
+  verified all pinned files, 893 main tensors, 35 start-head and 15 end-head
+  tensors, and the companion source symbol inventory. Added bounded activation
+  capture and an experimental lossless acoustic/local-head GGUF reference bundle
+  (not runnable). Original CPU inference/converter roundtrip hosted check is
+  completed ([run 52835490949](https://github.com/CrispStrobe/CrispASR/actions/runs/52835490949)):
+  582 tensors roundtrip checked, 22 English words, 11 finite activation arrays.
+  Pinned companion source audited from the subsequent artifact. Native log-mel,
+  normalization, feature stacking and coarse CTC word cuts implemented and
+  locally checked optimized/UBSan. [Real-stage probe 52837245974](https://github.com/CrispStrobe/CrispASR/actions/runs/52837245974)
+  passed: 54 finite activation arrays, frontend maximum absolute error < 0.00024,
+  exact coarse 35/35 token and 22/22 word paths with upstream scores. Durable
+  [JFK receipt](docs/validation/issue813-reference-jfk.json). A pinned FLEURS
+  Japanese development speech parity fixture is added; no reporter timing data.
+  Full V2 CUDA BF16,
+  native transformer and learned boundary refinement, dispatch and paired Japanese
+  remain open.
+- [ ] **NFA01 — Reference and matched benchmark.** Pin the wheel and
+  weights using upstream manifest; inventory/check component licensing and
+  source. Retain frontend, encoder, adapter, CTC scores/paths, boundaries
+  and heads/fusion fixtures against actual upstream; capture original and
+  full V2 separately. Implement paired scoring on fixed audio, transcript,
+  group boundaries, reference start/end, and line identity. Report common
+  and per-system coverage, failures, start/end MAE and tail, 250 ms hits,
+  per-scene paired differences, runtime and peak memory. Include Qwen
+  Ultra F16 +/- local head then Q8_0, original Qwen FA and XLSR-ja,
+  comparing full upstream Nemotron V2 separately. Reporter script/raw
+  examples are still needed to reproduce the seven-scene experiment.
+- **NFA02 follow-up claim (2026-12-30, Codex):** after the merged PR #820
+  frontend/coarse path, implement and qualify the unquantized native acoustic
+  transformer and CTC adapter against the pinned Original CPU English and
+  Japanese staged receipts. Do not register a usable full V2 backend before
+  refinement and CUDA evidence; no paid compute is authorized in this step.
+  Implementation in PR #821: native F32 encoder (32 blocks), GGUF CPU loader
+  and two-block timestamp adapter with split-half RoPE, transposed convolution,
+  residual CTC projection and window/core cropping. Model-free strict build,
+  optimized, UBSan and ASan/UBSan controls pass (LeakSanitizer unavailable in
+  the sandbox); the fixed-width synthetic path emits all 41 expected stages.
+  Hosted run 52846394116 passed all 41/41 native acoustic stages on each
+  of English and Japanese speech and exact native-logit coarse token/word
+  spans (35/35, 22/22 and 46/46, 14/14 respectively). All 516 CTC frame argmaxes
+  matched. Only formatting failed; applied the runner's exact diff.
+  Tokenizer IDs remain supplied by the reference capture, and NFA02 stays
+  open until exact native text processing and broader audio parity.
+- **NFA02 tokenizer follow-up claim (2026-12-30, Codex):** while PR #821
+  completes its formatting-only rerun, port exact SentencePiece protobuf loading
+  and source-reviewed Unicode cleaning / explicit-unit cuts in an opt-in native
+  C++ target. Use pinned-model English/Japanese IDs and multilingual normalization
+  controls; no approximation, no runtime dispatch, no paid compute.
+  Implemented opt-in native SentencePiece/ICU from the GGUF protobuf, exact
+  source-reviewed unit filtering/cuts and joined-transcript agreement. Local
+  generic and ICU tests pass, including ASan/UBSan and 149251 assigned scalars
+  plus 10000 combined units against the pinned Python source. Real model
+  token IDs and joined native CTC gate passed [run 52850983592](https://github.com/CrispStrobe/CrispASR/actions/runs/52850983592):
+  26/26 tokenizer controls (17 accepted, 9 rejected), zero differences among
+  144762 assigned Unicode scalars and 10000 combined units (Python Unicode
+  14.0, ICU Unicode 17.0; does not qualify subsequently added characters);
+  exact native IDs/cuts and CTC paths on JFK (35 tokens, 22 words) and FLEURS
+  Japanese (46 tokens, 14 words), 82/82 acoustic stage gates. English/Japanese
+  log-probability MAE 5.24e-6 / 6.07e-6 and 276/276 / 240/240 frame argmax.
+  Hosted build/controls and parity passed; only exact clang-format diff
+  required repair. Downloaded and SHA256-verified artifact 18281719978
+  before retaining [tokenizer](docs/validation/issue813-tokenizer-probe.json),
+  [Unicode sweep](docs/validation/issue813-unicode-sweep.json),
+  [English](docs/validation/issue813-tokenizer-acoustic-jfk.json) and
+  [Japanese](docs/validation/issue813-tokenizer-acoustic-japanese.json) receipts.
+  No START/END inference, full V2 CUDA or production dispatch.
+- [ ] **NFA02 — Native base.** Strict pinned Safetensors-to-GGUF converter,
+  acoustic preprocessing + full-attention encoder, CTC timestamp adapter
+  and tokenizer/blank handling, monotonic CTC alignment of explicit units;
+  compare stages and endpoints with original upstream on short
+  English/Japanese clips, including repeats, silence, infeasible paths and
+  clipping. Fail explicitly on incomplete input; preserve original text
+  and offsets. No quantization until unquantized reference parity.
+- **NFA03 feature follow-up claim (2026-12-30, Codex):** independently
+  port the 10 ms / 91-channel acoustic timeline shared by the Original START
+  and END heads. Reuse existing Qwen acoustic filter bank/FFT primitives;
+  qualify unnormalized timeline against the pinned source on English and
+  Japanese PCM and synthetic edge cases before head inference.
+  Implemented the shared PCM timeline and raw START batch (first-content
+  center/peak, context means and masks, blank/token curves). Strict standalone
+  controls and ASan/UBSan pass. On exact JFK PCM/captured original CTC states,
+  all eight arrays pass pinned acoustic.py plus independent NumPy equations:
+  feature max abs 2.87e-6, curves 1.20e-7, context and integer/mask outputs
+  exact; full timeline includes high-dynamic-range spectral flux (combined
+  per-element tolerance). Direct upstream local_features PyTorch comparison
+  on matching JFK and pinned FLEURS Japanese passed (see joint gate below).
+  No production dispatch.
+  [Local receipt](docs/validation/issue813-local-start-features-numpy.json).
+- **NFA03 END and preparation follow-up claim (2026-12-30, Codex):** while
+  the raw START hosted gate runs, port single-window repair, numerically
+  explicit BF16/FP16 preparation and bounded END feature assembly including
+  its unrounded flux side channel, candidate mask and neighbor context.
+  Test using captured Original acoustic states plus frozen reference START
+  offsets; no head inference or full V2 claim.
+  Implemented native source-style single-window interval repair, START
+  BF16/FP16 preparation and END 77x98 windows, 4x1280 context, float32 flux,
+  and 61-candidate physical bound masks. Strict and ASan/UBSan controls pass,
+  including ties, overflow avoidance and overlap/boundary rejection. Exact
+  JFK capture plus independent NumPy END equations passed all 12 arrays;
+  END audio max absolute 9.77e-4 (one half bin), flux 2.87e-6,
+  repair, context, bounds, masks and separately isolated START rounding exact.
+  The local normalizer was synthetic; direct pinned PyTorch feature and
+  real checkpoint normalizer gate passed on both fixtures (see below).
+  [Local receipt](docs/validation/issue813-local-end-features-numpy.json).
+- **NFA03 head inference follow-up claim (2026-12-30, Codex):** port the
+  pinned Original START attention/conv scorer and END dilated-convolution
+  scorer using a native F32 matrix kernel and strict checkpoint shapes;
+  isolate logits using captured high-level inputs, then separately compare
+  original repaired intervals. Qualify CPU only; no V2 hybrid or dispatch.
+  Implemented single-scale START masked Conv1d/GELU, projected context and
+  three audio attention blocks, peak and query scoring; END normalization,
+  three Conv1d blocks including dilation, context and candidate scoring;
+  stable physically masked expectation and fallback. Separate 50-tensor
+  GGUF provider validates exact shapes and uses shared CPU matmul with
+  convolution views. Strict compilation, synthetic convolution/attention
+  padding and mask tests, complete zero-weight head and decode controls,
+  ASan/UBSan, and GGML header compile pass locally. Actual pinned weights
+  and logits now pass [run 52855099785](https://github.com/CrispStrobe/CrispASR/actions/runs/52855099785):
+  40/40 complete START/END feature/preparation comparisons and 12/12 head
+  logits/timestamp comparisons across both fixtures; all 36 intervals
+  nonoverlapping, positive and duration-bounded. Maximum final endpoint
+  error 8.86e-7 s JFK, 8.14e-7 s Japanese. START normalization is exact
+  using native raw arrays; END acoustic features differ by at most one half
+  bin (9.77e-4); candidates, repair and bounds exact. Head windows receive
+  captured upstream CTC path/states, not native acoustic inputs. Downloaded
+  and SHA256-verified artifact 18286746017; retained [English features](docs/validation/issue813-features-jfk.json),
+  [Japanese features](docs/validation/issue813-features-japanese.json),
+  [English heads](docs/validation/issue813-heads-jfk.json),
+  [Japanese heads](docs/validation/issue813-heads-japanese.json).
+  Hosted numerical and build/controls passed; only exact clang-format
+  patch required. Original native pipeline integration and V2 hybrid remain
+  separate. Tokenizer PR #822 merged 2026-12-31.
+- **NFA03 V2 search/fusion math claim (2026-12-31, Codex):** independently
+  port the pinned plain-text word-conditioned Dense interpolation,
+  boundary potential/START probability bonus, byte-trace CTC search with
+  exact tie order, and fb=False adaptive Fusion feature, mask, mean/median
+  and exact physical endpoint semantics. Use pinned hybrid.py numerical
+  equations on synthetic logits and captured Original CTC emissions; Dense
+  and Fusion weights/actual CUDA BF16 inference are separate gates.
+  Implemented the source-reviewed byte-trace dynamic program (entry bonus,
+  interior blank penalty, stay/step/skip ties), Dense interpolation and
+  START bonus, no-FB normalized logits/moments/15-channel features, adaptive
+  mean/median masked expectations/fallback and exact END bound clamp.
+  Unit controls and ASan/UBSan pass. Pinned wheel verified; extracted
+  source functions against both captured Original CTC/head logits with
+  seeded synthetic Dense and adaptive coefficients: 44/44 arrays pass,
+  boundary score max abs 5.96e-8, exact both token paths and normalized
+  masks, maximum fusion time error 0.001954 ms. NumPy-only independent
+  Fusion formula, not counterpart CUDA or real model weights.
+  [English](docs/validation/issue813-hybrid-math-jfk-numpy.json),
+  [Japanese](docs/validation/issue813-hybrid-math-japanese-numpy.json).
+  Hosted pinned Fusion.forward CPU synthetic-coefficient gate passed all
+  44/44 arrays in run 52944741671, with max timing difference 0.002930 ms.
+- **NFA03 V2 Dense/Fusion weight follow-up claim (2026-12-31, Codex):**
+  convert only the verified pinned Dense/Fusion .pt checkpoints with
+  weights_only=True, strictly validate shapes/config/hash and roundtrip
+  to a separate lossless F32 GGUF. Port word-conditioned Dense input
+  preparation, subpixel/dilated masked network and adaptive Fusion MLP
+  using shared CPU GGML matrices. Qualify against pinned real-weight
+  PyTorch F32 CPU diagnostic (round input storage per source; no CUDA
+  autocast), not full V2 CUDA BF16 or end-to-end accuracy.
+  Implemented 32-tensor strict conversion/roundtrip and GGML provider,
+  native Dense input rounding/padding/word pools, subpixel and four masked
+  dilated convolution blocks, global/conditional scores and real adaptive
+  15-to-32-to-4 Fusion. Local strict C++ controls and ASan/UBSan pass;
+  Python scripts syntax-checked. Hosted gates compare real pinned weights
+  on both speech fixtures, independently check source and shared-timeline
+  preparation, F32 Dense outputs, Fusion features/coefficients/distributions
+  and timings. Hosted strict conversion and real GGML neural parity passed
+  42/42 arrays across both fixtures; Dense global max abs 6.676e-6,
+  conditioned max 5.723e-6, adaptive coefficients max 9.537e-7, probabilities
+  max 1.789e-7. Source and shared-timeline mel/hidden/context/mask all exact.
+  Diagnostics use captured Original hidden/path/local logits, not V2 BF16.
+- **NFA03 V2 orchestration follow-up claim (2026-12-31, Codex):**
+  join the native coarse path, Original-path Dense, START bonus/search,
+  re-pool after a changed path, adaptive START, physical repair, END
+  features/Fusion and exact endpoint clamp. Keep the CPU F32 path explicitly
+  diagnostic, with BF16 hidden storage, no public dispatch or full V2 CUDA
+  claim. Add model-free transactional/chunking/changed-path controls.
+  Implemented generic and two-GGUF native F32 diagnostic pipelines, with
+  full-vocabulary initial CTC, lossless subset extraction for search,
+  one Dense pass on initial word pools and START re-pooling on changed
+  paths. Strict native controls and ASan/UBSan pass, including forced
+  changed path, single/multi-batch agreement, bounded intervals and
+  transactional rejection. Hosted both-fixture probe starts from PCM and
+  explicit units; compares pinned Python F32 diagnostic (Original CPU
+  acoustic capture, actual weights and source V2 functions, no autocast),
+  exact initial/selected paths and physical/timing checks. Actual run
+  52944741671 passed 8/8 exact checks per fixture, all 36 physical word
+  intervals; maximum final endpoint error 4.39454 microseconds English,
+  4.88282 microseconds Japanese, MAE 1.05482/1.02858 microseconds. All
+  functional steps passed; only clang-format failed. Recovered exact
+  15-file formatter patch from the job log and verified output blob IDs.
+  [Log-derived receipt](docs/validation/issue813-hybrid-hosted-f32.json)
+  records measured arrays, exact checks and artifact metadata; artifact
+  ZIP download not available this turn. Confirmation run 53027731365 passed;
+  combined-tree reference 53029509880 and broad CI passed; merged #834.
+- [ ] **NFA03 — Native refinement.** Port Start and End head features and
+  repair, then dense boundary, boundary-aware search and adaptive fusion;
+  retain independent component fixtures and compare full V2 on CUDA BF16
+  reference. Qualify CPU/device variants separately; do not inherit full
+  V2 scores for the partial port.
+- **NFA04 Original pipeline claim (2026-12-31, Codex):** independently
+  join native SentencePiece, acoustic/CTC inference, START/END feature and
+  head execution, repair and explicit-unit output in a transactional
+  internal CPU provider. Preserve neighbor pools across head batches,
+  original text/CTC/refined timestamps and original head/repair options;
+  test invalid inputs and chunking. Hosted gate must begin with PCM and
+  text plus the verified GGUF only (no upstream logits, hidden, IDs or
+  paths fed into native execution); compare both existing fixtures to the
+  captured Original. No production dispatch, quantization or V2 claim.
+  Implemented original_align_encoded and original_align (generic) plus
+  opt-in gguf_original provider composing the actual weights/tokenizer and
+  ICU cleaner. Full model-independent controls pass: preserved original
+  strings, exact CTC paths, one/multi-batch identical results, real neighbor
+  pools across chunk boundaries, separate START/END/raw controls, invalid
+  paths and transactional failures; invalid text stops before the encoder.
+  Hosted probe accepts only PCM, UTF-8 units and pinned GGUF, uses batch
+  size seven, checks IDs/cuts/CTC paths and repair flags exactly, compares
+  refined/final seconds with existing Original capture and checks physical
+  interval invariants. Hosted run 52941669843 passed all functional steps,
+  including the complete native Original pipeline on both speech fixtures.
+  Exact IDs/cuts/CTC paths/text/repair flags on 35 English and 46 Japanese
+  tokens; 36 positive, bounded, nonoverlapping words. Final interval max
+  error 2.80762 microseconds JFK and 1.11759 microseconds Japanese, from
+  PCM plus text only (implementation parity, not accuracy ground truth).
+  [English](docs/validation/issue813-original-pipeline-jfk.json) and
+  [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
+  receipts from SHA-256 verified artifact 18320418366. The only job failure
+  was five-file clang-format; applied its exact patch and blob-verified.
+  Original confirmation run 52944545259 passed; PR #827 broad CI passed all
+  13 jobs after the iOS rerun and merged as ab0edee9b1abc2c6cef51340b55249efb2f39600.
+  START/END PR #825 merged as de1803fb797187e653b51743f26acaa6fd54921d.
+  Hybrid exact-head reference confirmation 53027731365 passed. Reconciled
+  current main without discarding its unrelated changes; final combined-tree
+  qualification passed; #834 merged. No CUDA BF16, V2, or public dispatch claim.
+- **NFA04 Original shared dispatch claim (2026-12-31, Codex):**
+  integrate only the qualified Original CPU reference GGUF into existing
+  shared alignment, C ABI and CLI via authoritative GGUF architecture.
+  Keep native SentencePiece/ICU opt-in, fail closed if unavailable/malformed
+  or given the non-runnable Hybrid companion, preserve explicit whitespace
+  units (including presegmented Japanese), original display text and
+  legacy grouping counts, reject clips outside the current 120 s contract.
+  Preserve existing centisecond ABI with bounded nearest rounding and
+  fail transactional for unrepresentable intervals. Test architecture
+  routing, wrong bundle, cache/thread/offset and existing Qwen/CTC paths;
+  actual C ABI and CLI parity on both pinned PCM/text fixtures. No Hybrid
+  production dispatch, quantization, registry publication or CUDA claim.
+- **NFA04 Original CPU shared dispatch implementation (2026-12-31):**
+  architecture-first opt-in shared runtime, unchanged public ABI, explicit
+  text units and physical centisecond conversion. Standalone model-free
+  controls passed with g++ strict warnings and UBSan; all 15 existing Qwen
+  alignment regression tests passed locally. Synthetic receipt/JSON contract
+  check passed (not actual inference). Added hosted actual checkpoint
+  CLI/ABI, cache/thread/offset, segment grouping and wrong-bundle probes.
+  See [integration notes](docs/validation/issue813-nemotron-original-dispatch.md).
+  Hosted run 53029642451 built the opt-in CLI and shared ABI; all functional
+  gates passed on pinned English (22) and Japanese (14) words. Exact CLI/ABI
+  equality, original text, companion rejection, offset/cache/thread/grouping
+  and physical intervals. Max endpoint error 4.915 / 4.954 ms (centisecond
+  grid; 7.1 ms gate). Only clang-format failed; applied exact four-file
+  patch and verified Git blob prefixes. [Log-derived receipt](docs/validation/issue813-original-dispatch-hosted.json).
+  Fresh exact-head reference and broad CI pending; no deployment claim.
+  Original pipeline PR #827 merged as ab0edee9b1abc2c6cef51340b55249efb2f39600
+  after all 13 broad CI jobs passed. Hybrid #834 exact-head reference
+  confirmation 53027731365 and combined-tree run 53029509880 passed;
+  all 13 broad CI jobs passed. Hybrid #834 merged as
+  6aa4472d5561d8dcd24f9c7c5d1be98698bb2018 (2027-01-01).
+- [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
+  shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
+  preserve Qwen and existing CTC dispatch, measure Japanese/English and
+  target devices, then evaluate Q8_0/Q4_K and license/notices before
+  registry publication. No claim of shipped model or speed/quality gain
+  without exact-source end-to-end results.
+
+### Qwen3 isolated timestamp ties — #816 (local review ready, 2026-12-29)
+
+- Fixed isolated single zero spans in the shared Qwen wrapper; preserved
+  touching-tie coalescing, long-collapse rejection and transactional fallback.
+- Reproduced v0.8.61 exit 31 at 1611 cs; patched native alignment covers all
+  74 input units in 72 spans, preserving all 71 measured positive spans.
+- 15/15 UBSan alignment/output tests and 15/15 adjacent tests pass.
+  [Evidence and qualification limits](docs/validation/issue816-qwen-ties.md).
+- Maintainer authorized push and merge on 2026-12-29; issue reply remains
+  unposted. Hosted CI unchanged.
 
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
+- [Duplicate fatḥatan trial](docs/validation/arabic-prose-trial.md#duplicate-fathatan-training-trial) cut duplicate endings from 26 to 2 and recovered 13 exact classical words relative to the balanced control. The pilot still led on classical exact words.
+- [Classical word review](docs/validation/arabic-prose-trial.md#review-of-added-internal-marks) found 14 equivalent vocalizations of وَلَا and five duplicate tanwīn errors in 24 sampled losses. Track duplicate tanwīn separately from edition agreement in the next fit.
+- [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
+  found two exact word corrections and nine regressions across 123
+  additional prompts. Keep the selector experimental. Require separate
+  reviewed evidence for any future selection rule.
+- Collect independent Arabic readings using the [blind review form](docs/validation/bayan-arabic-frontend-20261228.md#blind-review-of-the-nine-offers).
+  Keep decisions separate from speech agreement and training.
 - [Kaggle v2](docs/validation/bayan-arabic-frontend-20261228.md#kaggle-v2-and-whole-word-agreement)
   passed the standalone C++ contract and reproduced all shared Ubuntu
   reader scores. Of nine offers, one improved a vowel without correcting
@@ -265,9 +722,13 @@ In this order. Other lanes stay with the sessions that hold them.
 - [x] **TTS13 — Read back the published speech models that nobody gets by default (done 2026-12-28, same branch).** That gap hid the
   broken Parler file. Found and fixed: Kartoffelbox, Turbo and Nano got lower case, Pocket TTS made noise without a voice. Results in
   HISTORY. Not read back: TADA 3B Q4_K, which is larger than its Q8_0, and the files that need a cloned voice.
-- [ ] **ASR01 — Run the published recognition files that nobody gets by default (P2, claimed 2026-12-28, same branch).** Done: 61 files up to
-  1.3 GB that speak English and 82 for 20 other languages; see HISTORY for what was broken. Left: files over 1.3 GB; new Q4_K files on
-  Hugging Face for `stt-uz-fastconformer-hybrid-ctc-large`, `parakeet-tdt-0.6b-ja` and `parakeet-ctc-1.1b-ja`.
+- [x] **ASR01 — Run the published recognition files that nobody gets by default (P2, done 2026-12-28).** 193 files up to 2.7 GB, see HISTORY
+  for what was broken. Left: the files over 2.7 GB.
+- [x] **VAD01 — VADs other than Silero with Whisper models, MarbleNet, unusable files (done 2026-12-28, branch
+  `claude/lucid-gates-0j00hn`).** Open: publish `marblenet-vad-r2.gguf`; until then `-vm marblenet` warns and cuts fixed chunks.
+- [ ] **HF01 — Granite Speech 8B on Hugging Face (P2).** 3.2 `q5_0`, 3.3 `q5_0` and `q8_0`: the size on record is wrong and Hugging Face's library
+  cuts them off (HISTORY, 2026-12-28). The same bytes again end in 403: they need other bytes, for example one more metadata key. Try one file first
+  and download it before the next. **DoD:** `tools/verify-remote-gguf.py --repo` passes for both.
 - [ ] **CPU22 — The same convolutions in the rest (P3).** Zonos has them since 2026-12-28. Tried, stay off: TADA (no gain) and
   dots.tts (vocoder 3.2 -> 2.9 s for 140 MB). Not on, because they could not be read back: F5-TTS and IndexTTS speak
   only with a cloned voice, whose speaker has to have agreed; OpenVoice 2 and RVC convert voices and have no command.
@@ -280,14 +741,14 @@ In this order. Other lanes stay with the sessions that hold them.
   skipped). #765's failed checks were all fixed on main before it landed: ggml pin
   `fe16ad88` builds with MinGW and GCC 11.4 on ARM, the include check passes, and the
   speculation tests expect the counts of the new draft head.
-- [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Cohere
+- [ ] **CPU01 — Packed CPU weights for more models (in progress).** Done: Canary, the Canary CTC aligner, Cohere
   Transcribe 2, Voxtral TTS, MOSS-TTS-Local, Qwen3-TTS, VoxCPM2, CosyVoice 3, Granite
   Speech, Chatterbox, M2M-100, Opus-MT, Gemma 4, CSM, Parler, Bark, MioTTS, OuteTTS, Zonos
   (HISTORY, 2026-12-26), GigaAM, SenseVoice, Paraformer, OmniASR, ArkTTS. Fun-ASR-Nano, Ark-ASR, Canary-Qwen, Hojo ASR,
   MOSS-Audio, both MOSS-Transcribe, Cohere (convolutions), Mini-Omni2 and Granite NAR: encoder converted to Q8_0
   (HISTORY, 2026-12-28; LFM2-Audio, 0.2 GB of F16 in its encoder, is open). The headers of all 234 published quantized files
   were read for other matrices in F16 or F32: what is left is VibeVoice's and TADA's heads, MOSS-TTS's output matrices, Hy-MT3 30B
-  (1 GB in BF16, needs 24 GB of memory to measure) and OmniASR-LLM's output matrix (80 MB, at most a few percent). Nemotron: no difference; wav2vec2, HuBERT, data2vec: 5 to 7 %, left out. Tried, stays off: MiMo-ASR (no gain), MADLAD (a second more
+  (1 GB in BF16, needs 24 GB of memory to measure) and OmniASR-LLM's output matrix (80 MB, at most a few percent). Nemotron: no difference. wav2vec2 and with it HuBERT and data2vec: done, too, since loading got faster. Tried, stays off: MiMo-ASR (no gain), MADLAD (a second more
   per start) and Qwen3-ASR 0.6B Q4_K (11 s of audio 1.6 to 1.9 s, 44 s of audio 5.2–6.0 to
   5.9–6.3 s, 0.2 GB more; measured again on 27 December with the faster AMX: still no gain). ggml
   now reads weights ahead (HISTORY, 2026-12-27), which helps plain weights more than packed ones, so the choices
@@ -301,10 +762,9 @@ In this order. Other lanes stay with the sessions that hold them.
 - [ ] **CPU02 — What the profiles showed, by gain.** (1) Done in the fork: RoPE
   prepares only the channels it rotates (HISTORY, 2026-12-26). (2) Half of what is left of Chatterbox's flow is attention over 520 frames, at the speed of
   ggml's matrix product already; fewer steps or the guidance interval are what remains. (3) The packed convolutions on
-  ARM64: measure Chatterbox with `CRISPASR_S3GEN_SIMDCONV=1` against `0`.
+  ARM64 are measured: 63.6 s against 64.6 for Chatterbox on a Neoverse-N2, so little to gain there (HISTORY, 2026-12-28).
 - [x] **CPU04 — Models that take a CPU for a GPU: the rest.** All comparisons of `backend` with `backend_cpu` were read. Those that decide
-  something are safe; F5-TTS and T5 only claimed in their messages to use a GPU, and no longer do. Pocket TTS still says so (one line, once #806 has
-  landed). About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
+  something are safe; F5-TTS, T5 and Pocket TTS only claimed in their messages to use a GPU, and no longer do. About 60 others only count or free backends with it, so they stay as they are, and there is no lint check.
 - [ ] **CPU06 — Attention with relative positions on CPUs (in progress, claimed on `claude/zealous-davinci-fciib8`).**
   `core/cpu_relpos_attention.h` is in all models that build their blocks with `core/fastconformer.h` (HISTORY, 2026-12-26)
   and in Cohere Transcribe, Nemotron and FireRedASR; with clipped positions in Sidon; without positions in wav2vec2; with learned values in RVC; in blocks, with one table for all heads, in Granite Speech and Granite NAR (HISTORY, 2026-12-28). LFM3-Audio
@@ -326,23 +786,24 @@ In this order. Other lanes stay with the sessions that hold them.
   HTDemucs, Dolphin, X-ASR and the encoders of a reference voice (CAM++ in five models, Chatterbox) are done, GigaAM v3 is measured (11 s in 0.2 s), ScNet has no published file; Mel-Band RoFormer (11 s in 33 s) and Mini-BS RoFormer (13 s) already run near the CPU's peak, only fewer bits help. The music models are measured: piano transcription, CREPE, hFT and TabCNN done, the others fast (HISTORY).
   Nemotron and Parakeet: decoder without graphs, front end of Nemotron (HISTORY). **Busy machines:** ggml gives each thread a
   fixed share, so with one core taken by another program a graph takes about twice as long as with one thread less. ggml
-  itself now uses fewer threads then (CPU08), so measure again before other loops move to `core/thread_team.h`.
+  itself now uses fewer threads then (CPU23), so measure again before other loops move to `core/thread_team.h`.
   **DoD:** time before and after, samples compared, for each.
-- [ ] **CPU09 — Whisper Q5 files on Macs without a GPU.** On other CPUs they become Q8_0 while loading, two to three times as fast
-  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_WHISPER_Q5_AS_Q8=1` against the default, for tiny, small and
-  large-v3-turbo; make it the default there if none is slower.
-- [ ] **CPU08 — Activations that ggml computes on one thread.** `tanh`, `sigmoid`, `elu`, `relu`, `exp`, `softplus`, `leaky_relu`
-  and `repeat` (`ggml_get_n_tasks()`), the first ones also value by value. FireRedTTS 3 spent a quarter of its flow model on
-  them (HISTORY, 2026-12-28). `sigmoid` is vectorized by now, about 1 ns per value: 1.3 % of a step of Irodori-TTS, not worth a change
-  in the models that gate with it. `leaky_relu`: `core/cpu_leaky_relu.h`, in six vocoders. In the fork: all threads from some size on. **DoD:** same bits, and the time of a
-  vocoder with `leaky_relu`, of HTDemucs (`sigmoid`) and of a graph with many small tensors, before and after.
+- [ ] **CPU09 — Q5 files on Macs without a GPU.** On other CPUs the matrices of Whisper, Cohere Transcribe, Parakeet, Canary, wav2vec2 and Granite Speech become Q8_0 while loading, two to three times as fast
+  (HISTORY, 2026-12-28). **DoD:** on an M1, `-ng` with `CRISPASR_Q5_AS_Q8=1` against the default, for Whisper tiny, small and
+  large-v3-turbo and for Parakeet; make it the default there if none is slower. On ARM Linux the Whisper conversion was 1.3 to 1.6 times as fast.
+- [x] **CPU08 — Activations that ggml computes on one thread (closed 2026-12-28, nothing changed).** They do not: when a graph is
+  computed, every operation gets all threads, and the kernels split the rows. `ggml_get_n_tasks()` only sizes memory. Only `repeat` and
+  `leaky_relu` run on one thread, at 0.2 to 0.3 ns per value. Slow are `tanh`, `elu` and `softplus`, 9 to 21 ns per value through the C
+  library. Vector versions took 2 to 7 ns, but Chatterbox, Pokka, Piper, Qwen3-TTS and AudioSeal took the same time as before: where it
+  mattered, models use `core/cpu_mish.h`, `core/cpu_elu.h` and `core/cpu_swoosh.h`. Do the same for a model whose profile shows them.
 - [x] **TTS12 — Speech models that read a whole text vocabulary for each speech token.** Done for Orpheus, MioTTS,
   MOSS-TTS and LFM2-Audio (HISTORY, 2026-12-27); all others were looked through. OuteTTS writes words between the codes and
   so needs the text rows in part of the steps (a tenth of the model there, little to gain). VibeVoice 1.5B
   may choose any token unless `CRISPASR_VIBEVOICE_TTS_TOKEN_CONSTRAINT=1`.
-- [ ] **CPU08 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
-  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure on ARM and with 8 or
-  more cores: waking many threads one after the other. (2) macOS and Windows: measure first, they cannot tell how long a
+- [ ] **CPU23 — Busy machines: the rest.** On Linux ggml has threads of its own, with and without OpenMP, and uses fewer while a
+  core is missing (HISTORY, 2026-12-28). Next, claimed on `claude/wizardly-goldberg-0vwdzn`: (1) Measure with 8 or
+  more cores: waking many threads one after the other. On ARM (4 cores) it is measured, and
+  threads wait long enough there now. (2) macOS and Windows: measure first, they cannot tell how long a
   thread waited for a core in the same way. **DoD:** time quiet and with one core busy, before and after, same output.
 - [x] **CPU07 — ggml's threads treat denormal numbers as zero on x86.** Done in the fork, ggml PR 20 (HISTORY, 2026-12-28).
 - [ ] **CPU03 — Beam search: what is left.** Cohere Transcribe 2, M2M-100, Opus-MT and
@@ -362,6 +823,57 @@ In this order. Other lanes stay with the sessions that hold them.
   own files.
 
 ### Native speculative ASR decoding (2026-12-23)
+
+**2026-12-29 integration and CI reconciliation (claimed here).** #748 and #754
+are merged; the four SPEC-08 external draft jobs and three Cohere shadow jobs
+were individually green on #748's final head. #754's final focused native
+reference run [51739327384](https://github.com/CrispStrobe/CrispASR/actions/runs/51739327384)
+passed; its repository-wide WASM/CI runs were not all green. Do not blanket
+qualify a merged commit from PR status alone. #810 fixed the hosted Granite
+Speech 5.0 regression's CPU baseline at AVX2 without changing its numerical
+limits. This is a different model from the Granite TurboCTC SPEC-08 draft.
+
+- [ ] **CI-GRANITE5-VNNI — independent native ISA qualification.** Reproduce the
+  Q4_K unperturbed logits norm ratio 1.0127 (allowed 0.99–1.01) on AVX-512
+  VNNI; AVX2 was 1.0058. See [failed main run](https://github.com/CrispStrobe/CrispASR/actions/runs/52405255885)
+  and [contributor reproducer](https://github.com/CrispStrobe/CrispASR/pull/810#issuecomment-8158879595).
+  Identify the precision-sensitive stage/tensors, compare F16, Q8 and Q4
+  on both ISA paths with fixed prompts, and preserve the original exact
+  numerical/token/text gates. Noise-averaged norm is diagnostic only; avoid
+  replacing the unperturbed gate. No VNNI acceptance or production speed
+  claim until a matched native replay passes. Use one targeted free CPU
+  job when a matching worker is available.
+
+**2026-12-29 integration repair (claimed).** Fold the already published SPEC-06/07/08
+follow-up into the red #809 integration (contains #812), rather than launch
+another full hosted CI wave. Preserve the three intervening Arabic data/tooling
+commits on main. Reproduce the Go static/no-eSpeak compiler failure, move the
+unchanged punctuation helper out of the optional in-process guard, and keep
+a small syntax compile for both OFF and dlopen modes in the existing Linux
+unit job. Require all fresh exact-head checks, especially Go, macOS, Metal
+cache and the focused SPEC-08 reference/target/A-B gate; do not waive the
+cancelled Metal job or the pending macOS job from the old head. No production
+TTS audio behavior or SPEC default changed by this repair. Both object compiles passed; the
+[post-timing same-shape control](docs/validation/spec-granite-attention-20261229.md#integration-red-repair-and-retained-output-regression-later-2026-12-29)
+matched all 84 retained stage files on AVX2 and VNNI. Fresh hosted gates pending.
+
+**2026-12-29 follow-up (claimed).** Separate the fixed-input Granite Speech 5.0
+ISA discrepancy from TurboCTC draft performance. First isolate quantized
+matmul/activation rounding on the actual AVX2 and VNNI dispatch paths, then
+require original full-model gates before declaring VNNI qualified. For SPEC-06,
+remove work on masked padding in the native draft's local Shaw attention;
+compare against the padded baseline, retaining exact transcript and stage gates.
+Proceed with SPEC-05/07/09/10/11 only on evidence; no default enablement.
+The [local A/B receipt](docs/validation/spec-granite-attention-20261229.md)
+records all 147 stage checks per ISA and exact CTC output on seven inputs
+(two recordings, five deterministic crops), median paired draft ratios
+1.126x AVX2 and 1.173x VNNI; noisy shared-host measurements only. The
+separate fixed-matmul comparison matched 198,400 values (F16/Q8/Q4, three
+ISAs) exactly; no model-level VNNI fix is implied. Same-worker full-model
+paired replay is now a manual option, with both strict gates unchanged.
+SPEC-07 model-free batched cursor/control implementation passes 1,200
+randomized mixed batches against scalar plus malformed-routing, failure,
+and cancellation controls. Native backend batching remains open.
 
 **SPEC-03/04/05/10 CPU pilot (2026-12-24, Codex).** Retire the existing
 alignment head as an accelerator for the two tested languages. All 32
@@ -415,6 +927,17 @@ token, including EOS. KSTEP chains dependent steps and remains a baseline.
   Check model attribution, EN/DE parity and total cost including both encoders.
   Granite TurboCTC may use the official Apache-2.0 reference in qualification
   until a native port is available. No AGPL code or runtime dependency.
+- [x] **SPEC-09 — native fixed-window qualification (2026-12-29).**
+  [Receipt](docs/validation/spec-whisper-replay-20261229.md): actual Tiny.en
+  EN and Tiny EN/DE, AVX2 and AVX512-VNNI dispatch ceilings, 480/480 exact
+  selected tokens/EOS/window boundaries for five K values, prompts,
+  timestamp constraints and oracle/three corrupted drafts. K=32 oracle
+  replay reduces 23–33 passes to 1–2. Auxiliary German timestamp ID differs
+  in 40 cases (very low timestamp mass); token/word timestamps are not
+  qualified. No production change, new hosted job or model redistribution.
+  Also correct the two SPEC header clang-format 18.1.8 violations from the
+  failed integration lint job, without changing code tokens.
+
 - [ ] **SPEC-09 — Whisper.** Preserve timestamp constraints, prompts, language
   and suppression rules. Test segment boundaries and fallback to normal
   decoding for sampling/beam before evaluating other autoregressive backends.
@@ -615,7 +1138,7 @@ No external draft weights are included or fetched.
   same bits (HISTORY, 2026-12-27).
 - [x] Qwen3-ASR's encoder on a CPU keeps far less memory for its convolutions (HISTORY, 2026-12-27). Index Echo
   uses it too. Open: nothing was measured on ARM.
-- [ ] The same for ARM, AMD and desktop CPUs: measure first. Mixtures of experts do not have it yet.
+- [ ] The same for AMD and desktop CPUs: measure first. On ARM (Neoverse-N2) it makes no difference. Mixtures of experts do not have it yet.
 - [ ] Measure channels-first convolutions and K/V views on Arm.
 - [ ] Train heads on more varied speech. Build a batched GPU verifier before
   expecting 2x.
@@ -667,10 +1190,14 @@ Production CrispASR is unchanged; no third-party source or weights are vendored.
 - [x] Add standalone resident ABI probe, model/source/licence integrity gates,
   EN/DE input attribution, exact transcript comparison and CI workflow.
   Local linked CPU build and 7/7 controls passed, including FLEURS float32 conversion.
-- [ ] Hosted EN/DE real-model parity and measured draft time; retain report and
-  actual source/model digests. Never treat a failed or missing result as green.
-- [ ] If qualified, use reference stage fixtures for a CrispASR-owned ggml
-  port and repeat both Granite-target combinations; measure total cost.
+- [x] Hosted EN/DE real-model parity on the isolated native reference; see
+  [final focused run](https://github.com/CrispStrobe/CrispASR/actions/runs/51739327384).
+  Scope is two CPU clips, not production quality or throughput.
+- [x] Use reference stage fixtures for the independent CrispASR-owned ggml
+  probe and repeat both Granite-target combinations; measured total cost
+  was above break-even (see SPEC-08 native Granite CPU receipt above).
+- [ ] Product backend integration/resource and wider corpus qualification only
+  if a faster draft demonstrates an end-to-end win.
   See [native reference protocol](tools/spec-granite-native/README.md).
 
 ### Translation LLMs: batches for PLaMo 3, GPU measurements (2026-12-24)

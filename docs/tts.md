@@ -42,6 +42,7 @@ can reduce speech quality.
   - [Chinese text normalization](#indextts-chinese-text-normalization)
 - [Irodori-TTS](#irodori-tts--japanese-voice-cloning--emoji-emotion-control) — Japanese, emoji emotion control
 - [Supertonic-3](#supertonic-3--fast-multilingual-on-device-tts) — 31 languages, non-AR flow matching, 44.1 kHz
+- [Tiny-Voca](#tiny-voca--arabic--english-code-switching) — 4.54M params, Arabic + English code-switching, 2 voices, 24 kHz
 - [Reference-conditioning cache](#reference-conditioning-cache)
 - [Local speaker output (`--tts-play`)](#local-speaker-output---tts-play)
 - [AI-generated audio provenance & watermarking](#ai-generated-audio-provenance--watermarking)
@@ -77,25 +78,35 @@ can reduce speech quality.
 
 ## Piper — community voices
 
-The default US Lessac voice needs no manual model download:
+The default reviewed British English Cori voice needs no manual model download:
 
 ```powershell
 .\crispasr.exe --backend piper -m auto --tts "Hello from Piper." --tts-output piper.wav
 ```
 
-With `-l de` it uses the German voice `piper-de_DE-thorsten-medium-f16.gguf`; other languages need a voice of
+With `-l de` it uses the German voice `piper-de_DE-thorsten_emotional-rdh-20261228-medium-f16.gguf`; other languages need a voice of
 that language with `-m`.
 
-For another voice, download its GGUF from
+For another voice, review its training ancestry and applicable rights before downloading its GGUF from
 [`cstr/piper-voices-GGUF`](https://huggingface.co/cstr/piper-voices-GGUF).
 Either pass the full path, or put it in `CRISPASR_MODELS_DIR` and pass its bare
 filename. CrispASR resolves that exact file; it does not replace an unknown
-community voice with the registered US default (#397).
+community voice with the registered English default (#397).
 
 ```powershell
 $env:CRISPASR_MODELS_DIR = 'D:\ai\crispasr'
 .\crispasr.exe --backend piper -m piper-en_GB-cori-medium-f16.gguf `
   --tts "Hello from the Cori voice." --tts-output cori.wav
+```
+
+Some voices have several speakers, `en_US-libritts_r-medium` for example 904. Choose one with `--voice` and its number,
+from 0, or its name (`--voice neutral` with `de_DE-thorsten_emotional-medium`); a wrong one prints the choices. The server
+takes `speaker_id`. Files of such voices that were made before 28 December 2026 lack weights and are refused: convert them
+again from [Piper's own files](https://huggingface.co/rhasspy/piper-voices).
+
+```bash
+python models/convert-piper-to-gguf.py --onnx de_DE-thorsten_emotional-medium.onnx --output emotional.gguf
+crispasr --backend piper -m emotional.gguf -l de --voice whisper --tts "Guten Morgen." --tts-output whisper.wav
 ```
 
 For the HTTP server and PowerShell, keep `-t 8` separate from `-l en` and call
@@ -127,6 +138,7 @@ object pipeline. To test raw streaming in `cmd.exe`, request
 | **`bark`** | Suno Bark: 3-stage GPT-2 (text→semantic→coarse→fine) + EnCodec 24 kHz decoder. All sub-models packed into one GGUF. Supports speaker conditioning via `.npz` prompts. MIT license. | Yes (`--voice <speaker.npz>`) | ~423 MB via `-m auto` (selective Q4_K) |
 | **`speecht5`** | Microsoft SpeechT5 80M: char-level encoder (12L) + AR mel decoder (6L) + 5-conv postnet + HiFi-GAN @ 16 kHz. MIT. Speaker via 512-d x-vector; without `--voice` the one published with the model. Numbers are read in English, or in German with `-l de` (for `speecht5-german-f16.gguf`, whose German is hard to understand, as the original's is). | Yes (`--voice <xvector.bin>`, raw float32) | ~300 MB via `-m auto` (F16 GGUF) |
 | **`fastpitch`** | NVIDIA FastPitch 60M: non-autoregressive parallel TTS — 6L FFTransformer encoder + duration/pitch predictors + length regulator + 6L FFTransformer decoder + HiFi-GAN @ 22 kHz. Deterministic (no sampling). CC-BY-4.0. | No (single speaker) | ~230 MB via `-m auto` (Q8_0 GGUF) |
+| [`tiny-voca`](#tiny-voca--arabic--english-code-switching) | Tiny-Voca v2 4.54M (`oddadmix/tiny-voca-arabic-code-switching`, Apache-2.0): 4/2/5-layer feed-forward transformer + pitch-driven source-filter head (band-limited harmonic pulse train + gaussian noise shaped by complex-cepstrum STFT filters) @ 24 kHz. Arabic + English code-switching, voices `arcs_male` / `arcs_female`, 86-symbol IPA inventory. `--voice`, `--tts-speed`, `--tts-pitch-shift`. Not VITS. | No (two preset voices) | ~13.2 MB via `-m auto` (F16 default; guard `q4_0` 13.6 MB and F32 22.2 MB at `cstr/tiny-voca-GGUF`) |
 | **`bananamind-tts`** | BananaMind-TTS-V2.1 13M: Tacotron-lite (char tokenizer + Conv1d+BN+ReLU encoder + BiLSTM + AR GRU decoder with location-sensitive attention + postnet) + HiFi-GAN @ 22 kHz. English (LJ Speech) and German (ThorstenVoice). Apache-2.0. Runtime is designed as a template for standard Tacotron2 ports — add `decoder_rnn_type=lstm` to the GGUF to switch to the LSTM decoder path ([architecture notes](architecture.md#bananamind-tts)). | No (fixed voice per locale) | ~40 MB Q8_0 / ~50 MB F32 per locale |
 | [`parler-tts`](#parler-tts--prompt-conditioned-voice-description) | Parler TTS Mini v1.1 (~900M): T5 encoder + MusicGen decoder + DAC 44.1 kHz. Apache-2.0. Prompt-conditioned: describe the voice in natural language via `--instruct`. | No (prompt-conditioned) | ~900 MB via `-m auto` (Q8_0 GGUF) |
 | **`voxcpm2-tts`** | VoxCPM2: 2B Qwen2 backbone + flow matching + VAE decoder @ 48 kHz. Zero-shot voice cloning via `--voice <ref.wav>`. | Yes | ~2.4 GB via `-m auto` |
@@ -831,7 +843,8 @@ ships pre-generated IPA pronunciation dictionaries for 4 languages —
 
 Dictionaries are auto-downloaded from
 [cstr/g2p-dicts](https://huggingface.co/datasets/cstr/g2p-dicts)
-on first use and cached at `~/.cache/crispasr/`.
+on first use and cached at `~/.cache/crispasr/`. For German a second file, `espeak_de_more.tsv`, adds words
+that the first one lacks; if it cannot be downloaded, CrispASR asks for it again after a week.
 
 ### Numbers are spelled out first
 
@@ -945,6 +958,12 @@ crispasr --backend piper -m auto --g2p-dict olaph --tts "Hello world"
 # Use your own dictionary file
 crispasr --backend piper -m auto --g2p-dict /path/to/my/dict.txt --tts "Hello world"
 ```
+
+Frequent words get the form they have inside a sentence, as espeak-ng would read them: "the" is ðə, and ðɪ before a
+vowel. `CRISPASR_G2P_SENTENCE=0` switches that off.
+
+Piper uses espeak-ng if it is installed, because its voices were trained with it, and the steps below if not. For
+languages without a dictionary here (Italian, Polish and others) Piper needs espeak-ng.
 
 The phonemization cascade tries in order:
 1. Pre-generated IPA dict (99.5% piper-compatible) — auto-download
@@ -2201,6 +2220,201 @@ var is the only lever from the command line.
 
 See also the shared [reference-conditioning cache](#reference-conditioning-cache)
 and [streaming TTS output](streaming.md#streaming-synthesized-audio-out).
+
+## Tiny-Voca — Arabic + English code-switching
+
+`oddadmix/tiny-voca-arabic-code-switching` ([model card](https://huggingface.co/oddadmix/tiny-voca-arabic-code-switching),
+Apache-2.0, 4.54M params, 24 kHz, two synthetic voices) is a *Tiny-Voca v2*
+model — **not VITS**: a feed-forward transformer predicts durations, F0 /
+voicing / energy and filter cepstra, and a pitch-driven source-filter head
+synthesizes the waveform from a band-limited harmonic pulse train plus gaussian
+noise, each shaped in the STFT domain by time-varying complex-cepstrum filters
+(4 encoder / 2 prosody / 5 acoustic rotary-attention blocks, hop 256 samples =
+10.67 ms per frame). All weights are random-initialised and trained from
+scratch on ~133 h of code-switched Arabic/English synthetic speech.
+
+```bash
+# 1. Use the published GGUF (auto-downloaded into ~/.cache/crispasr)
+crispasr --backend tiny-voca -m auto \
+    --tts "اجتماع الـ team سيكون غدا على Zoom، فلا تنس مراجعة الـ slides." \
+    --voice arcs_female --tts-output out.wav
+
+# Registry aliases / files (all pinned to cstr/tiny-voca-GGUF):
+#   tiny-voca (default = tiny-voca-f16.gguf), tiny-voca-f16, tiny-voca-q4_0, tiny-voca-f32
+crispasr --backend tiny-voca -m tiny-voca-q4_0 \
+    --tts "أرسلت لك الـ link على الـ email." --tts-output probe.wav
+
+# Or convert the Hugging Face weights yourself (one-time, needs numpy + gguf;
+#    the English lexicon comes from the model's phonemizer/lexicon.tsv and
+#    $DIZIONE_DATA, the Arabic vowel glossary is optional, see below)
+git lfs clone https://huggingface.co/oddadmix/tiny-voca-arabic-code-switching /models/tiny-voca
+python models/convert-tiny-voca-to-gguf.py \
+    --input /models/tiny-voca/model.safetensors \
+    --dizione-data /models/tiny-voca/phonemizer \
+    --ar-glossary tools/tiny_voca_ar_glossary.tsv \
+    --speaker-identity synthetic \
+    --speaker-identity-evidence "model card: All voices are synthetic" \
+    --output tiny-voca-arabic-code-switching-f32.gguf
+
+# 2. Synthesize with the local file
+crispasr --backend tiny-voca -m tiny-voca-arabic-code-switching-f32.gguf \
+    --tts "اجتماع الـ team سيكون غدا على Zoom، فلا تنس مراجعة الـ slides." \
+    --voice arcs_female --tts-output out.wav
+```
+
+Published files at [`cstr/tiny-voca-GGUF`](https://huggingface.co/cstr/tiny-voca-GGUF)
+(revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`, card + SHA-256s in
+`hf_readmes/tiny-voca-GGUF.md`):
+
+| file | bytes | sha256 | what |
+|---|---:|---|---|
+| `tiny-voca-f16.gguf` | 13,222,624 | `1925f109…5b416e` | default: 67 2-D weights F16, the rest F32; exact durations, waveform cos 0.9916, EN ASR 0/110 |
+| `tiny-voca-q4_0.gguf` | 13,589,088 | `74e38dc7…bbcd7b` | guard recipe: 44 block matmuls F16 + 8 small matrices F32 (no Q4_0 tensors); waveform cos 0.9993 male / 0.9998 female |
+| `tiny-voca-f32.gguf` | 22,239,776 | `8cec8315…2bf089` | converter F32 reference, bit-exact to the source tensors |
+
+`-m auto --backend tiny-voca` fetches the F16 default; `--model-quant q4_0` or
+`f32` picks the other two (unpublished quants are refused). Q8_0/Q6_K and
+unguarded Q4_0/Q4_K are lossy and not published (see Quantization below).
+`-m <file.gguf>` keeps working.
+
+- `--voice arcs_male` (default, index 0) or `arcs_female` (index 1); the session
+  ABI exposes the same via `crispasr_session_set_speaker_id` /
+  `crispasr_session_set_speaker_name` / `crispasr_session_n_speakers`.
+- `--tts-speed` (0.25–4) rescales the predicted durations; `--tts-pitch-shift`
+  adds to log F0 (0.058 ≈ one semitone); `--seed` selects the noise stream
+  (same seed = bit-identical audio).
+- Output is mono 24 kHz float32; the joined clip is scaled down as a whole when
+  its peak exceeds 0.99, as upstream `speak_text` does.
+
+### Text front end
+
+`src/core/tiny_voca_text.cpp` is a C++ port of `tiny_voca/text.py` +
+`arabic_frontend.py` + `numbers.py`:
+
+- **Runs** — Arabic runs and Latin-script runs in the same sentence; the
+  Arabic article written with a tatweel before an English word (`الـ team`,
+  `بالـ email`, `للـ team`) is pronounced the Arabic way, with sun-letter
+  assimilation (`الـ team` → `ʔ a t t iː m`).
+- **Arabic** — MSA rules on vowelled text: sun/moon article, hamzat al-wasl
+  elision across words (long vowel shortening, helping vowel), shadda
+  doubling, tanween, ta marbuta, pausal endings, emphasis backing (ɑ/ɑː) and
+  word stress by syllable weight (the `LEXICON` irregulars included).
+- **English** — the bundled dizione lexicon (CMUdict-derived, 124,926 words
+  already converted to the 86-symbol inventory) is baked into the GGUF as
+  `tiny_voca.en_lexicon`. Digits inside English words are read as English
+  cardinals (`at 10` → ten, `5G` → five G); unknown words fall back to letter
+  names. `lexicon.tsv` is CMUdict-derived (BSD-style CMUdict licence; see the
+  model's `phonemizer/LICENSE.cmudict`).
+- **Numbers** — digits outside English names are read as Arabic words
+  (Western and Arabic-Indic digits, thousands separators, decimals, percent,
+  negative sign), the same word tables as upstream `numbers.py`.
+- **Sentence handling** — sentences are split at `.!?؟…`, a missing final mark
+  gets a full stop (upstream `finished()`), and a sentence longer than the
+  model's 512 tokens is cut at commas and then between words.
+
+### What is approximated (honest list)
+
+1. **Arabic vowelization.** The reference pipeline runs the neural CATT
+   diacritizer (`catt-tashkeel` ONNX, Apache-2.0) on every Arabic run before
+   the MSA rules. The C++ runtime has no neural diacritizer. It looks words up
+   in `tiny_voca.ar_glossary` (bare word → CATT output), which the converter
+   bakes from a word list diacritised once with CATT (top-20k Modern Standard
+   Arabic words from the MIT-licensed `hermitdave/FrequencyWords` Arabic list
+   plus a curated set; `tools/tiny_voca_ar_glossary.tsv` is the checked-in
+   output, `tools/gen_tiny_voca_ar_glossary.py` regenerates it), splits common prefixes (`و ف ب ك ل ال وال بال ...`)
+   and falls back to a default rule (fatha on consonants, sukun on a final
+   consonant). **Consequence:** a word missing from the glossary, or one whose
+   context-dependent case/mood ending differs from the isolated-word CATT
+   output, is vowelized differently from the reference front end. Text that
+   already carries diacritics is passed through and runs the exact reference
+   MSA rules. Planned: reuse CrispEmbed's Ichkil/crisp-tashkeel diacritizer
+   runtimes instead of the glossary.
+2. **English sentence rules.** Reference tokens for dictionary words are
+   identical, but dizione's sentence-level de-stressing of function words
+   (`is`, `at`), homograph rules, morphology of inflected OOV words, and its
+   text normalizer (dates, money, units, chat forms, abbreviations) are not
+   ported. Multi-word exceptions/phrase tables are not baked.
+3. **`The meeting …` stress** — stress on English function words stays at the
+   lexicon's citation stress (dizione would reduce it), matching (1)–(2).
+4. **Runtime** — the model runs as hand-written CPU float loops (like the
+   non-graph decoders of bananamind/fastpitch); `use_gpu` is accepted but
+   ignored (no Metal/CUDA graph yet).
+
+### Parity (measured 2026-12-31, local Apple M1, CPU)
+
+Reference: the PyTorch checkpoint through `tools/reference_backends/tiny_voca_tts.py`
+(noise pinned to seed 0, tokens/stress from the reference phonemizer):
+
+| stage | shape | max abs error | cosine |
+|---|---|---|---|
+| encoder output (hidden) | [25, 192] | 1.43e-06 | 1.00000000 |
+| prosody (F0/voicing/energy) | [177, 3] | 4.77e-06 | 1.00000000 |
+| acoustic (filter features) | [177, 192] | 9.06e-06 | 1.00000000 |
+| voicing gate | [177] | 4.77e-07 | 1.00000000 |
+| waveform | 45,312 samples | 4.77e-05 | 0.99999999 |
+
+Durations (177 frames / 45,312 samples) and token ids matched exactly. The
+test text was `أرسلت لك الـ link على الـ email.` (`arcs_male`), run through
+`tiny_voca_synthesize_ids` with the reference token ids so the parity isolates
+the model from the approximated vowelizer. The GGUF round-trips all 184
+tensors bit-for-bit (`convert-tiny-voca-to-gguf.py --verify`, default on).
+
+Round-trip: `tools/tts_asr_roundtrip.py` with Moonshine-tiny reads the six
+built-in English sentences back with 0/110 word errors (37.4 s audio in 3.4 s
+synthesis on the M1 CPU); a Jais-ASR Q4_K pass on Arabic reads `مرحبا، كيف حالك
+اليوم؟` back word for word and the mixed sentence above as `اجتماع الفريق سيكون
+غدا على زوم فلا تنس مراجعة السلايدز` (loanwords written in Arabic script).
+
+Front-end check: 9 test sentences (see `tests/test-tiny-voca-tts.cpp` for the
+diacritised reference cases). English runs match the reference tokens and
+stress exactly for lexicon words, digits and letter-spelled fallbacks; the
+article-before-English, hamzat al-wasl, emphasis, tanween and stress rules
+match the reference for vowelled Arabic. Unvowelled Arabic differs only where
+the glossary vowelization differs from in-context CATT (see above).
+
+### Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `CRISPASR_TINY_VOCA_BENCH=1` | per-stage timing (encoder, duration, expand+prosody, acoustic, vocoder) on stderr |
+| `CRISPASR_TINY_VOCA_DUMP=<dir>` | write per-stage float32 dumps (`hidden.f32`, `prosody.f32`, `acoustic.f32`, `voicing.f32`, `pulses.f32`, `f0.f32`, `harm.wave`, `noise_wave.f32`, `wave.f32`, `noise.f32`) for `tools/reference_backends/tiny_voca_tts.py compare` |
+| `CRISPASR_TINY_VOCA_NOISE_FILE=<f32>` | parity harness only: read the gaussian noise stream from a file instead of the seeded RNG |
+
+### Quantization
+
+`crispasr-quantize in.gguf out.gguf <type>` works on the tiny-voca GGUF;
+quantized weights are dequantised to host F32 once at load, so the float
+compute path is unchanged.
+
+| request | file | what you get | probe (male) |
+|---|---|---|---|
+| `f32` | 22.24 MB | source | reference |
+| `q8_0` / `q6_k` | 9.40 MB | all 52 2-D weights Q8_0 (`q6_k` falls back to Q8_0: rows are 192/640, no 256-block) | stage cos >= 0.99997, waveform cos 0.707 (phase drift), EN ASR 0/110, Jais tokens = F32 |
+| `q5_k` | 7.77 MB | Q5_0 fallback | acoustic cos 0.90, 1 duration drift, EN ASR 0/110 |
+| `q4_0` / `q4_k` | 13.59 MB | **guard recipe**: 44 block matmuls F16 + 8 small matrices (tokens/stress/voices/frame_voices, duration.out, prosody_head, vocoder.harmonic, vocoder.noise) F32 | exact durations, stage cos 1.000000, waveform cos 0.9993 male / 0.9998 female, EN ASR 0/110, Jais tokens = F32 |
+
+For arch `tiny-voca` the quantizer floors sub-8-bit requests to that mixed
+recipe (`--tensor-type` still overrides); unguarded Q4_0/Q4_K was measured at
+acoustic cos 0.70, 5 drifted durations and 1/110 English errors. Details and
+numbers: [docs/validation/tiny-voca-20261231.md](validation/tiny-voca-20261231.md#quantization)
+and [the results JSON](validation/tiny-voca-quant-20261231.json).
+
+Published at `cstr/tiny-voca-GGUF`: `tiny-voca-f32.gguf` (reference),
+`tiny-voca-f16.gguf` (`crispasr-quantize in.gguf out.gguf q8_0 --tensor-type
+'.*\.weight=f16'`, the default) and `tiny-voca-q4_0.gguf` (the guard recipe
+from `crispasr-quantize in.gguf out.gguf q4_0`). Q8_0/Q6_K (phase drift),
+Q5_K and unguarded Q4_0/Q4_K are not published. Quantized tensors are
+dequantised to host F32 once at load, so those files are a disk-size win only —
+compute stays on the F32 loop path (no RAM or speed gain).
+
+### Limitations
+
+- The two voices are synthetic (trained on synthetic speech); English is
+  spoken with an Arabic accent, as in the training voices.
+- Long all-English sentences are outside the training distribution.
+- Pauses run ~15% longer than the training recordings (upstream measurement).
+- No GGUF is published on Hugging Face yet: there is no `-m auto` registry
+  entry or AUTO_DOWNLOAD capability bit; pass `-m <file.gguf>`.
 
 ## Reference-conditioning cache
 

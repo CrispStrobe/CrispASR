@@ -1,11 +1,14 @@
 #include "crispasr_aligner.h"
 #include "core/anchored_alignment.h"
+#include "core/align_json.h"
+#include "crispasr_output.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -73,16 +76,6 @@ static std::vector<CrispasrAlignedWord> restore(std::vector<CrispasrAlignedWord>
     return restore_text(std::move(words));
 }
 
-struct crispasr_word {
-    std::string text;
-    int64_t t0 = 0, t1 = 0;
-};
-struct crispasr_segment {
-    std::string text;
-    int64_t t0 = 0, t1 = 0;
-    std::vector<crispasr_word> words;
-    std::string speaker = "original speaker";
-};
 struct recorded_call {
     std::string text;
     int samples;
@@ -92,6 +85,7 @@ static std::vector<recorded_call> calls;
 static int failure_call = 0;
 static bool cross_segment = false;
 static bool coalesce_return = false;
+static bool use_timestamp_head = false;
 
 std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string&, const std::string& transcript, const float*,
                                                       int n_samples, int64_t offset_cs, int, bool* load_failed, int) {
@@ -101,6 +95,10 @@ std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string&, const 
     if ((int)calls.size() == failure_call)
         return {};
     const auto units = tokenise_words(transcript);
+    if (use_timestamp_head) {
+        float sample = 0;
+        return restore(align_qwen3_fa_one_chunk(nullptr, units, &sample, n_samples, offset_cs), transcript);
+    }
     if (cross_segment) {
         CrispasrAlignedWord joined{transcript, offset_cs, offset_cs + 20};
         joined.input_units = units.size();
@@ -124,6 +122,16 @@ std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string&, const 
 
 // PRODUCTION_GROUP
 
+static constexpr int CRISPASR_STRICT_RC_WORDS = 31;
+// PRODUCTION_STRICT
+
+// PRODUCTION_ADAPTER
+
+struct crispasr_align_result {
+    std::vector<CrispasrAlignedWord> words;
+};
+// PRODUCTION_ABI
+
 static std::vector<CrispasrAlignedWord> head(std::vector<int64_t> starts, std::vector<int64_t> ends,
                                              int n_samples = 16000) {
     head_starts = std::move(starts);
@@ -135,6 +143,7 @@ static std::vector<CrispasrAlignedWord> head(std::vector<int64_t> starts, std::v
 
 static crispasr_segment uneven_segment(int64_t offset = 500) {
     crispasr_segment seg;
+    seg.speaker = "original speaker";
     seg.t0 = offset;
     seg.t1 = offset + 24000;
     for (int i = 0; i < 10; ++i) {
@@ -162,9 +171,47 @@ static bool same_segment(const crispasr_segment& a, const crispasr_segment& b) {
 
 int main(int argc, char** argv) {
     try {
-        check(argc == 2, "case required");
+        check(argc >= 2, "case required");
         const std::string mode = argv[1];
-        if (mode == "valid") {
+        if (mode == "recorded-816") {
+            // Real Q8_0 head capture on ms15.wav, VAD samples [3040,336213).
+            // Provenance and exact model/audio hashes: docs/validation/issue816-qwen-ties.md.
+            check(argc == 3, "head capture path required");
+            std::ifstream input(argv[2]);
+            int samples = 0, count = 0;
+            input >> samples >> count;
+            check(samples == 333173 && count == 74, "wrong captured audio/head shape");
+            std::vector<std::string> text(count);
+            head_starts.resize(count);
+            head_ends.resize(count);
+            for (int i = 0; i < count; ++i)
+                check(bool(input >> text[i] >> head_starts[i] >> head_ends[i]), "truncated head capture");
+            float sample = 0;
+            const auto v = align_qwen3_fa_one_chunk(nullptr, text, &sample, samples, 19);
+            check(v.size() == 72, "recorded passage discarded or touching-tie policy changed");
+            size_t units = 0;
+            int64_t previous_end = 19;
+            bool ask_found = false;
+            for (const auto& word : v) {
+                units += word.input_units;
+                check(word.t0_cs >= previous_end && word.t1_cs > word.t0_cs, "invalid recorded output span");
+                previous_end = word.t1_cs;
+                if (word.t0_cs == 1611) {
+                    check(word.text == "Ask" && word.t1_cs == 1619 && word.input_units == 1, "ask cell changed");
+                    ask_found = true;
+                }
+            }
+            check(units == 74 && ask_found, "recorded input unit lost");
+            for (int i = 0; i < count; ++i) {
+                if (head_ends[i] == head_starts[i])
+                    continue;
+                check(std::any_of(v.begin(), v.end(),
+                                  [&](const CrispasrAlignedWord& w) {
+                                      return w.t0_cs == 19 + head_starts[i] / 10 && w.t1_cs == 19 + head_ends[i] / 10;
+                                  }),
+                      "measured positive span changed");
+            }
+        } else if (mode == "valid") {
             const auto v = head({0, 160}, {80, 240});
             check(v.size() == 2 && v[0].t0_cs == 500 && v[1].t1_cs == 524, "measured spans/offset changed");
             check(v[0].input_units == 1 && v[1].input_units == 1, "normal units changed");
@@ -185,7 +232,10 @@ int main(int argc, char** argv) {
         } else if (mode == "collapsed") {
             check(head({0, 80, 80, 80, 80}, {80, 80, 80, 80, 160}).empty(), "long collapsed run accepted");
             check(head({0, 0}, {0, 0}).empty(), "all-zero alignment accepted");
-            check(head({0, 160, 240}, {80, 160, 320}).empty(), "isolated tie invented a span");
+            check(head({160}, {160}).empty(), "single all-zero result accepted");
+            check(head({0, 160, 160, 320}, {80, 160, 160, 400}).empty(), "isolated collapsed pair accepted");
+            check(head({0, 160, 240, 400}, {80, 160, 240, 480}).empty(), "consecutive isolated zeros accepted");
+            check(head({0, 160, 160, 160, 320}, {80, 160, 160, 160, 400}).empty(), "isolated long collapse accepted");
             check(head({0, 40}, {80, 160}).empty(), "overlapping units accepted");
             check(head({-1}, {80}).empty(), "negative start accepted");
             check(head({0, 0}, {-1, 80}).empty(), "negative raw end rounded into an accepted tie");
@@ -193,6 +243,104 @@ int main(int argc, char** argv) {
             check(head({0}, {1200}).empty(), "out-of-clip class accepted");
             head_rc = -1;
             check(head({0}, {80}).empty(), "model failure accepted");
+        } else if (mode == "isolated-ask") {
+            // #816 reports absolute times 15.39, 15.71, 16.11 and 16.43 s.
+            // A 0.03 s VAD offset makes the raw head classes multiples of 80 ms.
+            head_starts = {15360, 16080, 16400};
+            head_ends = {15680, 16080, 16880};
+            float sample = 0;
+            const auto v = restore(align_qwen3_fa_one_chunk(nullptr, {"you", "ask", "what"}, &sample, 18 * 16000, 3),
+                                   "you, ask what");
+            check(v.size() == 3, "isolated ask discarded the passage");
+            check(v[0].text == "you," && v[1].text == "ask" && v[2].text == "what", "display words changed");
+            check(v[0].t0_cs == 1539 && v[0].t1_cs == 1571, "previous word changed");
+            check(v[1].t0_cs == 1611 && v[1].t1_cs == 1619 && v[1].input_units == 1,
+                  "isolated word did not retain its own bounded grid cell");
+            check(v[2].t0_cs == 1643 && v[2].t1_cs == 1691, "next word changed");
+        } else if (mode == "isolated-bounds") {
+            const auto clipped = head({0, 160, 200}, {80, 160, 320});
+            check(clipped.size() == 3 && clipped[1].t0_cs == 516 && clipped[1].t1_cs == 520,
+                  "grid cell overlaps next word");
+            const auto leading = head({0, 160}, {0, 240});
+            check(leading.size() == 2 && leading[0].t0_cs == 500 && leading[0].t1_cs == 508,
+                  "leading isolated word lost");
+            const auto trailing = head({0, 960}, {80, 960});
+            check(trailing.size() == 2 && trailing[1].t0_cs == 596 && trailing[1].t1_cs == 604,
+                  "trailing isolated word lost");
+            const auto edge = head({0, 1040}, {80, 1040});
+            check(edge.size() == 2 && edge[1].t1_cs == 608, "final cell exceeds existing clip allowance");
+            check(head({0, 1080}, {80, 1080}).empty(), "empty cell at hard clip limit accepted");
+            const auto separated = head({0, 160, 320, 480, 640}, {80, 160, 400, 480, 720});
+            check(separated.size() == 5 && separated[1].t1_cs == 524 && separated[3].t1_cs == 556,
+                  "separate isolated words discarded the passage");
+        } else if (mode == "isolated-outputs") {
+            std::vector<float> audio(18 * 16000);
+            std::vector<crispasr_segment> segs(3);
+            segs[0].text = "you,";
+            segs[1].text = "ask";
+            segs[2].text = "what";
+            for (auto& seg : segs)
+                seg.speaker = "original speaker";
+            head_starts = {15360, 16080, 16400};
+            head_ends = {15680, 16080, 16880};
+            use_timestamp_head = true;
+            check(crispasr_align_slice_segments("qwen3-fa.gguf", audio, 0, (int)audio.size(), 3, 1, true, segs),
+                  "isolated word rejected by CLI slice path");
+            for (const auto& seg : segs)
+                check(crispasr_words_have_positive_span(seg.words) && seg.speaker == "original speaker",
+                      "output word span or segment metadata lost");
+            const auto words = crispasr_align_words("qwen3-fa.gguf", "you, ask what", audio.data(), (int)audio.size(),
+                                                    3, 1, nullptr, 0);
+            const auto grouped = crispasr_group_aligned_segments({"you,", "ask", "what"}, words);
+            check(grouped.size() == 3 && grouped[1].word_begin == 1 && grouped[1].word_end == 2 &&
+                      grouped[1].t0_cs == 1611 && grouped[1].t1_cs == 1619,
+                  "align-only grouping shifted isolated word");
+            check(crispasr_count_missing_word_ts(segs) == 0, "CLI/server strict requirement failed");
+            check(crispasr_strict_check_words(segs, true, "fixture") == 0, "CLI strict success rejected");
+            const auto server =
+                crispasr_ctc_align("qwen3-fa.gguf", "you, ask what", audio.data(), (int)audio.size(), 3, 1, nullptr);
+            check(server.size() == 3 && server[1].t0 == 1611 && server[1].t1 == 1619,
+                  "server adapter changed isolated word");
+            auto* abi =
+                crispasr_align_words_abi("qwen3-fa.gguf", "you, ask what", audio.data(), (int)audio.size(), 3, 1);
+            check(crispasr_align_result_n_words(abi) == 3 &&
+                      std::string(crispasr_align_result_word_text(abi, 1)) == "ask" &&
+                      crispasr_align_result_word_t0(abi, 1) == 1611 && crispasr_align_result_word_t1(abi, 1) == 1619,
+                  "C ABI lost isolated word");
+            crispasr_align_result_free(abi);
+            const auto display = crispasr_make_disp_segments(segs, 1);
+            check(display.size() == 3 && display[1].t0 == 1611 && display[1].t1 == 1619, "display split lost word");
+            check(crispasr_write_json("isolated.json", segs, "qwen3", "fixture", "en", true), "JSON write failed");
+            check(crispasr_write_srt("isolated.srt", display), "SRT write failed");
+            check(crispasr_write_vtt("isolated.vtt", display), "VTT write failed");
+            check(crispasr_write_txt("isolated.txt", display), "TXT write failed");
+            check(crispasr_write_csv("isolated.csv", display), "CSV write failed");
+            check(crispasr_write_lrc("isolated.lrc", display), "LRC write failed");
+            std::ofstream("server.srt") << crispasr_segments_to_srt(segs, 1);
+            std::ofstream("server.vtt") << crispasr_segments_to_vtt(segs, 1);
+            std::ofstream("openai.json") << crispasr_segments_to_openai_json(segs);
+            std::ofstream("native.json") << crispasr_segments_to_native_json(segs, "qwen3", 18);
+            std::ofstream("verbose.json") << crispasr_segments_to_openai_verbose_json(segs, 18, "en", "transcribe", 0);
+            std::ofstream("diarized.json") << crispasr_segments_to_diarized_json(segs, 18, "en", "transcribe", 0);
+            std::ofstream("align-only.json") << core_align_json::word(words[1]).dump();
+            crispasr_print_stdout(display, true);
+            // A later collapsed run must still reject the whole result, even
+            // after this same passage would have repaired an earlier singleton.
+            head_starts = {0, 160, 320, 480, 480, 480, 640};
+            head_ends = {80, 160, 400, 480, 480, 480, 720};
+            std::vector<crispasr_segment> failed(1);
+            failed[0].text = "one two three four five six seven";
+            const auto original = failed[0];
+            check(!crispasr_align_slice_segments("qwen3-fa.gguf", audio, 0, (int)audio.size(), 3, 1, true, failed) &&
+                      same_segment(failed[0], original) && crispasr_count_missing_word_ts(failed) == 1,
+                  "collapse partly installed output or bypassed strict failure");
+            check(crispasr_strict_check_words(failed, true, "fixture") == 31, "CLI strict failure lost exit 31");
+            check(crispasr_ctc_align("qwen3-fa.gguf", original.text, audio.data(), (int)audio.size(), 3, 1, nullptr)
+                      .empty(),
+                  "server adapter accepted collapse");
+            check(crispasr_align_words_abi("qwen3-fa.gguf", original.text.c_str(), audio.data(), (int)audio.size(), 3,
+                                           1) == nullptr,
+                  "C ABI accepted collapse");
         } else if (mode == "unanchored") {
             float dummy = 0;
             check(align_qwen3_fa("model", {"語"}, &dummy, 120 * 16000 + 1, 0, 1).empty(), "long input accepted");

@@ -16,6 +16,7 @@
 // data-dependent control flow into one monolithic graph.
 
 #include "melotts.h"
+#include "core/rq_spline.h"
 #include "core/bert_words.h"
 #include "core/melotts_bert_alignment.h"
 #include "core/melotts_sdp.h"
@@ -1555,80 +1556,6 @@ static void dds_conv_forward(const melotts_dds_conv& dds, const std::vector<floa
     }
 }
 
-// ── RQS spline transforms ────────────────────────────────────────
-// Identical to piper_tts.cpp
-
-static float rqs_inverse(float y_in, const float* w_bins, const float* h_bins, const float* d_knots, int num_bins,
-                         float range_min, float range_max) {
-    // Original Melo transforms.py uses 1e-3 minima on probabilities BEFORE
-    // mapping to the tail interval, and 1e-3 + softplus on derivatives.
-    constexpr float min_bin = 1e-3f;
-    constexpr float min_derivative = 1e-3f;
-    std::vector<float> widths(num_bins), heights(num_bins), derivatives(num_bins + 1);
-
-    float max_w = *std::max_element(w_bins, w_bins + num_bins);
-    float sum_w = 0;
-    for (int i = 0; i < num_bins; i++) {
-        widths[i] = expf(w_bins[i] - max_w);
-        sum_w += widths[i];
-    }
-    for (int i = 0; i < num_bins; i++)
-        widths[i] = (min_bin + (1.0f - min_bin * num_bins) * widths[i] / sum_w) * (range_max - range_min);
-
-    float max_h = *std::max_element(h_bins, h_bins + num_bins);
-    float sum_h = 0;
-    for (int i = 0; i < num_bins; i++) {
-        heights[i] = expf(h_bins[i] - max_h);
-        sum_h += heights[i];
-    }
-    for (int i = 0; i < num_bins; i++)
-        heights[i] = (min_bin + (1.0f - min_bin * num_bins) * heights[i] / sum_h) * (range_max - range_min);
-
-    derivatives[0] = 1.0f;
-    derivatives[num_bins] = 1.0f;
-    for (int i = 0; i < num_bins - 1; i++)
-        derivatives[i + 1] = std::max(d_knots[i], 0.0f) + log1pf(expf(-fabsf(d_knots[i]))) + min_derivative;
-
-    std::vector<float> cum_w(num_bins + 1), cum_h(num_bins + 1);
-    cum_w[0] = range_min;
-    cum_h[0] = range_min;
-    for (int i = 0; i < num_bins; i++) {
-        cum_w[i + 1] = cum_w[i] + widths[i];
-        cum_h[i + 1] = cum_h[i] + heights[i];
-    }
-    cum_w[num_bins] = range_max;
-    cum_h[num_bins] = range_max;
-    for (int i = 0; i < num_bins; i++) {
-        widths[i] = cum_w[i + 1] - cum_w[i];
-        heights[i] = cum_h[i + 1] - cum_h[i];
-    }
-
-    int bin_idx = num_bins - 1;
-    for (int i = 0; i < num_bins; i++) {
-        if (y_in < cum_h[i + 1]) {
-            bin_idx = i;
-            break;
-        }
-    }
-
-    float w_k = widths[bin_idx], h_k = heights[bin_idx];
-    float d_k = derivatives[bin_idx], d_k1 = derivatives[bin_idx + 1];
-    float s_k = h_k / w_k;
-    float y_yk = y_in - cum_h[bin_idx];
-    float t2 = d_k1 + d_k - 2.0f * s_k;
-
-    float a = h_k * (s_k - d_k) + y_yk * t2;
-    float b = h_k * d_k - y_yk * t2;
-    float c = -s_k * y_yk;
-    float disc = b * b - 4.0f * a * c;
-    if (disc < 0)
-        disc = 0;
-    float xi = (2.0f * c) / (-b - sqrtf(disc));
-    xi = std::clamp(xi, 0.0f, 1.0f);
-
-    return xi * w_k + cum_w[bin_idx];
-}
-
 // ── SDP ConvFlow inverse ──────────────────────────────────────────
 
 static void sdp_convflow_inverse(melotts_context* /*ctx*/, const melotts_sdp_convflow& cf,
@@ -1682,7 +1609,7 @@ static void sdp_convflow_inverse(melotts_context* /*ctx*/, const melotts_sdp_con
         if (z1 <= range_min || z1 >= range_max)
             continue;
         const float* p = &params[t * n_params];
-        z[t * 2 + 1] = rqs_inverse(z1, p, p + num_bins, p + 2 * num_bins, num_bins, range_min, range_max);
+        z[t * 2 + 1] = core_rq_spline::inverse(z1, p, p + num_bins, p + 2 * num_bins, num_bins, range_min, range_max);
     }
 }
 

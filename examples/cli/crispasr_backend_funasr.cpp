@@ -21,6 +21,8 @@ public:
 
     const char* name() const override { return "funasr"; }
 
+    bool language_optional() const override { return true; }
+
     uint32_t capabilities() const override {
         return CAP_AUTO_DOWNLOAD | CAP_FLASH_ATTN | CAP_PUNCTUATION_TOGGLE | CAP_DIARIZE | CAP_TIMESTAMPS_CTC |
                CAP_TEMPERATURE | CAP_TOKEN_CONFIDENCE | CAP_BEAM_SEARCH;

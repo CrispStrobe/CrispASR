@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <random>
+#include <string>
 #include <vector>
 
 namespace {
@@ -12,10 +14,12 @@ struct WavFixture {
     std::filesystem::path path;
 
     WavFixture() {
-        // Atomic directory creation also isolates separately discovered CTest
-        // cases when several test processes run in parallel.
-        for (unsigned i = 0; path.empty(); ++i) {
-            auto dir = std::filesystem::path("crispasr_wav_chunks_tmp_" + std::to_string(i));
+        // CTest runs the cases in parallel processes. With numbers from 0,
+        // create_directory() threw "File exists" when another process removed
+        // the directory of that name in the same moment.
+        std::random_device random;
+        while (path.empty()) {
+            auto dir = std::filesystem::path("crispasr_wav_chunks_tmp_" + std::to_string(random()));
             if (std::filesystem::create_directory(dir))
                 path = dir / "fixture.wav";
         }

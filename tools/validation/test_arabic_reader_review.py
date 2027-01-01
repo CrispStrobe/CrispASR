@@ -6,6 +6,26 @@ from arabic_reader_review import review_case, review_receipt, whole_word_agreeme
 
 
 class ArabicReaderReviewTests(unittest.TestCase):
+    def test_followup_keeps_the_pilot_out_and_reports_both_panels(self):
+        docs = Path(__file__).resolve().parents[2] / 'docs/validation'
+        data = json.loads((docs / 'arabic-reader-kaggle-v3-20261229.json').read_bytes())
+        pilot = json.loads((docs / 'arabic-reader-kaggle-v2-20261228.json').read_bytes())
+        for key in ('source', 'ggml', 'inputs'):
+            self.assertEqual(data[key], pilot[key])
+        report = review_receipt(data)
+        self.assertEqual(len(report['cases']), 123)
+        self.assertEqual(report['suggestions'], 27)
+        self.assertEqual(report['unattributed_changes'], 0)
+        for name, expected in [('same_criteria', (174, 104, 85, 103, 2, 3)),
+                               ('broader', (151, 82, 58, 76, 0, 6))]:
+            panel = report['panels'][name]
+            scores = panel['scores']['exact_words']
+            self.assertEqual((scores['total'], scores['ichkil'], scores['tashkeel'],
+                              scores['suggestions_preview'], panel['fixes'], panel['regressions']), expected)
+        data['comparison']['broader'][0]['ref'] = '5'
+        with self.assertRaisesRegex(ValueError, 'Repeated speech prompt'):
+            review_receipt(data)
+
     def test_partial_improvement_is_not_an_exact_word(self):
         offer = {'input': [0, 6], 'word_index': 0, 'original': 'وجد',
                  'primary': 'وُجِدَ', 'suggestion': 'وَجِدَ'}
