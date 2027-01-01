@@ -50,8 +50,10 @@ std::string hex(const std::string& text) {
 } // namespace
 
 int main(int argc, char** argv) {
-    // GGUF, companion (negative control), raw PCM, explicit units, output.
-    if (argc != 6)
+    // GGUF, companion, raw PCM, explicit units, output; optional Hybrid mode
+    // and metadata-only invalid companion with the correct architecture.
+    const bool hybrid = argc == 8 && std::string(argv[6]) == "hybrid-f32";
+    if (argc != 6 && !hybrid)
         return 1;
     std::vector<float> audio;
     if (!read_f32(argv[3], audio))
@@ -71,8 +73,10 @@ int main(int argc, char** argv) {
         return 4;
     using result_ptr = std::unique_ptr<crispasr_align_result, decltype(&crispasr_align_result_free)>;
     auto align = [&](const char* model, int64_t offset, int threads, int n) {
-        return result_ptr(crispasr_align_words_abi(model, transcript.c_str(), audio.data(), n, offset, threads),
-                          crispasr_align_result_free);
+        auto* result = hybrid ? crispasr_align_words_nemotron_hybrid_f32_abi(
+                                    model, argv[2], transcript.c_str(), audio.data(), n, offset, threads)
+                              : crispasr_align_words_abi(model, transcript.c_str(), audio.data(), n, offset, threads);
+        return result_ptr(result, crispasr_align_result_free);
     };
     const int n = int(audio.size());
     if (align(argv[2], 0, 4, n) || align(argv[1], 0, 4, 120 * 16000 + 1) ||
@@ -84,8 +88,31 @@ int main(int argc, char** argv) {
     auto second = align(argv[1], 123, 4, n);
     if (!second || crispasr_align_result_n_words(second.get()) != int(units.size()))
         return 7;
+    if (hybrid) {
+        auto with_companion = [&](const char* companion) {
+            return result_ptr(crispasr_align_words_nemotron_hybrid_f32_abi(
+                                  argv[1], companion, transcript.c_str(), audio.data(), n, 0, 4),
+                              crispasr_align_result_free);
+        };
+        // With a hot cache, a failed companion path must never reuse the
+        // earlier model, including a different file of the right architecture.
+        if (with_companion(nullptr) || with_companion(argv[1]) || with_companion(argv[7]))
+            return 13;
+        auto original = result_ptr(crispasr_align_words_abi(argv[1], transcript.c_str(), audio.data(), n, 0, 4),
+                                    crispasr_align_result_free);
+        if (!original || crispasr_align_result_n_words(original.get()) != int(units.size()))
+            return 14;
+        auto hybrid_again = align(argv[1], 0, 4, n);
+        if (!hybrid_again || crispasr_align_result_n_words(hybrid_again.get()) != int(units.size()))
+            return 15;
+        for (int i = 0; i < int(units.size()); ++i)
+            if (crispasr_align_result_word_t0(hybrid_again.get(), i) != crispasr_align_result_word_t0(first.get(), i) ||
+                crispasr_align_result_word_t1(hybrid_again.get(), i) != crispasr_align_result_word_t1(first.get(), i))
+                return 16;
+    }
     // Rebuild using a different thread count, check shared grouping and cache reset.
-    auto shared = crispasr_align_words(argv[1], transcript, audio.data(), n, 0, 2);
+    auto shared = hybrid ? crispasr_align_words_nemotron_hybrid_f32(argv[1], argv[2], transcript, audio.data(), n, 0, 2)
+                         : crispasr_align_words(argv[1], transcript, audio.data(), n, 0, 2);
     crispasr_aligner_free_cache();
     if (shared.size() != units.size())
         return 8;

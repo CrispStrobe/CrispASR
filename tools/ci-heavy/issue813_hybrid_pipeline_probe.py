@@ -146,7 +146,8 @@ def main():
         "audio_sha256": audio_hash, "scope": "native F32 CPU hybrid diagnostic from PCM and explicit units versus pinned Python F32 diagnostic on Original CPU acoustic capture, not CUDA BF16 or ground-truth accuracy",
         "original_gguf_sha256": bench.sha256(args.gguf), "hybrid_gguf_sha256": bench.sha256(args.hybrid_gguf),
         "ctc_frames": frames, "native_unicode": unicode_version, "path_changed": bool(changed), "words": n_words,
-        "exact": exact, "physical_intervals": physical, "measurements": stats})
+        "exact": exact, "physical_intervals": physical, "measurements": stats,
+        "expected_units": units, "expected_final_intervals_seconds": expected.tolist()})
     print(exact, physical, stats)
     if not physical or not all(exact.values()) or not all(v["passes"] for v in stats.values()):
         raise SystemExit("joined hybrid F32 diagnostic parity gate failed")

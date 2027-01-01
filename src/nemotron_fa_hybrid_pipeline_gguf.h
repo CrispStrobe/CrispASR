@@ -7,7 +7,7 @@
 namespace nemotron_fa {
 
 // Two verified GGUF reference bundles, one native CPU diagnostic. Not
-// production V2; no CUDA BF16, quantization or public C ABI dispatch.
+// production V2; no CUDA BF16 or quantization. Explicit diagnostic dispatch only.
 class gguf_hybrid_diagnostic {
 public:
     gguf_hybrid_diagnostic();

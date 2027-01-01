@@ -9843,6 +9843,24 @@ CA_EXPORT crispasr_align_result* crispasr_align_words_abi(const char* aligner_mo
     return r;
 }
 
+CA_EXPORT crispasr_align_result* crispasr_align_words_nemotron_hybrid_f32_abi(
+    const char* original, const char* companion, const char* transcript, const float* samples, int32_t n_samples,
+    int64_t t_offset_cs, int32_t n_threads) {
+    if (!original || !companion || !transcript || !samples || n_samples <= 0)
+        return nullptr;
+    try {
+        auto words = crispasr_align_words_nemotron_hybrid_f32(original, companion, transcript, samples, n_samples,
+                                                              t_offset_cs, n_threads > 0 ? n_threads : 4);
+        if (words.empty())
+            return nullptr;
+        auto* result = new crispasr_align_result();
+        result->words = std::move(words);
+        return result;
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+}
+
 CA_EXPORT int crispasr_align_result_n_words(crispasr_align_result* r) {
     return r ? (int)r->words.size() : 0;
 }

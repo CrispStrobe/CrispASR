@@ -784,6 +784,10 @@ static bool whisper_params_parse_arg_streaming_tts(int argc, char** argv, int& i
         params.align_only = true;
     } else if (arg == "--ultra-head") {
         params.ultra_head = ARGV_NEXT;
+    } else if (arg == "--nemotron-hybrid-f32") {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0' || argv[i + 1][0] == '-')
+            return false;
+        params.nemotron_hybrid_f32 = argv[++i];
     } else if (arg == "--align-granularity") {
         params.align_granularity = ARGV_NEXT;
     } else if (arg == "--text-file") {
@@ -1824,6 +1828,7 @@ static void whisper_print_usage(int /*argc*/, char** argv, const whisper_params&
             "                                                 .json accepts CrispASR --output-json transcription\n"
             "                                                 -m/--backend, --vad, --max-len are unused here\n"
             "             --ultra-head FNAME        optional Ultra local-head GGUF for --align-only\n"
+            "             --nemotron-hybrid-f32 FNAME  explicit Hybrid CPU diagnostic companion for --align-only\n"
             "             --align-granularity G     [auto   ] align-only output units: auto|word|segment\n"
             "                                                 (segment = re-timed input cues/segments;\n"
             "                                                 auto = segment for .srt/.json, word otherwise)\n");
@@ -2862,6 +2867,10 @@ int main(int argc, char** argv) {
         return 1;
     }
     crispasr_output_set_speaker_labels(!params.no_speaker_labels);
+    if (!params.nemotron_hybrid_f32.empty() && (!params.align_only || !params.ultra_head.empty())) {
+        fprintf(stderr, "crispasr: --nemotron-hybrid-f32 requires --align-only and excludes --ultra-head\n");
+        return 1;
+    }
     if (!params.ultra_head.empty() && !params.align_only) {
         fprintf(stderr, "crispasr: --ultra-head requires --align-only\n");
         return 1;

@@ -3844,6 +3844,10 @@ int crispasr_run_backend(const whisper_params& params_in) {
     if (params.align_only) {
         // Resolve aligner model.
         std::string am = params.aligner_model;
+        if (!params.nemotron_hybrid_f32.empty() && (am.empty() || am == "auto" || am == "default")) {
+            fprintf(stderr, "crispasr[align-only]: --nemotron-hybrid-f32 requires an explicit Original -am path.\n");
+            return 10;
+        }
         if (!params.ultra_head.empty() && (am.empty() || am == "auto" || am == "default")) {
             fprintf(stderr, "crispasr[align-only]: --ultra-head requires an explicit Qwen forced-aligner -am path.\n");
             return 10;
@@ -4031,7 +4035,11 @@ int crispasr_run_backend(const whisper_params& params_in) {
         // Run alignment.
         std::vector<CrispasrUltraAlignedWord> ultra;
         std::vector<CrispasrAlignedWord> aligned;
-        if (!params.ultra_head.empty()) {
+        if (!params.nemotron_hybrid_f32.empty()) {
+            fprintf(stderr, "crispasr[align-only]: explicit Nemotron Hybrid F32 CPU diagnostic (not CUDA BF16)\n");
+            aligned = crispasr_align_words_nemotron_hybrid_f32(am, params.nemotron_hybrid_f32, transcript,
+                                                               samples.data(), (int)samples.size(), 0, params.n_threads);
+        } else if (!params.ultra_head.empty()) {
             if (!crispasr_align_words_ultra(am, params.ultra_head, transcript, samples.data(), (int)samples.size(),
                                             params.n_threads, ultra)) {
                 fprintf(stderr, "crispasr[align-only]: Ultra alignment failed (requires Qwen forced aligner, "

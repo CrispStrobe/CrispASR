@@ -357,6 +357,12 @@ CRISPASR_SESSION_API int crispasr_text_detect_language(const char* text, const c
 CRISPASR_SESSION_API crispasr_align_result* crispasr_align_words_abi(const char* aligner_model, const char* transcript,
                                                                      const float* samples, int32_t n_samples,
                                                                      int64_t t_offset_cs, int32_t n_threads);
+// Explicit two-GGUF native Hybrid F32 CPU diagnostic (not CUDA BF16).
+// Same PCM, text, offset and result accessors/free as crispasr_align_words_abi.
+// Requires both pinned reference bundles and CRISPASR_NEMOTRON_FA_TOKENIZER=ON.
+CRISPASR_SESSION_API crispasr_align_result* crispasr_align_words_nemotron_hybrid_f32_abi(
+    const char* original, const char* companion, const char* transcript, const float* samples, int32_t n_samples,
+    int64_t t_offset_cs, int32_t n_threads);
 CRISPASR_SESSION_API int crispasr_align_result_n_words(crispasr_align_result* r);
 CRISPASR_SESSION_API const char* crispasr_align_result_word_text(crispasr_align_result* r, int i);
 CRISPASR_SESSION_API int64_t crispasr_align_result_word_t0(crispasr_align_result* r, int i);
