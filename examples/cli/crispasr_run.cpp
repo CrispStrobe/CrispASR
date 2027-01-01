@@ -4037,8 +4037,8 @@ int crispasr_run_backend(const whisper_params& params_in) {
         std::vector<CrispasrAlignedWord> aligned;
         if (!params.nemotron_hybrid_f32.empty()) {
             fprintf(stderr, "crispasr[align-only]: explicit Nemotron Hybrid F32 CPU diagnostic (not CUDA BF16)\n");
-            aligned = crispasr_align_words_nemotron_hybrid_f32(am, params.nemotron_hybrid_f32, transcript,
-                                                               samples.data(), (int)samples.size(), 0, params.n_threads);
+            aligned = crispasr_align_words_nemotron_hybrid_f32(
+                am, params.nemotron_hybrid_f32, transcript, samples.data(), (int)samples.size(), 0, params.n_threads);
         } else if (!params.ultra_head.empty()) {
             if (!crispasr_align_words_ultra(am, params.ultra_head, transcript, samples.data(), (int)samples.size(),
                                             params.n_threads, ultra)) {

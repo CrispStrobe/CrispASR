@@ -73,8 +73,8 @@ int main(int argc, char** argv) {
         return 4;
     using result_ptr = std::unique_ptr<crispasr_align_result, decltype(&crispasr_align_result_free)>;
     auto align = [&](const char* model, int64_t offset, int threads, int n) {
-        auto* result = hybrid ? crispasr_align_words_nemotron_hybrid_f32_abi(
-                                    model, argv[2], transcript.c_str(), audio.data(), n, offset, threads)
+        auto* result = hybrid ? crispasr_align_words_nemotron_hybrid_f32_abi(model, argv[2], transcript.c_str(),
+                                                                             audio.data(), n, offset, threads)
                               : crispasr_align_words_abi(model, transcript.c_str(), audio.data(), n, offset, threads);
         return result_ptr(result, crispasr_align_result_free);
     };
@@ -90,8 +90,8 @@ int main(int argc, char** argv) {
         return 7;
     if (hybrid) {
         auto with_companion = [&](const char* companion) {
-            return result_ptr(crispasr_align_words_nemotron_hybrid_f32_abi(
-                                  argv[1], companion, transcript.c_str(), audio.data(), n, 0, 4),
+            return result_ptr(crispasr_align_words_nemotron_hybrid_f32_abi(argv[1], companion, transcript.c_str(),
+                                                                           audio.data(), n, 0, 4),
                               crispasr_align_result_free);
         };
         // With a hot cache, a failed companion path must never reuse the
@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
         if (with_companion(nullptr) || with_companion(argv[1]) || with_companion(argv[7]))
             return 13;
         auto original = result_ptr(crispasr_align_words_abi(argv[1], transcript.c_str(), audio.data(), n, 0, 4),
-                                    crispasr_align_result_free);
+                                   crispasr_align_result_free);
         if (!original || crispasr_align_result_n_words(original.get()) != int(units.size()))
             return 14;
         auto hybrid_again = align(argv[1], 0, 4, n);

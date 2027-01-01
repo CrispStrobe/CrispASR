@@ -21,6 +21,38 @@ import crispasr
 from crispasr import _binding
 
 
+class HybridAlignmentWrapper(unittest.TestCase):
+    def test_explicit_hybrid_binding(self):
+        pcm = np.array([0, .25, 0, -.5], dtype=np.float32)[1::2]
+        with patch.object(_binding.ctypes, 'CDLL') as load:
+            lib = load.return_value
+            lib.crispasr_align_words_nemotron_hybrid_f32_abi.return_value = 17
+            lib.crispasr_align_result_n_words.return_value = 1
+            lib.crispasr_align_result_word_text.return_value = "日本語".encode()
+            lib.crispasr_align_result_word_t0.return_value = 125
+            lib.crispasr_align_result_word_t1.return_value = 160
+            lib.crispasr_align_result_n_characters.return_value = 0
+
+            words = crispasr.align_words_nemotron_hybrid_f32(
+                'original.gguf', 'companion.gguf', "日本語", pcm, t_offset=1.2, n_threads=2, lib_path='probe')
+            load.assert_called_once_with('probe')
+            align = lib.crispasr_align_words_nemotron_hybrid_f32_abi
+            original, companion, transcript, _samples, length, offset, threads = align.call_args.args
+            self.assertEqual((original, companion, transcript, length, offset, threads),
+                             (b'original.gguf', b'companion.gguf', "日本語".encode(), 2, 120, 2))
+            self.assertEqual(len(align.argtypes), 7)
+            self.assertEqual((words[0].text, words[0].start, words[0].end), ("日本語", 1.25, 1.60))
+            self.assertEqual(words[0].characters, [])
+            lib.crispasr_align_result_free.assert_called_once_with(17)
+            lib.crispasr_align_words_abi.assert_not_called()
+
+            align.return_value = None
+            self.assertEqual(crispasr.align_words_nemotron_hybrid_f32('a', 'b', 'x', pcm, lib_path='probe'), [])
+            lib.crispasr_align_result_free.assert_called_once_with(17)
+            self.assertEqual(crispasr.align_words_nemotron_hybrid_f32('a', '', 'x', pcm, lib_path='probe'), [])
+            self.assertEqual(align.call_count, 2)
+
+
 @unittest.skipIf(sys.platform == 'win32', 'probe uses POSIX shared compiler flags')
 class WrapperOperations(unittest.TestCase):
     @classmethod
