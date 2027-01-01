@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/validation/tinyasr'))
-from surfaces import check_cli, check_cli_words, check_subtitles, request, session_word_timings
+from surfaces import check_cli, check_cli_words, check_http_stream, check_subtitles, request, session_word_timings
 
 
 class SubtitleChecks(unittest.TestCase):
@@ -88,6 +88,21 @@ class SubtitleChecks(unittest.TestCase):
                 request('http://127.0.0.1:8080', b'wav', 'hi', streaming=streaming)
                 body = send.call_args.args[0].data
                 self.assertIn(b'name="beam_size"\r\n\r\n4\r\n', body)
+
+    def test_http_live_mismatch_keeps_reconstructed_evidence(self):
+        class Response(list):
+            headers = SimpleNamespace(get_content_type=lambda: 'text/event-stream')
+
+        response = Response([b'data: {"text":"See"}',
+                             b'data: {"text":"Ask what", "replace":true}', b'data: [DONE]'])
+        evidence = self.path.with_suffix('.json')
+        with self.assertRaisesRegex(ValueError, 'differs from Session'):
+            check_http_stream(response, 'What', 17, evidence)
+        captured = json.loads(evidence.read_text(encoding='utf-8'))
+        self.assertEqual(captured['session'], {'text': 'What', 'partials': 17})
+        self.assertEqual(captured['http']['text'], 'Ask what')
+        self.assertTrue(captured['http']['events'][1]['replace'])
+        self.assertEqual(captured['http']['done'], 1)
 
     def test_bad_json_offsets(self):
         for start, end in [(-10, 950), (120, 110), (121, 950)]:

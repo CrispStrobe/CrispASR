@@ -66,3 +66,36 @@ emitted 18 chunks and a single `[DONE]`. Its reconstructed text matched the
 Session stream, which emitted 17 partials. The recorded CLI, Session and
 HTTP checks and the HTTP 400 language rejection also passed. The three-pack
 adapter evidence is reused from version 15. [Version 19 receipt](tinyasr-http-20270101.json)
+
+## Matched-beam English and Hindi subtitle check
+
+Kaggle CPU version 14 built the pinned Rust provider and the CLI/shared
+library at `988f11ce67e33c673b18d8544b554aa839306d16`. The CLI, Session
+and HTTP checks used beam width four and two threads. The [terminal receipt](tinyasr-subtitles-20270101.json)
+retains the input, source and output digests and the Hindi fixture attribution.
+
+The 10.26-second Hindi FLEURS clip passed the `hi-mr-ur` provider comparison,
+including 26 ordered timed words in CLI and Session, both subtitle exports,
+and the recorded and live HTTP checks. SRT and WebVTT each contained one cue
+from 0 to 9,440 ms. Session emitted 17 live partials and HTTP sent 18 chunks.
+This measures agreement with TinyASR on one Hindi clip. Marathi, Urdu and
+corpus accuracy remain outside this check.
+
+The English direct file decoder produced 22 timed words. The CLI and Session
+word comparison, subtitle comparison and recorded HTTP checks passed before
+the live comparison failed. The two independent live recognitions disagreed
+on one word at the start of the final sentence. The worker stopped before the
+English invalid-language check and retained no English subtitle files. The
+full job result remains ERROR and Subtitle Edit is untested.
+
+A separate [direct C API clock probe](tinyasr-clock-20270101.json) used the
+same Rust binary bytes, English PCM, feed sizes, beam and thread count as
+version 14. Two controlled clocks and the native clock all retained the
+English word that Session omitted. Commit timing differed by clock. The
+probe did not isolate the cause of the Session mismatch.
+
+The validator now keeps the two final texts and SSE events when the live
+comparison fails. The Kaggle worker copies the completed CLI files and live
+mismatch record even when the surface subprocess fails. A model-free check
+covers the saved mismatch payload, including a replacement event. A new
+full surface run with this evidence capture is still pending.

@@ -189,8 +189,19 @@ def main():
         lib, = build.rglob('libcrispasr.so')
         env['PYTHONPATH'] = str(full/'python')
         expected = report['fixtures']['en-ru-uk']['transcript']
-        result = command('python3', '-B', full/'tools/validation/tinyasr/surfaces.py', build/'bin/crispasr', lib,
-                         work/'inputs/en-ru-uk.tzf', work/'inputs/jfk.wav', 'en', expected, env=env)
+        try:
+            result = command('python3', '-B', full/'tools/validation/tinyasr/surfaces.py', build/'bin/crispasr', lib,
+                             work/'inputs/en-ru-uk.tzf', work/'inputs/jfk.wav', 'en', expected, env=env)
+        finally:
+            outputs = work.parent/'tinyasr-surface-outputs'
+            outputs.mkdir(exist_ok=True)
+            for name in ('tinyasr-cli-out.json', 'tinyasr-cli-out.srt', 'tinyasr-cli-out.vtt', 'tinyasr-live-mismatch.json'):
+                source = work/'inputs'/name
+                target = outputs/name
+                if source.is_file():
+                    shutil.copyfile(source, target)
+                else:
+                    target.unlink(missing_ok=True)
         report['surfaces'] = json.loads(result.splitlines()[-1])
         report['surface_source'] = SURFACE_SHA
         report['surface_overlays'] = {name: hashlib.sha256(source.encode()).hexdigest()
