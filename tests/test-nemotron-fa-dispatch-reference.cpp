@@ -101,13 +101,11 @@ int main(int argc, char** argv) {
         const auto end = crispasr_align_result_word_t1(first.get(), i);
         if (units[i] != crispasr_align_result_word_text(first.get(), i) ||
             units[i] != crispasr_align_result_word_text(second.get(), i) ||
-            crispasr_align_result_n_characters(first.get(), i) != 0 ||
-            start < previous || start >= end || end > n / 160 ||
-            crispasr_align_result_word_t0(second.get(), i) != start + 123 ||
-            crispasr_align_result_word_t1(second.get(), i) != end + 123 ||
-            shared[i].text != units[i] || shared[i].t0_cs != start || shared[i].t1_cs != end ||
-            segments[i].word_begin != size_t(i) || segments[i].word_end != size_t(i + 1) ||
-            segments[i].t0_cs != start || segments[i].t1_cs != end)
+            crispasr_align_result_n_characters(first.get(), i) != 0 || start < previous || start >= end ||
+            end > n / 160 || crispasr_align_result_word_t0(second.get(), i) != start + 123 ||
+            crispasr_align_result_word_t1(second.get(), i) != end + 123 || shared[i].text != units[i] ||
+            shared[i].t0_cs != start || shared[i].t1_cs != end || segments[i].word_begin != size_t(i) ||
+            segments[i].word_end != size_t(i + 1) || segments[i].t0_cs != start || segments[i].t1_cs != end)
             return 11;
         out << hex(units[i]) << ' ' << start << ' ' << end << '\n';
         previous = end;

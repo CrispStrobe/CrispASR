@@ -56,5 +56,12 @@ intervals, cache reuse at an absolute offset, a different thread count,
 per-unit segment grouping and rejection of the Hybrid companion. Source
 endpoint tolerance is 2 ms from the verified Original pipeline plus 5 ms
 for grid rounding (up to 10 ms only at an incomplete final centisecond).
-The integration milestone is **pending hosted qualification** until that
-workflow and broad CI complete on the exact commit.
+Hosted [run 53029642451](https://github.com/CrispStrobe/CrispASR/actions/runs/53029642451)
+built the actual opt-in CLI and C ABI and passed both real-model fixture gates:
+22 English and 14 Japanese words; exact original text and CLI/ABI endpoints;
+maximum source endpoint differences 4.915 and 4.954 ms respectively. All
+physical/offset/cache/thread/grouping/rejection checks passed. The sole workflow
+failure was formatting; the exact four-file patch was applied and verified by
+Git blob ID. See the [log-derived receipt](issue813-original-dispatch-hosted.json).
+Exact-head confirmation and broad CI remain pending; this is not a deployed-model
+or CUDA equivalence claim.

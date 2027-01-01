@@ -2,10 +2,10 @@
 
 #include <iostream>
 
-#define CHECK(condition)                                                                                                \
+#define CHECK(condition)                                                                                               \
     do {                                                                                                               \
         if (!(condition)) {                                                                                            \
-            std::cerr << "dispatch control failed at line " << __LINE__ << ": " #condition << '\n';                     \
+            std::cerr << "dispatch control failed at line " << __LINE__ << ": " #condition << '\n';                    \
             return 1;                                                                                                  \
         }                                                                                                              \
     } while (false)

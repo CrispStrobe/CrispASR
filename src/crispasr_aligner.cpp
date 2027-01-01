@@ -756,8 +756,8 @@ static bool nemotron_reference_arch(const std::string& arch) {
 }
 
 static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::string& model, const std::string& transcript,
-                                                               const float* samples, int n_samples, int64_t offset,
-                                                               int threads, bool* out_load_failed) {
+                                                                const float* samples, int n_samples, int64_t offset,
+                                                                int threads, bool* out_load_failed) {
 #ifdef CRISPASR_HAVE_NEMOTRON_FA
     using namespace nemotron_fa;
     if (n_samples < original_min_samples || n_samples > original_max_samples ||
@@ -843,7 +843,8 @@ static std::vector<CrispasrAlignedWord> align_nemotron_original(const std::strin
 static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& aligner_model,
                                                          const std::string& transcript, const float* samples,
                                                          int n_samples, int64_t t_offset_cs, int n_threads,
-                                                         bool* out_load_failed, int chunk_seconds, const std::string& arch);
+                                                         bool* out_load_failed, int chunk_seconds,
+                                                         const std::string& arch);
 
 std::vector<CrispasrAlignedWord> crispasr_align_words(const std::string& aligner_model, const std::string& transcript,
                                                       const float* samples, int n_samples, int64_t t_offset_cs,
@@ -928,7 +929,8 @@ bool crispasr_align_words_ultra(const std::string& aligner_model, const std::str
 static std::vector<CrispasrAlignedWord> align_words_impl(const std::string& aligner_model,
                                                          const std::string& transcript, const float* samples,
                                                          int n_samples, int64_t t_offset_cs, int n_threads,
-                                                         bool* out_load_failed, int chunk_seconds, const std::string& arch) {
+                                                         bool* out_load_failed, int chunk_seconds,
+                                                         const std::string& arch) {
     std::vector<CrispasrAlignedWord> out;
     if (out_load_failed)
         *out_load_failed = false;

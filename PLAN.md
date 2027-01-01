@@ -320,7 +320,7 @@
   [Log-derived receipt](docs/validation/issue813-hybrid-hosted-f32.json)
   records measured arrays, exact checks and artifact metadata; artifact
   ZIP download not available this turn. Confirmation run 53027731365 passed;
-  combined-tree reference rerun pending.
+  combined-tree reference 53029509880 and broad CI passed; merged #834.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
@@ -359,7 +359,7 @@
   START/END PR #825 merged as de1803fb797187e653b51743f26acaa6fd54921d.
   Hybrid exact-head reference confirmation 53027731365 passed. Reconciled
   current main without discarding its unrelated changes; final combined-tree
-  qualification pending. No CUDA BF16, V2, or public dispatch claim.
+  qualification passed; #834 merged. No CUDA BF16, V2, or public dispatch claim.
 - **NFA04 Original shared dispatch claim (2026-12-31, Codex):**
   integrate only the qualified Original CPU reference GGUF into existing
   shared alignment, C ABI and CLI via authoritative GGUF architecture.
@@ -380,11 +380,18 @@
   check passed (not actual inference). Added hosted actual checkpoint
   CLI/ABI, cache/thread/offset, segment grouping and wrong-bundle probes.
   See [integration notes](docs/validation/issue813-nemotron-original-dispatch.md).
-  Hosted enabled build + both fixtures and broad CI pending; no deployment claim.
+  Hosted run 53029642451 built the opt-in CLI and shared ABI; all functional
+  gates passed on pinned English (22) and Japanese (14) words. Exact CLI/ABI
+  equality, original text, companion rejection, offset/cache/thread/grouping
+  and physical intervals. Max endpoint error 4.915 / 4.954 ms (centisecond
+  grid; 7.1 ms gate). Only clang-format failed; applied exact four-file
+  patch and verified Git blob prefixes. [Log-derived receipt](docs/validation/issue813-original-dispatch-hosted.json).
+  Fresh exact-head reference and broad CI pending; no deployment claim.
   Original pipeline PR #827 merged as ab0edee9b1abc2c6cef51340b55249efb2f39600
   after all 13 broad CI jobs passed. Hybrid #834 exact-head reference
-  confirmation 53027731365 passed; reconciled on current main through the
-  updated Hybrid branch; combined-tree CI pending.
+  confirmation 53027731365 and combined-tree run 53029509880 passed;
+  all 13 broad CI jobs passed. Hybrid #834 merged as
+  6aa4472d5561d8dcd24f9c7c5d1be98698bb2018 (2027-01-01).
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
