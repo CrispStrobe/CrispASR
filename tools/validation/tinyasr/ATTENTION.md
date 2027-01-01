@@ -12,7 +12,8 @@ clip.
 Use the [CPU benchmark setup](BENCHMARK.md#reproduce) to prepare the
 converted Korean pack, packed reference and CPU probe. The runner follows
 the [same paired protocol](SCHEDULER.md#measurement) with
-`--allocator=sched` on both arms and `--attention=flash` on the candidate.
+`--allocator=sched --depthwise=ssm` on both arms. The runner explicitly
+selects `--attention=materialized` or `--attention=flash`.
 
 ```sh
 set -eu

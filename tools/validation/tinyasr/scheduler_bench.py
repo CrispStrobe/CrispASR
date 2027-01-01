@@ -10,7 +10,7 @@ import sys
 import tempfile
 import wave
 
-from bench import digest, machine, parse_graph, require, run, stats
+from bench import digest, machine, parse_graph, parse_stages, require, run, stats
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_SHA256 = "89df66bf07244cdb967d5dea8c944f0920bc0ade2bb429a9c602947ea102784c"
@@ -171,17 +171,50 @@ def parse_repeats(stdout, counts, arm):
     )
 
 
-def compare(executable, model, reference, counts, affinity, checkpoint, *, attention=False):
-    arms = ("materialized", "flash") if attention else ("arena", "sched")
+def check_defaults(executable, model, reference, counts, affinity, case):
+    options = {
+        "plain": [],
+        "explicit": ["--depthwise=ssm", "--allocator=sched", "--attention=materialized"],
+    }
+    # The per-tap graph can exceed the old 1.5 GiB arena on the longer clip.
+    if case != "multispeaker-15s":
+        options["legacy"] = ["--depthwise=taps", "--allocator=arena", "--attention=materialized"]
+    if case == "ko":
+        options["flash"] = ["--attention=flash"]
+    controls = {}
+    for name, flags in options.items():
+        stdout, process = run([executable, model, reference, *flags], affinity)
+        stages = parse_stages(stdout, counts)
+        controls[name] = dict(
+            flags=flags,
+            process=process,
+            stages=stages,
+            below_gate=[k for k, v in stages.items() if v["cos_min"] < 0.999],
+        )
+    return controls
+
+
+def compare(
+    executable, model, reference, counts, affinity, checkpoint, *, attention=False, softmax_case=None
+):
+    if softmax_case:
+        arms = ("default", "fused-softmax")
+        controls = check_defaults(executable, model, reference, counts, affinity, softmax_case)
+    else:
+        arms = ("materialized", "flash") if attention else ("arena", "sched")
+        controls = {}
     runs = []
     for pair in range(-1, 4):
         for arm in (arms[::-1] if pair in (1, 3) else arms):
-            cmd = [executable, model, reference, "--depthwise=ssm", "--benchmark", "--verify-repeats"]
-            allocator = "sched" if attention else arm
-            if allocator == "sched":
-                cmd.append("--allocator=sched")
-            if arm == "flash":
-                cmd.append("--attention=flash")
+            cmd = [executable, model, reference, "--benchmark", "--verify-repeats"]
+            if softmax_case:
+                allocator = "sched"
+                if arm == "fused-softmax":
+                    cmd.append("--attention=fused-softmax")
+            else:
+                allocator = "sched" if attention else arm
+                kernel = arm if attention else "materialized"
+                cmd.extend(["--depthwise=ssm", f"--allocator={allocator}", f"--attention={kernel}"])
             stdout, process = run(cmd, affinity)
             row = parse_repeats(stdout, counts, allocator)
             runs.append(dict(pair=pair, arm=arm, process=process, **row))
@@ -200,13 +233,25 @@ def compare(executable, model, reference, counts, affinity, checkpoint, *, atten
         )
         summary[arm] = measurements
     passed = all(r["repeatable"] and not any(r["below_gate"]) for r in runs)
+    if softmax_case:
+        plain = controls["plain"]["stages"]
+        summary["default_matches_explicit"] = plain == controls["explicit"]["stages"]
+        summary["default_matches_benchmark"] = all(
+            r["stage_reports"] == [plain] for r in runs if r["arm"] == "default"
+        )
+        passed = (
+            passed
+            and summary["default_matches_explicit"]
+            and summary["default_matches_benchmark"]
+            and not any(c["below_gate"] for c in controls.values())
+        )
     if passed:
         pairs = [{r["arm"]: r["hot_median_ms"] for r in runs if r["pair"] == pair} for pair in range(4)]
         baseline, candidate = arms
         ratios = [pair[baseline] / pair[candidate] for pair in pairs]
         summary[f"paired_{baseline}_over_{candidate}"] = ratios
         summary["paired_ratio"] = stats(ratios)
-    return dict(quality_pass=passed, runs=runs, summary=summary)
+    return dict(quality_pass=passed, runs=runs, summary=summary, controls=controls)
 
 
 def main():
@@ -216,7 +261,13 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--tzf", type=Path, help="capture the 15 s reference using this pinned TZF model")
     parser.add_argument("--source", type=Path, default=ROOT / "samples/multispeaker.wav")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--compare-softmax",
+        action="store_true",
+        help="verify the default CPU path and compare F32 fused relative softmax",
+    )
+    mode.add_argument(
         "--compare-attention",
         action="store_true",
         help="compare scheduled materialized and flash attention on the Korean clip",
@@ -234,8 +285,13 @@ def main():
         model_sha256=frozen["model"]["converted_sha256"],
     )
     if args.case == "multispeaker-15s":
-        require(args.tzf is not None, "15 s capture requires --tzf")
-        report.update(capture(args.tzf, args.source, args.reference, frozen["model"]["tzf_sha256"]))
+        if args.tzf is None:
+            receipt = json.loads((ROOT / "tools/validation/tinyasr/cpu-scheduler-20270101.json").read_text())
+            saved = receipt["fixtures"][args.case]
+            require(digest(args.reference) == saved["reference_sha256"], "wrong frozen 15 s reference")
+            report.update(saved)
+        else:
+            report.update(capture(args.tzf, args.source, args.reference, frozen["model"]["tzf_sha256"]))
         counts = {k: v["elements"] for k, v in report["tensors"].items() if k != "encoder_input"}
     else:
         require(args.tzf is None, "use retained packed references for short clips")
@@ -259,6 +315,7 @@ def main():
             report["machine"]["affinity"],
             save,
             attention=args.compare_attention,
+            softmax_case=args.case if args.compare_softmax else None,
         )
     )
     save(report["runs"])
