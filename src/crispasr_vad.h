@@ -129,21 +129,20 @@ inline std::vector<crispasr_audio_slice> crispasr_post_merge_vad_slices(const st
     return merged;
 }
 
-// Load Silero VAD, emit one slice per speech segment, then merge
+// Run the selected VAD, emit one slice per speech segment, then merge
 // short/adjacent slices and split overlong ones. Returns an empty
-// vector if no speech is detected or the VAD model fails to load.
+// vector if no speech is detected or the VAD model fails to load or run.
 //
 // `vad_model_path` must be a concrete file path; auto-download /
 // cache resolution is the caller's responsibility (CLI handles it
 // via crispasr_cache; wrappers can ship the GGUF as an asset).
 //
-// An empty result is ambiguous — no speech vs. the model failing to load.
-// When `out_load_failed` is non-null it is set to `true` iff the model
-// could not be loaded (silero/marblenet/whisper-vad/euphon returned no context),
-// and `false` otherwise (including a successful run that found no speech).
-// This lets a caller (issue #311 --strict-pipeline) distinguish "VAD ran,
-// no speech" from "VAD model unloadable". webrtc (no model) and firered are
-// reported as loaded. Detection is best-effort — it never false-positives.
+// When `out_load_failed` is non-null it receives true on model loading or
+// execution failure, including FireRed and model-free WebRTC. The historical
+// parameter name is retained for compatibility. Failed execution returns no
+// slices and never enters the successful-result quality failover. False means
+// the detector ran successfully, including a no-speech result. Callers must
+// inspect this flag before deciding whether fallback is permitted (#311, #815).
 std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* samples, int n_samples, int sample_rate,
                                                               const char* vad_model_path,
                                                               const crispasr_vad_options& opts,
@@ -171,14 +170,20 @@ std::shared_ptr<euphon_vadr_model> crispasr_euphon_model(const std::string& path
 // [max(from_sample, window_start), end of scored audio). `window` holds the
 // absolute samples [window_start, window_start + n_window_samples); slices
 // come back relative to it, as crispasr_compute_vad_slices over the window
-// would return them. Returns false when this VAD model is another one or
-// cannot be loaded — the caller then uses crispasr_compute_vad_slices.
+// would return them. Returns false for an unsupported incremental detector or
+// a loading/execution failure. The overload with `out_failed` distinguishes
+// those cases: false permits a full-window scan, true reports an actual error.
+// Strict callers must inspect it before attempting another detection path.
 struct crispasr_stream_vad;
 crispasr_stream_vad* crispasr_stream_vad_new();
 void crispasr_stream_vad_free(crispasr_stream_vad* st);
 bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, int n_window_samples,
                                 int64_t window_start, int64_t from_sample, int sample_rate, const char* vad_model_path,
                                 const crispasr_vad_options& opts, std::vector<crispasr_audio_slice>& out);
+bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, int n_window_samples,
+                                int64_t window_start, int64_t from_sample, int sample_rate, const char* vad_model_path,
+                                const crispasr_vad_options& opts, std::vector<crispasr_audio_slice>& out,
+                                bool* out_failed);
 
 // Same shape as above but without VAD: returns fixed `chunk_seconds` windows
 // (one slice covering the whole buffer when it's shorter than a chunk).

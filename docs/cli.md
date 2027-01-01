@@ -427,7 +427,7 @@ Distinct exit codes let a caller tell *which* stage failed:
 |---|---|
 | `2` | Config error — a `--require-*` whose stage was never requested |
 | `4` | An input file could not be decoded (bad container, or a header asking for an absurd resample) |
-| `30` | Required VAD model failed to load |
+| `30` | Required VAD model failed to resolve, load, or run |
 | `31` | Required word timestamps missing (aligner failed to load, or no native/aligned words on a non-empty segment) |
 | `32` | Required punctuation model failed to load |
 
@@ -450,10 +450,18 @@ and both honour strict semantics (the server via `strict_pipeline` /
 The decision logic is shared (`crispasr_strict.h`) so they can't drift. The
 **session C-ABI** (`crispasr_session_*`, used by the language bindings) is a
 lower-level, caller-driven primitive — it does not auto-orchestrate VAD +
-alignment + punctuation, so there is no silent degradation to guard: a binding
-caller invokes each stage explicitly (`crispasr_session_transcribe_vad`, the
-aligner, the punc setter) and already sees each one's result directly. Strict
-mode is therefore a property of the two orchestrating front-ends (CLI, server).
+alignment + punctuation. Its explicit `crispasr_session_transcribe_vad` call
+returns `NULL` on a requested detector's load or execution failure, and a valid
+empty result when detection returns no speech. It does not run ASR in either
+case. A null/empty model path retains plain transcription. Strict mode is a
+property of the orchestrating front-ends (CLI, server).
+
+The VAD requirement also applies to `--stream`. A detector error stops the
+stream with exit `30`; JSON event output includes an `error` with `stage: "vad"`.
+The failed batch is not passed to ASR or finalized as a successful utterance.
+Previously emitted results from successful batches remain valid. Unsupported
+incremental detectors may still use the full-window detector; an actual
+incremental failure cannot be hidden by that retry in strict mode (#815).
 
 #### Transcribing a time window (`--offset-t` / `--duration`, #91)
 

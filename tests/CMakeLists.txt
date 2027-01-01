@@ -7314,6 +7314,23 @@ if(UNIX AND Python3_EXECUTABLE)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_vad_timeline.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-whisper-vad-timeline PROPERTIES LABELS "unit;whisper" TIMEOUT 60)
+    # Native fault injection uses the host GNU/Clang UBSan runtime, without models.
+    if(UNIX AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_test(NAME test-issue815-vad-failures
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue815_vad_failures.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        add_test(NAME test-issue815-session-vad
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue815_session_vad.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        add_test(NAME test-issue815-stream-vad-failures
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue815_stream_vad_failures.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(test-issue815-vad-failures test-issue815-session-vad test-issue815-stream-vad-failures
+            PROPERTIES LABELS "unit;vad;regression-815" TIMEOUT 120)
+    endif()
     add_test(NAME test-python-speaker-primitives
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_python_speaker_primitives.py
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
@@ -8805,7 +8822,6 @@ catch_discover_tests(test-sinusoidal-positions
     TEST_SPEC "[unit]"
     PROPERTIES LABELS "unit;fastpitch"
 )
-
 
 # TinyASR can revise or clear a live hypothesis. Keep the SSE delta
 # contract covered without a model or the external CPU provider.

@@ -1,3 +1,18 @@
+### VAD failure propagation — #815 (implementation verified, 2026-12-29)
+
+- Propagate load/execution failures across all shared VAD backends, Session calls
+  and required streaming stages. Preserve permissive CLI/HTTP fallback and valid silence.
+- Required realtime failures end the affected connection without a successful
+  commit; pending batches are checked before commits and mode changes.
+- Keep both incremental C++ signatures and restore absolute timestamps for one-slice Session VAD.
+- 47 new native regression methods pass under UBSan; 19 adjacent session/binding
+  tests and all six changed C++ translation-unit syntax checks pass.
+- [Baseline reproductions, commands and scope](docs/validation/issue815-vad-failures.md).
+  Tests use the existing suite; no new workflow or issue reply.
+- The January 1 merge review preserves main's MarbleNet probability dispatcher
+  and streaming startup fallback. The reconciled source passed 49 UBSan methods,
+  19 adjacent Session methods, and both dispatcher translation-unit syntax checks.
+
 ### TinyASR CPU backend (2027-01-01)
 
 - PR #824 integrates TinyASR Zipformer and Zapformer using the upstream CPU provider.
