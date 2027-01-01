@@ -12,6 +12,9 @@ import urllib.request
 import wave
 
 
+BEAM_SIZE = 4
+
+
 def check(condition, message):
     if not condition:
         raise ValueError(message)
@@ -50,11 +53,32 @@ def check_subtitles(path, segments):
     return len(cues)
 
 
+def session_word_timings(segments):
+    words = []
+    for segment in segments:
+        for word in segment.words:
+            check(word.start is not None and word.end is not None, f'Session word lacks timing: {word.text!r}')
+            words.append((word.text, round(word.start * 100), round(word.end * 100)))
+    check(words, 'Session lost word timings')
+    return words
+
+
+def check_cli_words(segments, expected):
+    words = [word for segment in segments for word in segment.get('words', [])]
+    check(words and len(words) == len(expected), f'CLI has {len(words)} timed words; Session has {len(expected)}')
+    for i, (word, session_word) in enumerate(zip(words, expected), 1):
+        start, end = word['t0'], word['t1']
+        check(type(start) is int and type(end) is int and 0 <= start <= end, f'Invalid CLI word {i} times')
+        check((word['text'], start, end) == session_word, f'CLI word {i} text or timing differs from Session')
+        check(word['offsets'] == {'from': start * 10, 'to': end * 10}, f'Invalid CLI word {i} millisecond offsets')
+
+
 def request(base, wav, language, streaming=False):
     boundary = b'tinyasr-validation-boundary'
     body = (b'--'+boundary+b'\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
             b'Content-Type: audio/wav\r\n\r\n'+wav+b'\r\n--'+boundary+
             b'\r\nContent-Disposition: form-data; name="language"\r\n\r\n'+language.encode()+
+            b'\r\n--'+boundary+b'\r\nContent-Disposition: form-data; name="beam_size"\r\n\r\n'+str(BEAM_SIZE).encode()+
             b'\r\n--'+boundary+b'\r\nContent-Disposition: form-data; name="stream"\r\n\r\n'+
             (b'true' if streaming else b'false')+b'\r\n--'+boundary+b'--\r\n')
     req = urllib.request.Request(base+'/v1/audio/transcriptions', data=body,
@@ -62,17 +86,19 @@ def request(base, wav, language, streaming=False):
     return urllib.request.urlopen(req, timeout=60)
 
 
-def check_cli(cli, model, wave_path, lang, expected):
+def check_cli(cli, model, wave_path, lang, expected, expected_words):
     # Fresh paths prevent a failed export from passing on a previous run's file.
     result_path = wave_path.parent / 'tinyasr-cli-out'
     with tempfile.TemporaryDirectory(dir=wave_path.parent) as output:
         fresh = Path(output) / result_path.name
         subprocess.run([cli, '-m', model, '-l', lang, '-f', wave_path, '-ng', '-t', '2',
-                        '-ojf', '-osrt', '-ovtt', '-of', fresh], check=True, timeout=60, stdout=subprocess.DEVNULL)
+                        '-bs', str(BEAM_SIZE), '-ojf', '-osrt', '-ovtt', '-of', fresh],
+                       check=True, timeout=60, stdout=subprocess.DEVNULL)
         result = json.loads(fresh.with_suffix('.json').read_text(encoding='utf-8'))
         segments = result['transcription']
         text = ' '.join(s['text'].strip() for s in segments)
         check(text == expected, f'CLI text {text!r}')
+        check_cli_words(segments, expected_words)
         subtitle_cues = check_subtitles(fresh, segments)
         for ext in ('.json', '.srt', '.vtt'):
             fresh.with_suffix(ext).replace(result_path.with_suffix(ext))
@@ -90,12 +116,12 @@ def main():
         pcm = np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float32)/32768
     with Session(str(model), lib_path=str(lib), n_threads=2, use_gpu=False) as session:
         check(session.backend == 'tinyasr', 'Session misdetected model')
-        session.set_beam_size(4)
+        session.set_beam_size(BEAM_SIZE)
         segments = session.transcribe(pcm, language=lang)
         text = ' '.join(s.text.strip() for s in segments)
         check(text == expected, f'Session text {text!r}')
         check(all(s.end >= s.start for s in segments), 'Session times')
-        check(any(s.words for s in segments), 'Session lost word timings')
+        expected_words = session_word_timings(segments)
         with session.stream_open(language=lang) as native:
             partials = 0
             for pos in range(0, len(pcm), 1600):
@@ -104,7 +130,7 @@ def main():
             live = native.get_text()['text']
             check(partials > 0 and live, 'No Session streaming output')
 
-    subtitle_cues = check_cli(cli, model, wave_path, lang, expected)
+    subtitle_cues = check_cli(cli, model, wave_path, lang, expected, expected_words)
 
     with contextlib.closing(socket.socket()) as sock:
         sock.bind(('127.0.0.1', 0))
@@ -149,7 +175,8 @@ def main():
         server.terminate()
         server.wait(timeout=10)
     print(json.dumps(dict(cli=True, session=True, http=True, stream=live, partials=partials,
-                          http_stream_chunks=chunks, subtitle_cues=subtitle_cues), ensure_ascii=False))
+                          http_stream_chunks=chunks, subtitle_cues=subtitle_cues, beam_size=BEAM_SIZE,
+                          timed_words=len(expected_words)), ensure_ascii=False))
 
 
 if __name__ == '__main__':
