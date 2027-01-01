@@ -176,6 +176,16 @@ cmake --build build/tinyasr-graph --target tinyasr-zipformer-layer0-diff
 build/tinyasr-graph/tinyasr-zipformer-layer0-diff en-ru-uk-encoder0.gguf en-ru-uk-layer0-f32-ref.gguf
 ```
 
+Kaggle CPU version 3 built the graph at
+`2594cc685088a32b6e3dc5840bc12dc922af974c`. Both runs used the same frozen
+input and the same 50 dequantized weights from the published pack. All 30
+comparisons were finite, shape-matched and above 0.999 minimum per-row cosine.
+The packed arm's largest cosine difference was at `l0_attention`
+(0.99971539). Its final stage reached 0.99992627 minimum cosine and 0.010364503
+maximum absolute difference. In the F32-layer arm every minimum cosine
+printed as 1.0, with final maximum absolute difference 0.000022679567.
+[Source, input, and per-stage receipt](cpu-zipformer-20270101.json)
+
 The default archive contains every layer's **output**. To diagnose a divergence
 within layer zero, request `layer0` explicitly. The following commands reuse
 the source checkout and English model from above. They hold the incoming
