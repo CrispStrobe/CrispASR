@@ -173,6 +173,11 @@ def main():
                 stream.seek(max(0, log.stat().st_size - 10000))
                 print(stream.read().decode(errors='replace'), flush=True)
             raise
+        executable = work/'tinyasr-sse-unit'
+        command('g++', '-std=c++17', '-Isrc', 'tests/test-tinyasr-sse.cpp', '-o', executable, cwd=full)
+        command(executable)
+        command('python3', '-B', full/'tools/gen-backend-caps-table.py', '--crispasr', build/'bin/crispasr',
+                '--check', cwd=full)
         lib, = build.rglob('libcrispasr.so')
         env['PYTHONPATH'] = str(full/'python')
         expected = report['fixtures']['en-ru-uk']['transcript']

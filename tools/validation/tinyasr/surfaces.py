@@ -79,20 +79,20 @@ def main():
         chunks = 0
         with request(base, wave_path.read_bytes(), lang, streaming=True) as response:
             check(response.headers.get_content_type() == 'text/event-stream', 'HTTP did not stream')
-            complete = False
+            done = 0
             streamed = ''
             for line in response:
                 if not line.startswith(b'data: '):
                     continue
                 payload = line[6:].strip()
                 if payload == b'[DONE]':
-                    complete = True
+                    done += 1
                     continue
-                check(not complete, 'HTTP sent text after completion')
+                check(not done, 'HTTP sent text after completion')
                 event = json.loads(payload)
                 streamed = event['text'] if event.get('replace') else streamed+event['text']
                 chunks += 1
-            check(complete and chunks > 1, 'HTTP did not produce live updates')
+            check(done == 1 and chunks > 1, 'HTTP did not produce live updates and one completion')
             check(streamed == live, f'HTTP streaming final text {streamed!r} differs from Session {live!r}')
         try:
             with request(base, wave_path.read_bytes(), 'invalid'):
