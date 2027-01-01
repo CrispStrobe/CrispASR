@@ -254,15 +254,23 @@ bool crispasr_vad_model_is_euphon(const std::string& path) {
 // frame starts at sample `base` of the buffer; slices are clipped to the buffer.
 static std::vector<crispasr_audio_slice> slices_from_probs(const float* probs, int n_probs, int n_window, int64_t base,
                                                            int n_samples, int sample_rate,
-                                                           const crispasr_vad_options& opts) {
+                                                           const crispasr_vad_options& opts,
+                                                           bool* out_failed = nullptr) {
     std::vector<crispasr_audio_slice> slices;
+    if (out_failed)
+        *out_failed = false;
     whisper_vad_params vp = whisper_vad_default_params();
     vp.threshold = opts.threshold;
     vp.min_speech_duration_ms = opts.min_speech_duration_ms;
     vp.min_silence_duration_ms = opts.min_silence_duration_ms;
     vp.speech_pad_ms = (float)opts.speech_pad_ms;
     whisper_vad_segments* vseg = crispasr_vad_segments_from_probs(probs, n_probs, n_window, vp);
-    const int nv = vseg ? whisper_vad_segments_n_segments(vseg) : 0;
+    if (!vseg) {
+        if (out_failed)
+            *out_failed = true;
+        return slices;
+    }
+    const int nv = whisper_vad_segments_n_segments(vseg);
     for (int i = 0; i < nv; i++) {
         const int64_t t0 = base + (int64_t)(whisper_vad_segments_get_segment_t0(vseg, i) / 100.0f * sample_rate);
         const int64_t t1 = base + (int64_t)(whisper_vad_segments_get_segment_t1(vseg, i) / 100.0f * sample_rate);
@@ -296,7 +304,7 @@ static std::vector<crispasr_audio_slice> compute_euphon_vadr_slices(const float*
     std::vector<crispasr_audio_slice> slices;
     if (ctx && whisper_vad_detect_speech(ctx, samples, n_samples)) {
         slices = slices_from_probs(whisper_vad_probs(ctx), whisper_vad_n_probs(ctx), EUPHON_VADR_HOP, 0, n_samples,
-                                   sample_rate, opts);
+                                   sample_rate, opts, failed);
     } else {
         *failed = true;
     }
@@ -322,7 +330,12 @@ static std::vector<crispasr_audio_slice> compute_firered_vad_slices(const float*
     float min_silence_sec = opts.min_silence_duration_ms / 1000.0f;
     int rc =
         firered_vad_detect(vctx, samples, n_samples, &segs, &n_segs, opts.threshold, min_speech_sec, min_silence_sec);
-    if (rc == 0 && segs && n_segs > 0) {
+    if (rc != 0) {
+        free(segs);
+        *failed = true;
+        return slices;
+    }
+    if (segs && n_segs > 0) {
         for (int i = 0; i < n_segs; i++) {
             int64_t t0_cs = (int64_t)(segs[i].start_sec * 100.0f);
             int64_t t1_cs = (int64_t)(segs[i].end_sec * 100.0f);
@@ -396,13 +409,17 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                                                               const char* vad_model_path,
                                                               const crispasr_vad_options& opts, bool* out_load_failed) {
     std::vector<crispasr_audio_slice> slices;
+    // Keep detector failures distinct from a successful no-speech result.
+    // Only successful detection may enter the result-quality failover below.
     if (out_load_failed)
         *out_load_failed = false;
     if (!vad_model_path || !*vad_model_path || n_samples <= 0)
         return slices;
-
-    // A branch below sets this if its model cannot be used. No slices then mean nothing about the audio, so they must
-    // not go through finish_vad_slices(), which would take them for a VAD that found no speech.
+    if (!samples || sample_rate <= 0) {
+        if (out_load_failed)
+            *out_load_failed = true;
+        return slices;
+    }
     bool failed = false;
 
     // Dispatch by filename pattern
@@ -422,8 +439,9 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
             const float* probs = nullptr;
             const int n_probs = marblenet_vad_probs(vctx, samples, n_samples, &probs);
             if (n_probs > 0)
-                slices = slices_from_probs(probs, n_probs, 320, 0, n_samples, sample_rate, opts);
-            failed = n_probs < 0;
+                slices = slices_from_probs(probs, n_probs, 320, 0, n_samples, sample_rate, opts, &failed);
+            else
+                failed = n_probs < 0;
             // Do NOT free vctx — it's cached.
         } else {
             failed = true;
@@ -456,9 +474,11 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
                         "aggressive for this model — pass -vt to override)\n",
                         effective_threshold);
             }
-            whisper_vad_encdec_detect(vctx, samples, n_samples, &segs, &n_segs, effective_threshold, min_speech_sec,
-                                      min_silence_sec, nullptr, nullptr, nullptr, nullptr);
-            for (int i = 0; i < n_segs; i++) {
+            const int rc =
+                whisper_vad_encdec_detect(vctx, samples, n_samples, &segs, &n_segs, effective_threshold, min_speech_sec,
+                                          min_silence_sec, nullptr, nullptr, nullptr, nullptr);
+            failed = rc != 0;
+            for (int i = 0; !failed && i < n_segs; i++) {
                 int64_t t0_cs = (int64_t)(segs[i].start_sec * 100.0f);
                 int64_t t1_cs = (int64_t)(segs[i].end_sec * 100.0f);
                 int s = std::max(0, (int)(segs[i].start_sec * sample_rate));
@@ -484,6 +504,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         float min_silence_sec = opts.min_silence_duration_ms / 1000.0f;
         int rc =
             webrtc_vad_detect(samples, n_samples, &segs, &n_segs, opts.threshold, min_speech_sec, min_silence_sec, -1);
+        failed = rc != 0;
         if (rc == 0 && segs && n_segs > 0) {
             for (int i = 0; i < n_segs; i++) {
                 int64_t t0_cs = (int64_t)(segs[i].start_sec * 100.0f);
@@ -509,7 +530,6 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         // model_mutex, so concurrent requests would otherwise race here).
         std::lock_guard<std::mutex> vad_lock(g_silero_cache_mtx);
         whisper_vad_context* vctx = silero_vad_get_cached_locked(vad_model_path, opts.n_threads);
-        failed = !vctx;
 
         whisper_vad_params vp = whisper_vad_default_params();
         vp.threshold = opts.threshold;
@@ -518,6 +538,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
         vp.speech_pad_ms = (float)opts.speech_pad_ms;
 
         whisper_vad_segments* vseg = vctx ? whisper_vad_segments_from_samples(vctx, vp, samples, n_samples) : nullptr;
+        failed = vseg == nullptr;
         const int nv = vseg ? whisper_vad_segments_n_segments(vseg) : 0;
         for (int i = 0; i < nv; i++) {
             const float t0_cs = whisper_vad_segments_get_segment_t0(vseg, i);
@@ -535,7 +556,7 @@ std::vector<crispasr_audio_slice> crispasr_compute_vad_slices(const float* sampl
     }
 
     if (failed) {
-        fprintf(stderr, "crispasr: warning: failed to load VAD model '%s'\n", vad_model_path);
+        fprintf(stderr, "crispasr: warning: failed to load or run VAD model '%s'\n", vad_model_path);
         if (out_load_failed)
             *out_load_failed = true;
         return {};
@@ -921,13 +942,27 @@ static bool is_incremental_vad_path(const std::string& p) {
 
 bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, int n_window_samples,
                                 int64_t window_start, int64_t from_sample, int sample_rate, const char* vad_model_path,
-                                const crispasr_vad_options& opts, std::vector<crispasr_audio_slice>& out) {
+                                const crispasr_vad_options& opts, std::vector<crispasr_audio_slice>& out,
+                                bool* out_failed) {
     out.clear();
-    if (!st || !vad_model_path || !*vad_model_path || sample_rate != CRISPASR_SAMPLE_RATE || n_window_samples <= 0)
+    if (out_failed)
+        *out_failed = false;
+    if (!vad_model_path || !*vad_model_path || n_window_samples <= 0)
         return false;
-    if (st->path != vad_model_path &&
-        (!is_incremental_vad_path(vad_model_path) || !st->open(vad_model_path, opts.n_threads)))
+    if (!st || !window || sample_rate != CRISPASR_SAMPLE_RATE) {
+        if (out_failed)
+            *out_failed = true;
         return false;
+    }
+    if (st->path != vad_model_path) {
+        if (!is_incremental_vad_path(vad_model_path))
+            return false;
+        if (!st->open(vad_model_path, opts.n_threads)) {
+            if (out_failed)
+                *out_failed = true;
+            return false;
+        }
+    }
     const int64_t window_end = window_start + n_window_samples;
 
     // Score each complete frame once, in stream order, with the recurrent
@@ -944,6 +979,8 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     if (n_new > 0) {
         if (!st->score(window + (st->scored_until - window_start), (int)n_new, reset)) {
             st->close();
+            if (out_failed)
+                *out_failed = true;
             return false;
         }
         st->scored_until += n_new;
@@ -964,9 +1001,23 @@ bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, in
     const int64_t seg_base = st->probs_base + first * st->n_window;
     if (first >= (int64_t)st->probs.size())
         return true;
+    bool failed = false;
     std::vector<crispasr_audio_slice> slices =
         slices_from_probs(st->probs.data() + first, (int)(st->probs.size() - first), st->n_window,
-                          seg_base - window_start, n_window_samples, sample_rate, opts);
+                          seg_base - window_start, n_window_samples, sample_rate, opts, &failed);
+    if (failed) {
+        st->close();
+        if (out_failed)
+            *out_failed = true;
+        return false;
+    }
     out = finish_vad_slices(std::move(slices), window, n_window_samples, sample_rate, opts);
     return true;
+}
+
+bool crispasr_stream_vad_slices(crispasr_stream_vad* st, const float* window, int n_window_samples,
+                                int64_t window_start, int64_t from_sample, int sample_rate, const char* vad_model_path,
+                                const crispasr_vad_options& opts, std::vector<crispasr_audio_slice>& out) {
+    return crispasr_stream_vad_slices(st, window, n_window_samples, window_start, from_sample, sample_rate,
+                                      vad_model_path, opts, out, nullptr);
 }
