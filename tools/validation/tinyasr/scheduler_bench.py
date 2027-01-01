@@ -195,9 +195,21 @@ def check_defaults(executable, model, reference, counts, affinity, case):
 
 
 def compare(
-    executable, model, reference, counts, affinity, checkpoint, *, attention=False, softmax_case=None
+    executable,
+    model,
+    reference,
+    counts,
+    affinity,
+    checkpoint,
+    *,
+    attention=False,
+    softmax_case=None,
+    cpu_baseline=None,
 ):
-    if softmax_case:
+    if cpu_baseline is not None:
+        arms = ("ssm", "cpu")
+        controls = {}
+    elif softmax_case:
         arms = ("default", "fused-softmax")
         controls = check_defaults(executable, model, reference, counts, affinity, softmax_case)
     else:
@@ -207,7 +219,10 @@ def compare(
     for pair in range(-1, 4):
         for arm in (arms[::-1] if pair in (1, 3) else arms):
             cmd = [executable, model, reference, "--benchmark", "--verify-repeats"]
-            if softmax_case:
+            if cpu_baseline is not None:
+                allocator = "sched"
+                cmd.extend([f"--depthwise={arm}", "--allocator=sched", "--attention=materialized"])
+            elif softmax_case:
                 allocator = "sched"
                 if arm == "fused-softmax":
                     cmd.append("--attention=fused-softmax")
@@ -217,6 +232,20 @@ def compare(
                 cmd.extend(["--depthwise=ssm", f"--allocator={allocator}", f"--attention={kernel}"])
             stdout, process = run(cmd, affinity)
             row = parse_repeats(stdout, counts, allocator)
+            if cpu_baseline is not None:
+                dispatch = [
+                    line.split() for line in stdout.splitlines() if line.startswith("depthwise_frame")
+                ]
+                if arm == "cpu":
+                    require(
+                        len(dispatch) == 1
+                        and len(dispatch[0]) == 2
+                        and dispatch[0][1] in ("avx512f", "avx2_fma", "portable"),
+                        "missing or invalid depthwise dispatch",
+                    )
+                    row["depthwise_frame"] = dispatch[0][1]
+                else:
+                    require(not dispatch, "unexpected CPU dispatch in the SSM arm")
             runs.append(dict(pair=pair, arm=arm, process=process, **row))
             checkpoint(runs)
     summary = {}
@@ -233,6 +262,14 @@ def compare(
         )
         summary[arm] = measurements
     passed = all(r["repeatable"] and not any(r["below_gate"]) for r in runs)
+    if cpu_baseline is not None:
+        summary["ssm_matches_v12"] = all(
+            r["stage_reports"] == [cpu_baseline] for r in runs if r["arm"] == "ssm"
+        )
+        frames = {r["depthwise_frame"] for r in runs if r["arm"] == "cpu"}
+        require(len(frames) == 1, "inconsistent CPU dispatch")
+        summary["depthwise_frame"] = frames.pop()
+        passed = passed and summary["ssm_matches_v12"]
     if softmax_case:
         plain = controls["plain"]["stages"]
         summary["default_matches_explicit"] = plain == controls["explicit"]["stages"]
@@ -262,6 +299,11 @@ def main():
     parser.add_argument("--tzf", type=Path, help="capture the 15 s reference using this pinned TZF model")
     parser.add_argument("--source", type=Path, default=ROOT / "samples/multispeaker.wav")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--compare-cpu-depthwise",
+        action="store_true",
+        help="compare scheduled CPU depthwise convolution with the version 12 SSM baseline",
+    )
     mode.add_argument(
         "--compare-softmax",
         action="store_true",
@@ -305,6 +347,20 @@ def main():
         report["runs"] = runs
         args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
+    cpu_baseline = None
+    if args.compare_cpu_depthwise:
+        path = ROOT / "tools/validation/tinyasr/cpu-defaults-20270101.json"
+        prior = json.loads(path.read_text())
+        frozen_case = prior["fixtures"][args.case]
+        expected = (
+            frozen_case["reference_sha256"]
+            if args.case == "multispeaker-15s"
+            else frozen_case["packed_sha256"]
+        )
+        require(report["reference_sha256"] == expected, "version 12 reference mismatch")
+        baseline = prior["graph"][args.case]
+        cpu_baseline = baseline["stage_reports"][baseline["controls"]["plain"]["stage_report_index"]]
+        report["baseline_receipt_sha256"] = digest(path)
     save([])
     report.update(
         compare(
@@ -315,6 +371,7 @@ def main():
             report["machine"]["affinity"],
             save,
             attention=args.compare_attention,
+            cpu_baseline=cpu_baseline,
             softmax_case=args.case if args.compare_softmax else None,
         )
     )

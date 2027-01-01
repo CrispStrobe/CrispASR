@@ -122,6 +122,20 @@ The four paired warm timing ratios for each fixture crossed 1.0, and peak
 RSS was essentially unchanged. Materialized attention remains the default.
 [Results and reproduction](../../tools/validation/tinyasr/DEFAULTS.md)
 
+### Channel-major SIMD depthwise convolution
+
+Kaggle CPU version 13 compared the default SSM kernel with the shared
+Conformer CPU kernel using its AVX2/FMA implementation. The candidate kept
+the activation layout and applied zero-padding in the kernel. All 2,240
+stage checks passed and minimum cosines matched at printed precision.
+
+Warm speed ratios were 1.045× for English, 1.014× for Korean and 1.037×
+for the 15-second prefix. Peak RSS changed by less than 0.1%. The
+English timing range included a slower pair and its first compute was
+slightly slower. The CPU kernel is opt-in. The SSM default has coverage
+across the existing diagnostic paths.
+[Results and reproduction](../../tools/validation/tinyasr/CPU_DEPTHWISE.md)
+
 ## Reusable runtime optimizations
 
 - **xASR** uses a single depthwise ggml operation per convolution. This is
