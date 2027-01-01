@@ -5,18 +5,49 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import wave
 
-import numpy as np
-from crispasr import Session
-
 
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def timestamp(ms, separator):
+    hours, remainder = divmod(ms, 3600000)
+    minutes, remainder = divmod(remainder, 60000)
+    seconds, millis = divmod(remainder, 1000)
+    return f'{hours:02}:{minutes:02}:{seconds:02}{separator}{millis:03}'
+
+
+def check_subtitles(path, segments):
+    # No -ml or --split-on-punct. The CLI displays each nonempty segment
+    # verbatim and writes JSON offsets in milliseconds, at 10 ms resolution.
+    cues = []
+    for segment in segments:
+        if not segment['text']:
+            continue
+        start, end = segment['offsets']['from'], segment['offsets']['to']
+        check(all(type(t) is int and t % 10 == 0 for t in (start, end)) and 0 <= start <= end,
+              f'Invalid CLI offsets {start!r}..{end!r}')
+        cues.append((start, end, segment.get('speaker', '') + segment['text']))
+    check(cues, 'No CLI cues to validate')
+    for ext, header, separator in [('.srt', '', ','), ('.vtt', 'WEBVTT\n\n', '.')]:
+        actual = path.with_suffix(ext).read_text(encoding='utf-8')
+        check(actual.startswith(header), f'Missing {ext} header')
+        pos = len(header)
+        for i, (start, end, text) in enumerate(cues, 1):
+            number = f'{i}\n' if ext == '.srt' else ''
+            times = f'{timestamp(start, separator)} --> {timestamp(end, separator)}'
+            cue = f'{number}{times}\n{text}\n\n'
+            check(actual.startswith(cue, pos), f'{ext} cue {i} differs from CLI JSON at {times}')
+            pos += len(cue)
+        check(pos == len(actual), f'Unexpected trailing {ext} content')
+    return len(cues)
 
 
 def request(base, wav, language, streaming=False):
@@ -31,7 +62,27 @@ def request(base, wav, language, streaming=False):
     return urllib.request.urlopen(req, timeout=60)
 
 
+def check_cli(cli, model, wave_path, lang, expected):
+    # Fresh paths prevent a failed export from passing on a previous run's file.
+    result_path = wave_path.parent / 'tinyasr-cli-out'
+    with tempfile.TemporaryDirectory(dir=wave_path.parent) as output:
+        fresh = Path(output) / result_path.name
+        subprocess.run([cli, '-m', model, '-l', lang, '-f', wave_path, '-ng', '-t', '2',
+                        '-ojf', '-osrt', '-ovtt', '-of', fresh], check=True, timeout=60, stdout=subprocess.DEVNULL)
+        result = json.loads(fresh.with_suffix('.json').read_text(encoding='utf-8'))
+        segments = result['transcription']
+        text = ' '.join(s['text'].strip() for s in segments)
+        check(text == expected, f'CLI text {text!r}')
+        subtitle_cues = check_subtitles(fresh, segments)
+        for ext in ('.json', '.srt', '.vtt'):
+            fresh.with_suffix(ext).replace(result_path.with_suffix(ext))
+        return subtitle_cues
+
+
 def main():
+    import numpy as np
+    from crispasr import Session
+
     cli, lib, model, wave_path = map(Path, sys.argv[1:5])
     lang = sys.argv[5]
     expected = sys.argv[6]
@@ -53,12 +104,7 @@ def main():
             live = native.get_text()['text']
             check(partials > 0 and live, 'No Session streaming output')
 
-    result_path = wave_path.parent/'tinyasr-cli-out'
-    subprocess.run([cli, '-m', model, '-l', lang, '-f', wave_path, '-ng', '-t', '2',
-                    '-ojf', '-of', result_path], check=True, timeout=60, stdout=subprocess.DEVNULL)
-    result = json.loads(result_path.with_suffix('.json').read_text())
-    text = ' '.join(s['text'].strip() for s in result['transcription'])
-    check(text == expected, f'CLI text {text!r}')
+    subtitle_cues = check_cli(cli, model, wave_path, lang, expected)
 
     with contextlib.closing(socket.socket()) as sock:
         sock.bind(('127.0.0.1', 0))
@@ -102,7 +148,8 @@ def main():
     finally:
         server.terminate()
         server.wait(timeout=10)
-    print(json.dumps(dict(cli=True, session=True, http=True, stream=live, partials=partials, http_stream_chunks=chunks), ensure_ascii=False))
+    print(json.dumps(dict(cli=True, session=True, http=True, stream=live, partials=partials,
+                          http_stream_chunks=chunks, subtitle_cues=subtitle_cues), ensure_ascii=False))
 
 
 if __name__ == '__main__':

@@ -8654,6 +8654,9 @@ if(Python3_EXECUTABLE)
     add_test(NAME tinyasr-scheduler-benchmark-controls
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_scheduler_bench.py -v)
     set_tests_properties(tinyasr-scheduler-benchmark-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
+    add_test(NAME tinyasr-subtitle-controls
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_subtitles.py -v)
+    set_tests_properties(tinyasr-subtitle-controls PROPERTIES LABELS "unit;ci" TIMEOUT 30)
     add_test(NAME whisper-converter-precision
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_whisper_converter_precision.py -v)
     set_tests_properties(whisper-converter-precision PROPERTIES LABELS "unit;ci" TIMEOUT 30)
