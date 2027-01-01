@@ -42,6 +42,7 @@ class SessionMetadataTest(unittest.TestCase):
 #include "cohere.h"
 #include "crispasr_vad.h"
 #include "parakeet_orchestrate.h"
+#include "session_autochunk.h"
 #include "core/parakeet_word_ranges.h"
 #define CA_EXPORT extern "C"
 '''
@@ -63,7 +64,8 @@ struct crispasr_session {
     cohere_context* cohere_ctx = reinterpret_cast<cohere_context*>(1);
     moss_diarize_context* moss_diarize_ctx = reinterpret_cast<moss_diarize_context*>(1);
     parakeet_context* parakeet_ctx = nullptr;
-    int max_new_tokens = 512, beam_size = 1;
+    int max_new_tokens = 512, beam_size = 1, max_new_tokens_min = 0;
+    float max_new_tokens_per_second = 0;
     bool beam_size_explicit = false;
     float frequency_penalty = 0, temperature = 0, top_p = -1.0f;
     int do_sample = -1, top_k = -1;
@@ -82,10 +84,13 @@ extern "C" cohere_result* cohere_transcribe_ex(cohere_context*, const float*, in
 }
 extern "C" void cohere_result_free(cohere_result*) {}
 extern "C" void moss_diarize_set_ask(moss_diarize_context*, const char*) {}
-extern "C" void moss_diarize_set_max_new_tokens(moss_diarize_context*, int) {}
+static int moss_limit = 0;
+extern "C" void moss_diarize_set_max_new_tokens(moss_diarize_context*, int n) { moss_limit = n; }
 extern "C" void moss_diarize_set_beam_size(moss_diarize_context*, int) {}
 extern "C" void moss_diarize_set_sampling(moss_diarize_context*, float, int, float, uint64_t) {}
 extern "C" char* moss_diarize_transcribe(moss_diarize_context*, const float*, int) { return strdup(transcript.c_str()); }
+static bool moss_looped = false;
+extern "C" bool moss_diarize_last_looped(const moss_diarize_context*) { return moss_looped; }
 static crispasr_session_result* cohere_package() {
     crispasr_session session; auto* s = &session;
     auto* r = new crispasr_session_result;
@@ -95,11 +100,12 @@ static crispasr_session_result* cohere_package() {
         code += definition(source, 'if (s->backend == "cohere" && s->cohere_ctx)')
         code += '\nreturn r; }\n'
         code += '''
-static crispasr_session_result* moss_package() {
+static crispasr_session_result* moss_package(int n_samples = 16000, float rate = 0, int minimum = 0) {
     crispasr_session session; auto* s = &session;
+    s->max_new_tokens_per_second = rate; s->max_new_tokens_min = minimum;
     auto* r = new crispasr_session_result;
     char* text = nullptr; bool need_free = false;
-    const float* pcm = nullptr; int n_samples = 16000;
+    const float* pcm = nullptr;
 '''
         code += definition(source, 'if (!text && s->moss_diarize_ctx)')
         code += '''
@@ -119,6 +125,15 @@ extern "C" crispasr_session_result* inject_cohere(const char* text) {
 }
 extern "C" crispasr_session_result* inject_moss(const char* text) {
     transcript = text; return moss_package();
+}
+extern "C" int moss_call_limit(int n_samples, float rate, int minimum) {
+    transcript = "[0][S01] a[1]"; delete moss_package(n_samples, rate, minimum); return moss_limit;
+}
+extern "C" int moss_looped_flag(const char* text, int looped) {
+    moss_looped = looped != 0;
+    transcript = text; auto* r = moss_package();
+    moss_looped = false;
+    const int flag = r->looped; delete r; return flag;
 }
 extern "C" crispasr_session_result* inject_untimed() {
     auto* r = new crispasr_session_result; crispasr_session_seg seg;
@@ -294,6 +309,22 @@ extern "C" crispasr_session_result* inject_remapped() {
                          [('Hello', .12, .87, '(Speaker 1) '), ('世界', 1., 2., '(Speaker 2) ')])
         self.assertEqual(segs[0].words, [])
         self.assertEqual(segs[0].tokens, [])
+
+    def test_moss_loop_reaches_the_result(self):
+        # transcribe_piece decodes a looped result again in halves; a loop can leave no complete segment
+        for text in ('[0.12][S01] Hello [0.87]', '[0.12][S01] a, a, a, a,'):
+            for looped in (0, 1):
+                with self.subTest(text=text, looped=looped):
+                    self.assertEqual(self.fixture.moss_looped_flag(text.encode(), looped), looped)
+
+    def test_moss_limit_per_second_follows_the_call(self):
+        # The half of a looped piece gets its own limit, not the whole piece's (512, which stays the cap).
+        limit = self.fixture.moss_call_limit
+        limit.argtypes = [ctypes.c_int, ctypes.c_float, ctypes.c_int]
+        self.assertEqual(limit(10 * 16000, 20, 16), 200)
+        self.assertEqual(limit(16000 // 4, 20, 16), 16)
+        self.assertEqual(limit(100 * 16000, 20, 16), 512)
+        self.assertEqual(limit(10 * 16000, 0, 16), 512)
 
     def test_moss_more_than_cli_fixed_capacity_and_plain_text_fallback(self):
         raw = '[0][S01] hello[1]' * 300

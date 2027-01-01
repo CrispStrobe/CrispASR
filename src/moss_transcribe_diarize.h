@@ -51,6 +51,11 @@ void moss_diarize_free(struct moss_diarize_context* ctx);
 // output (timestamps + speaker labels). Caller owns and frees with free().
 char* moss_diarize_transcribe(struct moss_diarize_context* ctx, const float* samples, int n_samples);
 
+// True when the greedy or sampling decode of the last transcribe call fell into a
+// repetition loop and was stopped there (core/loop_guard.h): the text then misses the
+// speech after the loop, and the audio is worth decoding again in shorter pieces.
+bool moss_diarize_last_looped(const struct moss_diarize_context* ctx);
+
 // Transcribe and parse into diarized segments. Returns number of segments
 // written to out_segments (caller-allocated, capacity max_segments).
 int moss_diarize_transcribe_segments(struct moss_diarize_context* ctx, const float* samples, int n_samples,

@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include "core/bpe.h"
+#include "core/loop_guard.h"
 #include "core/moss_diarize_segments.h"
 #include "moss_diarize_diff.h"
 #include <climits>
@@ -28,6 +29,24 @@ TEST_CASE("MOSS token limit follows the length of the recording", "[unit][moss-d
     CHECK(moss_diarize_token_budget(16000 * 10, 16000) == 1024);
     CHECK(moss_diarize_token_budget(16000 * 600, 16000) == 7200);
     CHECK(moss_diarize_token_budget(INT_MAX, 16000) == 131072);
+}
+
+TEST_CASE("MOSS loop guard catches an endless sound, not repeated lines", "[unit][moss-diarize]") {
+    const int32_t eos = 151645;
+    core_loop_guard::Guard guard;
+    // Normal text, then "あ、" without end: what the Japanese fine-tune writes when it is stuck.
+    for (int32_t t = 0; t < 300; t++)
+        REQUIRE((guard.accept(1000 + t, eos) && guard.ban < 0));
+    int n = 0;
+    while (guard.ban < 0 && n < 1000)
+        REQUIRE(guard.accept(n++ % 2 ? 5373 : 30440, eos));
+    CHECK(n == core_loop_guard::Guard::kWindow); // the decode stops here
+
+    // The same short line again and again is speech: its time stamps move on.
+    core_loop_guard::Guard lines;
+    for (int32_t i = 0; i < 200; i++)
+        for (int32_t t : {58, 15 + i / 100, 13, 15 + i / 10 % 10, 15 + i % 10, 1457, 50, 15, 16, 60, 5373, 30440})
+            REQUIRE((lines.accept(t, eos) && lines.ban < 0));
 }
 
 TEST_CASE("MOSS windows keep the time of the whole recording", "[unit][moss-diarize]") {
