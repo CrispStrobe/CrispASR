@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -69,10 +70,15 @@ inline uint16_t wav_format_tag(WavSampleFormat fmt) {
     return (fmt == WavSampleFormat::Float32) ? 3u : 1u;
 }
 
-// Exact RIFF WAV byte count (44-byte canonical header + sample payload).
+// Exact RIFF WAV byte count (44-byte header + sample payload + RIFF word pad).
+// Saturate on uint64_t overflow so size checks cannot accept a wrapped estimate.
 inline uint64_t estimate_wav_bytes(uint64_t n_frames, uint16_t n_channels, WavSampleFormat fmt) {
-    const uint64_t bps = (uint64_t)(wav_bits_per_sample(fmt) / 8);
-    return 44u + n_frames * (uint64_t)n_channels * bps;
+    const uint64_t frame_bytes = (uint64_t)n_channels * (wav_bits_per_sample(fmt) / 8);
+    const uint64_t max_bytes = std::numeric_limits<uint64_t>::max();
+    if (frame_bytes != 0 && n_frames > (max_bytes - 45u) / frame_bytes)
+        return max_bytes;
+    const uint64_t data_bytes = n_frames * frame_bytes;
+    return 44u + data_bytes + (data_bytes & 1u);
 }
 
 struct PcmDiagnostics {
@@ -131,9 +137,14 @@ inline std::vector<uint8_t> encode_wav_bytes(const float* samples, size_t n_fram
 
     const uint16_t bits = wav_bits_per_sample(fmt);
     const uint16_t bytes_per_sample = (uint16_t)(bits / 8);
-    const uint16_t block_align = (uint16_t)(n_channels * bytes_per_sample);
+    const uint32_t frame_bytes = (uint32_t)n_channels * bytes_per_sample;
+    if (frame_bytes > std::numeric_limits<uint16_t>::max() ||
+        sample_rate > std::numeric_limits<uint32_t>::max() / frame_bytes)
+        return {};
+    const uint16_t block_align = (uint16_t)frame_bytes;
     const uint32_t byte_rate = sample_rate * (uint32_t)block_align;
-    const uint32_t data_bytes = (uint32_t)(total_bytes - 44u);
+    // The chunk size excludes padding; the outer RIFF size includes it.
+    const uint32_t data_bytes = (uint32_t)((uint64_t)n_frames * frame_bytes);
     const uint32_t riff_size = (uint32_t)(total_bytes - 8u);
 
     std::vector<uint8_t> out;
@@ -184,6 +195,8 @@ inline std::vector<uint8_t> encode_wav_bytes(const float* samples, size_t n_fram
             write_u32_le(out, bits32);
         }
     }
+    if (data_bytes & 1u)
+        out.push_back(0);
     return out;
 }
 

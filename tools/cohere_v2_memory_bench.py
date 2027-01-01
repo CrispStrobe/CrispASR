@@ -110,13 +110,15 @@ def main():
         "One 6 s warm-up, 44 s and 264 s of repeated JFK, then 20 identical 6 s calls. "
         "Retained MiB counts the primary scheduler and decoder K/V after freeing the result. "
         "RSS in MiB includes weights. Each call gets its own Linux high-water mark. "
+        "Head uses early abort ON; early-abort-off uses the same build with it OFF. "
         "Both serial runs use trim and batch size 1. These are CPU results.",
         "",
         "| Arm | 44 s ms | 264 s ms | Median 6 s ms | Final retained | Short RSS range | Final RSS | "
         "Load peak | 44 s peak | 264 s peak |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for name, settings in [("base", {}), ("head", {}), ("trim", {"TRIM": 1}),
+    for name, settings in [("base", {}), ("head", {"EARLY_ABORT": 1}),
+                           ("early-abort-off", {"EARLY_ABORT": 0}), ("trim", {"TRIM": 1}),
                            ("35s-serial", {"BATCH": 1, "TRIM": 1}),
                            ("15s-serial", {"CHUNK_SECONDS": 15, "BATCH": 1, "TRIM": 1})]:
         data, summary = measure(args, name, settings)
@@ -125,10 +127,14 @@ def main():
             base = data
         elif name == "head":
             head, verdict = data, compare_to_base(base, data)
+        elif name == "early-abort-off":
+            # Same build: early stopping must preserve every exported value, including exact floats.
+            require(data == head, "early abort ON/OFF changed text, token IDs, scores, words or timestamps")
         elif name == "trim":
             # Same build, so memory handling alone: no tolerance.
             require(data == head, "trim changed text, tokens, scores or timestamps")
-    summaries.extend(["", f"{verdict} Head and trim outputs matched exactly. "
+    summaries.extend(["", f"{verdict} Early abort ON/OFF outputs matched byte for byte, "
+                      "including text, token IDs, scores, words and timestamps. Head and trim outputs matched exactly. "
                       "Serial runs are measured separately. The 15 s limit changes chunk boundaries."])
     markdown = "\n".join(summaries) + "\n"
     (args.out / "summary.md").write_text(markdown)

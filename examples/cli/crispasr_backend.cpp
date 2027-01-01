@@ -122,6 +122,7 @@ std::unique_ptr<CrispasrBackend> crispasr_make_fireredtts3_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_confucius4_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_parler_tts_backend();
 std::unique_ptr<CrispasrBackend> crispasr_make_fastpitch_backend();
+std::unique_ptr<CrispasrBackend> crispasr_make_tiny_voca_backend();
 // csm-tts (§135): sesame/csm-1b — Llama backbone + depth decoder + Mimi codec.
 std::unique_ptr<CrispasrBackend> crispasr_make_csm_tts_backend();
 // bananamind-tts: BananaMind-TTS-V2.1 Tacotron-lite + HiFi-GAN (en-us/de-de).
@@ -300,6 +301,8 @@ static std::unique_ptr<CrispasrBackend> make_backend(const std::string& requeste
         return crispasr_make_pokka_tts_backend();
     if (name == "fastpitch" || name == "fastpitch-tts" || name == "fastpitch_tts")
         return crispasr_make_fastpitch_backend();
+    if (name == "tiny-voca" || name == "tiny-voca-tts" || name == "tiny_voca" || name == "tinyvoca")
+        return crispasr_make_tiny_voca_backend();
     if (name == "voxcpm2-tts" || name == "voxcpm2" || name == "voxcpm" || name == "voxcpm2_tts")
         return crispasr_make_voxcpm2_tts_backend();
     if (name == "voxcpm2-vae" || name == "voxcpm2_vae" || name == "voxcpm2-upscaler")
@@ -522,6 +525,7 @@ std::vector<std::string> crispasr_list_backends() {
         "pocket-tts-fr",
         "pokka-tts",
         "fastpitch",
+        "tiny-voca",
         "kokoro",
         "melotts",
         "piper",
@@ -946,6 +950,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "pokka-tts";
     if (contains_ci("fastpitch"))
         return "fastpitch";
+    if (contains_ci("tiny-voca") || contains_ci("tiny_voca") || contains_ci("tinyvoca"))
+        return "tiny-voca";
     if (contains_ci("bananamind"))
         return "bananamind-tts";
     if (contains_ci("melotts") || contains_ci("melo-tts") || contains_ci("melo_tts"))

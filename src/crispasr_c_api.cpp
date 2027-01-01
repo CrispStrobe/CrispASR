@@ -332,6 +332,10 @@
 #include "fastpitch_tts.h"
 #define CA_HAVE_FASTPITCH 1
 #endif
+#if __has_include("tiny_voca_tts.h")
+#include "tiny_voca_tts.h"
+#define CA_HAVE_TINY_VOCA 1
+#endif
 #if __has_include("speecht5_tts.h")
 #include "speecht5_tts.h"
 #define CA_HAVE_SPEECHT5 1
@@ -2573,6 +2577,9 @@ struct crispasr_session {
 #ifdef CA_HAVE_FASTPITCH
     fastpitch_tts_context* fastpitch_ctx = nullptr;
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    tiny_voca_context* tiny_voca_ctx = nullptr;
+#endif
 #ifdef CA_HAVE_SPEECHT5
     speecht5_tts_context* speecht5_ctx = nullptr;
     std::vector<float> speecht5_speaker; // 512-d x-vector
@@ -4448,6 +4455,22 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
         return s;
     }
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->backend == "tiny-voca" || s->backend == "tiny-voca-tts" || s->backend == "tiny_voca" ||
+        s->backend == "tinyvoca") {
+        s->backend = "tiny-voca";
+        tiny_voca_params p = tiny_voca_default_params();
+        p.n_threads = s->n_threads;
+        p.verbosity = g_open_verbosity_tls;
+        p.use_gpu = g_open_use_gpu_tls;
+        s->tiny_voca_ctx = tiny_voca_init_from_file(model_path, p);
+        if (!s->tiny_voca_ctx) {
+            delete s;
+            return nullptr;
+        }
+        return s;
+    }
+#endif
 #ifdef CA_HAVE_SPEECHT5
     if (s->backend == "speecht5" || s->backend == "speecht5-tts" || s->backend == "speecht5_tts") {
         s->backend = "speecht5";
@@ -5224,6 +5247,10 @@ CA_EXPORT int crispasr_session_output_sample_rate(crispasr_session* s) {
     if (s->fastpitch_ctx)
         return fastpitch_tts_sample_rate(s->fastpitch_ctx);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_sample_rate(s->tiny_voca_ctx);
+#endif
 #ifdef CA_HAVE_IRODORI_TTS
     if (s->irodori_ctx)
         return irodori_tts_sample_rate(s->irodori_ctx);
@@ -5702,6 +5729,9 @@ CA_EXPORT int crispasr_session_available_backends(char* out_csv, int out_cap) {
 #endif
 #ifdef CA_HAVE_FASTPITCH
     list += ",fastpitch";
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    list += ",tiny-voca";
 #endif
 #ifdef CA_HAVE_SPEECHT5
     list += ",speecht5";
@@ -11246,6 +11276,10 @@ CA_EXPORT int crispasr_session_set_speaker_name(crispasr_session* s, const char*
     if (s->piper_ctx)
         return piper_tts_set_speaker_by_name(s->piper_ctx, name);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_set_speaker_by_name(s->tiny_voca_ctx, name);
+#endif
     return -3;
 }
 
@@ -11285,6 +11319,13 @@ CA_EXPORT int crispasr_session_set_speaker_id(crispasr_session* s, int id) {
         return 0;
     }
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx) {
+        if (id >= tiny_voca_n_speakers(s->tiny_voca_ctx))
+            return -2;
+        return tiny_voca_set_speaker_id(s->tiny_voca_ctx, id);
+    }
+#endif
     return -3;
 }
 
@@ -11317,6 +11358,10 @@ CA_EXPORT int crispasr_session_n_speakers(crispasr_session* s) {
     if (s->fastpitch_ctx)
         return fastpitch_tts_n_speakers(s->fastpitch_ctx);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_n_speakers(s->tiny_voca_ctx);
+#endif
     return 0;
 }
 
@@ -11341,6 +11386,10 @@ CA_EXPORT const char* crispasr_session_get_speaker_name(crispasr_session* s, int
 #ifdef CA_HAVE_PIPER
     if (s->piper_ctx)
         return piper_tts_get_speaker_name(s->piper_ctx, i);
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        return tiny_voca_speaker_name(s->tiny_voca_ctx, i);
 #endif
     return nullptr;
 }
@@ -11820,6 +11869,19 @@ static float* crispasr_session_synthesize_raw_impl(crispasr_session* s, const ch
         float* pcm = nullptr;
         int sr = 0;
         int n = fastpitch_tts_synthesize(s->fastpitch_ctx, text, &pcm, &sr);
+        if (n <= 0 || !pcm)
+            return nullptr;
+        if (out_n_samples)
+            *out_n_samples = n;
+        return pcm;
+    }
+#endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx) {
+        // Tiny-Voca emits 24 kHz mono float; noise is seeded (deterministic per seed).
+        float* pcm = nullptr;
+        int sr = 0;
+        int n = tiny_voca_synthesize(s->tiny_voca_ctx, text, &pcm, &sr);
         if (n <= 0 || !pcm)
             return nullptr;
         if (out_n_samples)
@@ -14291,6 +14353,10 @@ CA_EXPORT void crispasr_session_close(crispasr_session* s) {
     if (s->fastpitch_ctx)
         fastpitch_tts_free(s->fastpitch_ctx);
 #endif
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx)
+        tiny_voca_free(s->tiny_voca_ctx);
+#endif
 #ifdef CA_HAVE_SPEECHT5
     if (s->speecht5_ctx)
         speecht5_tts_free(s->speecht5_ctx);
@@ -15018,6 +15084,12 @@ CA_EXPORT int crispasr_session_set_tts_seed(crispasr_session* s, uint64_t seed) 
     if (!s)
         return -1;
     int touched = 0;
+#ifdef CA_HAVE_TINY_VOCA
+    if (s->tiny_voca_ctx) {
+        tiny_voca_set_seed(s->tiny_voca_ctx, (uint32_t)seed);
+        return 0;
+    }
+#endif
 #ifdef CA_HAVE_BT2_TTS
     if (s->bt2_ctx) {
         breeze_tts_2_set_seed(s->bt2_ctx, seed);

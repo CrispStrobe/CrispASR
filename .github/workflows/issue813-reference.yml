@@ -4,13 +4,31 @@ on:
     branches:
       - codex/issue813-nemotron-aligner-groundwork
       - codex/issue813-nemotron-native-base
+      - codex/issue813-nemotron-native-tokenizer
+      - codex/issue813-nemotron-local-features
+      - codex/issue813-nemotron-local-heads
+      - codex/issue813-nemotron-original-pipeline
+      - codex/issue813-nemotron-hybrid-math
+      - codex/issue813-nemotron-hybrid-weights
+      - codex/issue813-nemotron-hybrid-pipeline
     paths:
       - '.github/workflows/issue813-reference.yml'
       - 'tools/ci-heavy/issue813_reference.py'
       - 'models/convert-nemotron-fa-reference-to-gguf.py'
       - 'src/nemotron_fa_*'
+      - 'src/CMakeLists.txt'
+      - 'tests/CMakeLists.txt'
       - 'tools/ci-heavy/issue813_native_probe.py'
       - 'tools/ci-heavy/issue813_acoustic_probe.py'
+      - 'tools/ci-heavy/issue813_tokenizer_probe.py'
+      - 'tools/ci-heavy/issue813_unicode_sweep.py'
+      - 'tools/ci-heavy/issue813_local_features_probe.py'
+      - 'tools/ci-heavy/issue813_local_heads_probe.py'
+      - 'tools/ci-heavy/issue813_original_pipeline_probe.py'
+      - 'tools/ci-heavy/issue813_hybrid_math_probe.py'
+      - 'tools/ci-heavy/issue813_dense_weights_probe.py'
+      - 'tools/ci-heavy/issue813_hybrid_pipeline_probe.py'
+      - 'models/convert-nemotron-fa-hybrid-reference-to-gguf.py'
       - 'tests/test-nemotron-fa-*'
       - 'tools/ci-heavy/issue813_japanese_fixture.py'
   workflow_dispatch:
@@ -97,6 +115,11 @@ jobs:
               receipt = json.load(f)
           print({k: v for k, v in receipt.items() if k != 'tensors'})
           PY
+      - name: Convert pinned Dense and adaptive Fusion diagnostic weights
+        if: github.event_name == 'push' || inputs.capture_original
+        run: |
+          python models/convert-nemotron-fa-hybrid-reference-to-gguf.py --model model \
+            --output /tmp/nemotron-fa-hybrid-reference.gguf --receipt reference/hybrid-converter.json
       - name: Capture Original CPU speech parity fixture
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         env:
@@ -134,26 +157,103 @@ jobs:
             --reference reference/japanese --frontend-probe /tmp/nemotron-fa-frontend \
             --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-native-probe.json
       - name: Build native GGUF acoustic base
+        id: build_native
         if: github.event_name == 'push' || inputs.capture_original
         run: |
           sudo apt-get update
-          sudo apt-get install -y libopenblas-dev ninja-build
+          sudo apt-get install -y libopenblas-dev ninja-build libsentencepiece-dev libicu-dev
           cmake -S . -B /tmp/nemotron-native-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=OFF -DGGML_OPENBLAS=ON -DCRISPASR_BUILD_TESTS=ON \
-            -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_OPUS=OFF
-          cmake --build /tmp/nemotron-native-build --target test-nemotron-fa-acoustic test-nemotron-fa-acoustic-reference -j 4
-          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-acoustic-controls$' --output-on-failure
+            -DCRISPASR_BUILD_SERVER=OFF -DCRISPASR_OPUS=OFF -DCRISPASR_NEMOTRON_FA_TOKENIZER=ON
+          cmake --build /tmp/nemotron-native-build --target test-nemotron-fa-acoustic test-nemotron-fa-acoustic-reference \
+            test-nemotron-fa-tokenizer test-nemotron-fa-unicode test-nemotron-fa-tokenizer-reference \
+            test-nemotron-fa-features test-nemotron-fa-features-reference \
+            test-nemotron-fa-heads test-nemotron-fa-heads-reference \
+            test-nemotron-fa-original test-nemotron-fa-original-reference \
+            test-nemotron-fa-hybrid test-nemotron-fa-hybrid-reference \
+            test-nemotron-fa-dense test-nemotron-fa-dense-reference \
+            test-nemotron-fa-hybrid-pipeline test-nemotron-fa-hybrid-pipeline-reference -j 4
+          ctest --test-dir /tmp/nemotron-native-build -R '^nemotron-fa-(acoustic|tokenizer|unicode|features|heads|original|hybrid|dense|hybrid-pipeline)-controls$' --output-on-failure
+      - name: Joined native Hybrid F32 CPU diagnostic from PCM and explicit units
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          hybrid_pipeline=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-hybrid-pipeline-reference -print -quit)
+          test -x "$hybrid_pipeline"
+          python tools/ci-heavy/issue813_hybrid_pipeline_probe.py --model model --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --hybrid-gguf /tmp/nemotron-fa-hybrid-reference.gguf \
+            --reference reference/original --probe "$hybrid_pipeline" --output reference/hybrid-pipeline-probe.json
+          python tools/ci-heavy/issue813_hybrid_pipeline_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --hybrid-gguf /tmp/nemotron-fa-hybrid-reference.gguf \
+            --reference reference/japanese --probe "$hybrid_pipeline" --output reference/japanese-hybrid-pipeline-probe.json
+      - name: Native real Dense and Fusion weights F32 CPU diagnostic
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          dense=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-dense-reference -print -quit)
+          test -x "$dense"
+          python tools/ci-heavy/issue813_dense_weights_probe.py --model model --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-hybrid-reference.gguf --reference reference/original --probe "$dense" \
+            --output reference/hybrid-dense-weights-probe.json
+          python tools/ci-heavy/issue813_dense_weights_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-hybrid-reference.gguf --reference reference/japanese --probe "$dense" \
+            --output reference/japanese-hybrid-dense-weights-probe.json
+      - name: Native V2 search and no-FB fusion math (synthetic Dense/MLP)
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          hybrid=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-hybrid-reference -print -quit)
+          test -x "$hybrid"
+          wheel=model/companion/dist/nemotron_fa_ultra-0.7.0-py3-none-any.whl
+          python tools/ci-heavy/issue813_hybrid_math_probe.py --wheel "$wheel" \
+            --reference reference/original --probe "$hybrid" --output reference/hybrid-math-probe.json
+          python tools/ci-heavy/issue813_hybrid_math_probe.py --wheel "$wheel" \
+            --reference reference/japanese --probe "$hybrid" --output reference/japanese-hybrid-math-probe.json
+      - name: Complete native Original alignment from matching PCM and text
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          original=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-original-reference -print -quit)
+          test -x "$original"
+          python tools/ci-heavy/issue813_original_pipeline_probe.py --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/original --probe "$original" \
+            --output reference/original-pipeline-probe.json
+          python tools/ci-heavy/issue813_original_pipeline_probe.py --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/japanese --probe "$original" \
+            --output reference/japanese-original-pipeline-probe.json
+      - name: Native local START/END feature parity on English and Japanese speech
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          features=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-features-reference -print -quit)
+          test -x "$features"
+          python tools/ci-heavy/issue813_local_features_probe.py --model model --audio samples/jfk.wav \
+            --reference reference/original --probe "$features" --output reference/local-features-probe.json
+          python tools/ci-heavy/issue813_local_features_probe.py --model model --audio /tmp/ja-fixture/audio.wav \
+            --reference reference/japanese --probe "$features" --output reference/japanese-local-features-probe.json
+      - name: Native Original local-head logits and interval parity on English and Japanese speech
+        if: always() && steps.build_native.outcome == 'success'
+        run: |
+          heads=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-heads-reference -print -quit)
+          test -x "$heads"
+          python tools/ci-heavy/issue813_local_heads_probe.py --audio samples/jfk.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/original --probe "$heads" \
+            --output reference/local-heads-probe.json
+          python tools/ci-heavy/issue813_local_heads_probe.py --audio /tmp/ja-fixture/audio.wav \
+            --gguf /tmp/nemotron-fa-reference.gguf --reference reference/japanese --probe "$heads" \
+            --output reference/japanese-local-heads-probe.json
       - name: Native acoustic base parity on English and Japanese speech
-        if: github.event_name == 'push' || inputs.capture_original
+        if: always() && steps.build_native.outcome == 'success'
         run: |
           probe=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-acoustic-reference -print -quit)
-          test -x "$probe"
+          tokenizer=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-tokenizer-reference -print -quit)
+          unicode=$(find /tmp/nemotron-native-build -type f -name test-nemotron-fa-unicode -print -quit)
+          test -x "$probe" && test -x "$tokenizer" && test -x "$unicode"
+          python tools/ci-heavy/issue813_unicode_sweep.py --probe "$unicode" --output reference/unicode-sweep.json
+          dpkg-query -W libsentencepiece-dev libicu-dev
+          python tools/ci-heavy/issue813_tokenizer_probe.py --model model --gguf /tmp/nemotron-fa-reference.gguf \
+            --tokenizer-probe "$tokenizer" --output reference/tokenizer-probe.json
           python tools/ci-heavy/issue813_acoustic_probe.py --gguf /tmp/nemotron-fa-reference.gguf \
             --audio samples/jfk.wav --reference reference/original --acoustic-probe "$probe" \
-            --coarse-probe /tmp/nemotron-fa-coarse --output reference/acoustic-probe.json
+            --coarse-probe /tmp/nemotron-fa-coarse --tokenizer-probe "$tokenizer" --output reference/acoustic-probe.json
           python tools/ci-heavy/issue813_acoustic_probe.py --gguf /tmp/nemotron-fa-reference.gguf \
             --audio /tmp/ja-fixture/audio.wav --reference reference/japanese --acoustic-probe "$probe" \
-            --coarse-probe /tmp/nemotron-fa-coarse --output reference/japanese-acoustic-probe.json
+            --coarse-probe /tmp/nemotron-fa-coarse --tokenizer-probe "$tokenizer" --output reference/japanese-acoustic-probe.json
       - name: Check native formatting and retain exact diff if needed
         if: always() && (github.event_name == 'push' || inputs.capture_original)
         run: |
