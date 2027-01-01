@@ -1,3 +1,11 @@
+### TinyASR full Zipformer encoder (2027-01-01)
+
+- Extend the proven layer graph to the six recorded English stacks. The
+  encoder probe checks all 15 layer outputs and final encoder output against
+  the frozen Rust trace, starting from the same encoder input.
+- Run the packed comparison first. The separate F32 encoder reference holds
+  the frontend fixed if the packed comparison exposes a precision difference.
+
 ### TinyASR first encoder layer (diagnostic source, 2027-01-01)
 
 - Added optional `--stages layer0` hooks to the upstream Zipformer and
