@@ -25,6 +25,7 @@
 // Adapted from examples/server/server.cpp for multi-backend support.
 
 #include "crispasr_backend.h"
+#include "core/tinyasr_sse.h"
 #include "core/asr_sensitivity.h"  // §W7 --sensitivity presets over the HTTP API
 #include "core/ggml_cpu_backend.h" // CPU-backend probe — refuse to start when no module loads (#405)
 #include "crispasr_diarize_cli.h"
@@ -2510,9 +2511,26 @@ int crispasr_run_server(whisper_params& params, const std::string& host, int por
                     std::lock_guard<std::mutex> lock(model_mutex);
                     warn_ignored_asr_context(backend.get(), rp);
                     std::string last_sent_text;
+                    const bool revises = std::string(backend->name()) == "tinyasr";
 
                     backend->transcribe_streaming(
                         pcmf32.data(), pcmf32.size(), 0, rp, [&](const std::string& partial, bool is_final) {
+                            if (revises) {
+                                const auto update = core_tinyasr::stream_update(last_sent_text, partial);
+                                if (update.changed) {
+                                    std::string message = "data: {\"text\": \"" + crispasr_json_escape(update.text) + "\"";
+                                    if (update.replace)
+                                        message += ", \"replace\": true";
+                                    message += "}\n\n";
+                                    sink.write(message.data(), message.size());
+                                    last_sent_text = partial;
+                                }
+                                if (is_final) {
+                                    const std::string done = "data: [DONE]\n\n";
+                                    sink.write(done.data(), done.size());
+                                }
+                                return;
+                            }
                             if (!partial.empty() || is_final) {
                                 std::string diff;
                                 if (partial.size() > last_sent_text.size() &&

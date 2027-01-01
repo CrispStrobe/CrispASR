@@ -19,12 +19,13 @@ def check(condition, message):
         raise ValueError(message)
 
 
-def request(base, wav, language):
+def request(base, wav, language, streaming=False):
     boundary = b'tinyasr-validation-boundary'
     body = (b'--'+boundary+b'\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
             b'Content-Type: audio/wav\r\n\r\n'+wav+b'\r\n--'+boundary+
             b'\r\nContent-Disposition: form-data; name="language"\r\n\r\n'+language.encode()+
-            b'\r\n--'+boundary+b'--\r\n')
+            b'\r\n--'+boundary+b'\r\nContent-Disposition: form-data; name="stream"\r\n\r\n'+
+            (b'true' if streaming else b'false')+b'\r\n--'+boundary+b'--\r\n')
     req = urllib.request.Request(base+'/v1/audio/transcriptions', data=body,
                                  headers={'Content-Type': 'multipart/form-data; boundary='+boundary.decode()})
     return urllib.request.urlopen(req, timeout=60)
@@ -75,6 +76,24 @@ def main():
                 time.sleep(0.5)
         with request(base, wave_path.read_bytes(), lang) as response:
             check(json.load(response)['text'].strip() == expected, 'HTTP changed the transcript')
+        chunks = 0
+        with request(base, wave_path.read_bytes(), lang, streaming=True) as response:
+            check(response.headers.get_content_type() == 'text/event-stream', 'HTTP did not stream')
+            complete = False
+            streamed = ''
+            for line in response:
+                if not line.startswith(b'data: '):
+                    continue
+                payload = line[6:].strip()
+                if payload == b'[DONE]':
+                    complete = True
+                    continue
+                check(not complete, 'HTTP sent text after completion')
+                event = json.loads(payload)
+                streamed = event['text'] if event.get('replace') else streamed+event['text']
+                chunks += 1
+            check(complete and chunks > 1, 'HTTP did not produce live updates')
+            check(streamed == live, f'HTTP streaming final text {streamed!r} differs from Session {live!r}')
         try:
             with request(base, wave_path.read_bytes(), 'invalid'):
                 raise ValueError('HTTP accepted unsupported language')
@@ -83,7 +102,7 @@ def main():
     finally:
         server.terminate()
         server.wait(timeout=10)
-    print(json.dumps(dict(cli=True, session=True, http=True, stream=live, partials=partials), ensure_ascii=False))
+    print(json.dumps(dict(cli=True, session=True, http=True, stream=live, partials=partials, http_stream_chunks=chunks), ensure_ascii=False))
 
 
 if __name__ == '__main__':

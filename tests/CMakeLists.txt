@@ -8784,3 +8784,10 @@ catch_discover_tests(test-sinusoidal-positions
     PROPERTIES LABELS "unit;fastpitch"
 )
 
+
+# TinyASR can revise or clear a live hypothesis. Keep the SSE delta
+# contract covered without a model or the external CPU provider.
+add_executable(test-tinyasr-sse test-tinyasr-sse.cpp)
+target_include_directories(test-tinyasr-sse PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME tinyasr-sse COMMAND test-tinyasr-sse)
+set_tests_properties(tinyasr-sse PROPERTIES LABELS "unit")
