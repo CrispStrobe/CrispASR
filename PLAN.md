@@ -256,6 +256,71 @@
   Hosted numerical and build/controls passed; only exact clang-format
   patch required. Original native pipeline integration and V2 hybrid remain
   separate. Tokenizer PR #822 merged 2026-12-31.
+- **NFA03 V2 search/fusion math claim (2026-12-31, Codex):** independently
+  port the pinned plain-text word-conditioned Dense interpolation,
+  boundary potential/START probability bonus, byte-trace CTC search with
+  exact tie order, and fb=False adaptive Fusion feature, mask, mean/median
+  and exact physical endpoint semantics. Use pinned hybrid.py numerical
+  equations on synthetic logits and captured Original CTC emissions; Dense
+  and Fusion weights/actual CUDA BF16 inference are separate gates.
+  Implemented the source-reviewed byte-trace dynamic program (entry bonus,
+  interior blank penalty, stay/step/skip ties), Dense interpolation and
+  START bonus, no-FB normalized logits/moments/15-channel features, adaptive
+  mean/median masked expectations/fallback and exact END bound clamp.
+  Unit controls and ASan/UBSan pass. Pinned wheel verified; extracted
+  source functions against both captured Original CTC/head logits with
+  seeded synthetic Dense and adaptive coefficients: 44/44 arrays pass,
+  boundary score max abs 5.96e-8, exact both token paths and normalized
+  masks, maximum fusion time error 0.001954 ms. NumPy-only independent
+  Fusion formula, not counterpart CUDA or real model weights.
+  [English](docs/validation/issue813-hybrid-math-jfk-numpy.json),
+  [Japanese](docs/validation/issue813-hybrid-math-japanese-numpy.json).
+  Hosted pinned Fusion.forward CPU synthetic-coefficient gate passed all
+  44/44 arrays in run 52944741671, with max timing difference 0.002930 ms.
+- **NFA03 V2 Dense/Fusion weight follow-up claim (2026-12-31, Codex):**
+  convert only the verified pinned Dense/Fusion .pt checkpoints with
+  weights_only=True, strictly validate shapes/config/hash and roundtrip
+  to a separate lossless F32 GGUF. Port word-conditioned Dense input
+  preparation, subpixel/dilated masked network and adaptive Fusion MLP
+  using shared CPU GGML matrices. Qualify against pinned real-weight
+  PyTorch F32 CPU diagnostic (round input storage per source; no CUDA
+  autocast), not full V2 CUDA BF16 or end-to-end accuracy.
+  Implemented 32-tensor strict conversion/roundtrip and GGML provider,
+  native Dense input rounding/padding/word pools, subpixel and four masked
+  dilated convolution blocks, global/conditional scores and real adaptive
+  15-to-32-to-4 Fusion. Local strict C++ controls and ASan/UBSan pass;
+  Python scripts syntax-checked. Hosted gates compare real pinned weights
+  on both speech fixtures, independently check source and shared-timeline
+  preparation, F32 Dense outputs, Fusion features/coefficients/distributions
+  and timings. Hosted strict conversion and real GGML neural parity passed
+  42/42 arrays across both fixtures; Dense global max abs 6.676e-6,
+  conditioned max 5.723e-6, adaptive coefficients max 9.537e-7, probabilities
+  max 1.789e-7. Source and shared-timeline mel/hidden/context/mask all exact.
+  Diagnostics use captured Original hidden/path/local logits, not V2 BF16.
+- **NFA03 V2 orchestration follow-up claim (2026-12-31, Codex):**
+  join the native coarse path, Original-path Dense, START bonus/search,
+  re-pool after a changed path, adaptive START, physical repair, END
+  features/Fusion and exact endpoint clamp. Keep the CPU F32 path explicitly
+  diagnostic, with BF16 hidden storage, no public dispatch or full V2 CUDA
+  claim. Add model-free transactional/chunking/changed-path controls.
+  Implemented generic and two-GGUF native F32 diagnostic pipelines, with
+  full-vocabulary initial CTC, lossless subset extraction for search,
+  one Dense pass on initial word pools and START re-pooling on changed
+  paths. Strict native controls and ASan/UBSan pass, including forced
+  changed path, single/multi-batch agreement, bounded intervals and
+  transactional rejection. Hosted both-fixture probe starts from PCM and
+  explicit units; compares pinned Python F32 diagnostic (Original CPU
+  acoustic capture, actual weights and source V2 functions, no autocast),
+  exact initial/selected paths and physical/timing checks. Actual run
+  52944741671 passed 8/8 exact checks per fixture, all 36 physical word
+  intervals; maximum final endpoint error 4.39454 microseconds English,
+  4.88282 microseconds Japanese, MAE 1.05482/1.02858 microseconds. All
+  functional steps passed; only clang-format failed. Recovered exact
+  15-file formatter patch from the job log and verified output blob IDs.
+  [Log-derived receipt](docs/validation/issue813-hybrid-hosted-f32.json)
+  records measured arrays, exact checks and artifact metadata; artifact
+  ZIP download not available this turn. Confirmation run 53027731365 passed;
+  combined-tree reference rerun pending.
 - [ ] **NFA03 — Native refinement.** Port Start and End head features and
   repair, then dense boundary, boundary-aware search and adaptive fusion;
   retain independent component fixtures and compare full V2 on CUDA BF16
@@ -289,7 +354,12 @@
   [Japanese](docs/validation/issue813-original-pipeline-japanese.json)
   receipts from SHA-256 verified artifact 18320418366. The only job failure
   was five-file clang-format; applied its exact patch and blob-verified.
-  Confirmation run pending. No CUDA BF16, V2, or public dispatch claim.
+  Original confirmation run 52944545259 passed; PR #827 broad CI passed all
+  13 jobs after the iOS rerun and merged as ab0edee9b1abc2c6cef51340b55249efb2f39600.
+  START/END PR #825 merged as de1803fb797187e653b51743f26acaa6fd54921d.
+  Hybrid exact-head reference confirmation 53027731365 passed. Reconciled
+  current main without discarding its unrelated changes; final combined-tree
+  qualification pending. No CUDA BF16, V2, or public dispatch claim.
 - [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
   shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
   preserve Qwen and existing CTC dispatch, measure Japanese/English and
