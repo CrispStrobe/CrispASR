@@ -1,16 +1,14 @@
-### Windows development artifact portability (#767, draft PR #814, 2026-12-29)
+### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
-- Traced and verified artifact 17970780710 at bf925994; its CPU DLL has an
-  AVX-512 baseline. The development workflow escaped the release-only guard.
-- Prepared fixed-AVX2 configuration, cache/PE checks, and targeted regressions;
-  retained generic, explicit AVX-512 and runtime-dispatched optimized paths.
-- Local checks and the single CUDA 12.4 Windows smoke job pass (run 52462768652,
-  first attempt). Downloaded CPU DLL independently verifies the AVX2 baseline;
-  all six guarded VNNI variants remain built. No additional hosted jobs ran.
-- Full package rebuild and non-AVX-512 Windows execution remain pending.
-- [Evidence and English reply draft](docs/validation/windows-cuda-cpu-portability-20261229.md).
-  Branch pushed and draft PR opened with authorization. Temporary verification
-  trigger removed; issue response remains unposted. No merge or release made.
+- Verified that artifact 17970780710 at `bf925994` shipped an AVX-512 CPU DLL.
+  The development workflow had no explicit CPU floor.
+- #814 merged as `193b30b1f` with fixed AVX2 packaging and cache/PE checks.
+  The [exact-head CUDA 12.4 Windows smoke](https://github.com/CrispStrobe/CrispASR/actions/runs/53179710089/job/164680393203)
+  compiled the CPU DLL and two CUDA kernels and passed the CPU baseline check.
+- The [CUDA 12.4 package verification](https://github.com/CrispStrobe/CrispASR/actions/runs/53189530258)
+  is running against `73abb1986`. It builds the existing development recipe
+  and checks the unpacked CLI, CPU backend and runner ISA.
+- [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
 ### TinyASR subtitle export checks (#837, 2027-01-01)
 
@@ -621,10 +619,10 @@
   mock providers with optional build ON/OFF, including cache mode/companion
   changes, offset, nonfinite audio and unsupported builds. Updated actual
   probe compiles with strict warnings; Python scripts/YAML and synthetic
-  receipt/negative CLI contract passed. Real hosted enabled build, both
-  independent F32 expected-interval fixture gates and broad CI pending.
+  receipt/negative CLI contract passed. Merged as `177926d67` through #839
+  with the Python wrapper, exact-head Original/Hybrid reference checks and
+  all 13 platform checks across the original and replacement Apple jobs.
   [Integration notes](docs/validation/issue813-nemotron-hybrid-dispatch.md).
-  No language-wrapper method, deployment, CUDA BF16 or quantization claim.
 - **NFA04 encoder-only quantization candidate claim (2027-01-01, Codex):**
   implement auditable Q8_0 and Q4_K candidates for exactly the 128 encoder
   attention/FFN matrices; retain frontend, pre-encode projection, adapter/CTC,
@@ -637,28 +635,27 @@
   Implementation includes a native quantizer recipe, strict internal acoustic
   candidate opt-in, exact protected-byte audit and predeclared two-fixture
   gates (Q8_0 MAE/max 10/40 ms; Q4_K 20/80 ms versus F32). Public F32 dispatch
-  remains unchanged. [Candidate design and gates](docs/validation/issue813-nemotron-encoder-quantization.md).
-- [ ] **NFA04 — Integrate and qualify.** Route by architecture in the
-  shared aligner, exercise CLI and C ABI/bindings with identical fixtures,
-  preserve Qwen and existing CTC dispatch, measure Japanese/English and
-  target devices, then evaluate Q8_0/Q4_K and license/notices before
-  registry publication. No claim of shipped model or speed/quality gain
-  without exact-source end-to-end results.
+  remains unchanged. Merged as `73abb1986` through #841 after both candidates
+  passed the exact-head English/Japanese CPU reference and all 13 platform
+  checks across the original and replacement Apple jobs.
+  [Candidate design and gates](docs/validation/issue813-nemotron-encoder-quantization.md).
+- [ ] **NFA04 — Deployment qualification.** The opt-in CPU CLI, C ABI and
+  Python dispatch have passed the pinned English/Japanese fixtures. Keep
+  the encoder quantizations diagnostic until target-device and reporter
+  corpus validation, plus release packaging and license review.
 
-### Qwen3 isolated timestamp ties — #816 (local review ready, 2026-12-29)
+### Qwen3 isolated timestamp ties — #816 (on main, 2027-01-01)
 
-- Fixed isolated single zero spans in the shared Qwen wrapper; preserved
-  touching-tie coalescing, long-collapse rejection and transactional fallback.
-- Reproduced v0.8.61 exit 31 at 1611 cs; patched native alignment covers all
-  74 input units in 72 spans, preserving all 71 measured positive spans.
-- 15/15 UBSan alignment/output tests and 15/15 adjacent tests pass.
-  [Evidence and qualification limits](docs/validation/issue816-qwen-ties.md).
-- Maintainer authorized push and merge on 2026-12-29; issue reply remains
-  unposted. Hosted CI unchanged.
+- Fixed isolated single zero spans in `66a7e093a`; preserved touching-tie
+  coalescing, long-collapse rejection and transactional fallback.
+- Reproduced v0.8.61 exit 31 at 1611 cs. Patched native alignment covers all
+  74 input units in 72 spans and preserves all 71 measured positive spans.
+- The 15 UBSan alignment/output checks pass at `73abb1986`. The published
+  v0.8.61 predates the fix. [Evidence and qualification limits](docs/validation/issue816-qwen-ties.md).
 
 ### Arabic reading integration and Crisp Tashkeel training (2026-12-28)
 
-- [Duplicate fatḥatan trial](docs/validation/arabic-prose-trial.md#duplicate-fathatan-training-trial) cut duplicate endings from 26 to 2 and recovered 13 exact classical words relative to the balanced control. The pilot still led on classical exact words.
+- [Duplicate fatḥatan trial](docs/validation/arabic-prose-trial.md#duplicate-fatḥatan-training-trial) cut duplicate endings from 26 to 2 and recovered 13 exact classical words relative to the balanced control. The pilot still led on classical exact words.
 - [Classical word review](docs/validation/arabic-prose-trial.md#review-of-added-internal-marks) found 14 equivalent vocalizations of وَلَا and five duplicate tanwīn errors in 24 sampled losses. Track duplicate tanwīn separately from edition agreement in the next fit.
 - [Kaggle CPU follow-up](docs/validation/bayan-arabic-frontend-20261228.md#additional-nahw-prompts)
   found two exact word corrections and nine regressions across 123

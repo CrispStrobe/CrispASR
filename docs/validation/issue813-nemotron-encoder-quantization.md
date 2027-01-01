@@ -67,7 +67,8 @@ checks.
 ## Colab CPU result
 
 The [numeric receipt](issue813-encoder-quantization-colab.json) records 47/47
-passing stages at the exact #841 head. Both recipes quantized exactly 128
+passing stages at `7f9ff142eb3dda9770b8e273a8768e5f309152a8`, before the
+final formatter repair in #841. Both recipes quantized exactly 128
 matrices and preserved the dtype and payload bytes of all 454 protected
 tensors. The only serialized rank changes were `frontend.fb`
 `[257,128,1] → [257,128]` and `end.score.3.weight` `[128,1] → [128]`.
@@ -97,6 +98,19 @@ Both Original and Hybrid F32 CLI/C ABI checks passed in the #841 build on
 both fixtures. The build includes the exact #839 binding source at
 `a8301a7f1de095a5bdb304172f494926835c8750`. The Python wrapper mock passed
 and all 323 public header exports resolved in the compiled library.
-The numerical evidence covers the pinned CPU fixtures and the #841
-executable. Standalone #839 binaries, required GitHub checks, GPU execution,
-and release qualification have separate gates.
+The numerical evidence covers the pinned CPU fixtures and native executable.
+
+## Final hosted result
+
+The [exact-head hosted reference](https://github.com/CrispStrobe/CrispASR/actions/runs/53179709876/job/164680393057)
+passed at `c274f30477207e522b00929faef0e1485a82855b`. Each candidate changed
+128 encoder matrices and preserved all 454 protected payloads. Maximum interval
+drift from native F32 on English and Japanese was 1.964 and 0.623 ms for Q8_0,
+and 26.466 and 1.796 ms for Q4_K.
+
+Twelve [platform jobs](https://github.com/CrispStrobe/CrispASR/actions/runs/53179709848/attempts/2)
+passed. The [replacement macOS ARM64 Metal build and backend smoke](https://github.com/CrispStrobe/CrispASR/actions/runs/53185777913/job/164699577556)
+passed with the same source and commands after GitHub cancelled the queued job
+before runner assignment. [PR #841](https://github.com/CrispStrobe/CrispASR/pull/841)
+merged as `73abb19868172d0134ad4f5ab604d31fcc2384b1`. The quantized candidates
+remain CPU diagnostics. GPU inference and release deployment are unverified.
