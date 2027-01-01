@@ -12,10 +12,21 @@ fn capture(name: &str, x: &[f32], rows: usize) {
     out.flush().unwrap();
 }
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_LAYER: AtomicUsize = AtomicUsize::new(0);
+
+// A single process handles one utterance. Both encoders call capture_layer
+// synchronously after each layer and before starting the next one.
+#[allow(dead_code)]
+fn first(stage: &str, x: &[f32], rows: usize) {
+    if NEXT_LAYER.load(Ordering::Relaxed) == 0 {
+        capture(&format!("l0_{stage}"), x, rows);
+    }
+}
+
 fn capture_layer(x: &[f32], rows: usize) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let index = NEXT.fetch_add(1, Ordering::Relaxed);
+    let index = NEXT_LAYER.fetch_add(1, Ordering::Relaxed);
     capture(&format!("encoder_layer_{index}"), x, rows);
 }
 
@@ -35,6 +46,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .encode_audio(&audio, lang)
         .ok_or("segment shorter than 16 frames")?;
     capture("encoder_output", &encoded, frames);
+    if args.get(3).map(String::as_str) == Some("--encoder-only") {
+        return Ok(());
+    }
     let tokens = m.search(&encoded, frames, lang, DEFAULT_BEAM, false, None);
     let words = text::words(&m.pieces, &tokens, 0.0);
     let transcript = words.into_iter().map(|w| w.w).collect::<Vec<_>>().join(" ");

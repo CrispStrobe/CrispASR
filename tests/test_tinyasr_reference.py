@@ -99,6 +99,63 @@ class Trace(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "encoder_layer_0"):
                 REFERENCE["read_trace"](work, audio, {"encoder_layers"})
 
+    def test_first_layer_attention_layout(self):
+        # Both routes must yield head, query, key; the two flattened inputs
+        # arrive in different forms. Keep entries distinct to catch transposes.
+        scores = np.arange(18, dtype="<f4").reshape(2, 3, 3)
+        pos = np.arange(20, dtype="<f4").reshape(5, 4)
+        for zap in (False, True):
+            with self.subTest(zap=zap), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+
+                def capture(name, array):
+                    (work / f"{name}.bin").write_bytes(struct.pack("<Q", len(array)) + array.tobytes())
+
+                (work / "transcript.txt").write_text("ok", encoding="utf-8")
+                for name in ["encoder_input", "l0_input", "l0_qkp", "l0_pe", "l0_ff1", "l0_sa1",
+                             "encoder_layer_0", "encoder_layer_1"]:
+                    capture(name, np.ones((3, 4), dtype="<f4"))
+                capture("language_id", np.zeros(1, dtype="<f4"))
+                if zap:
+                    capture("l0_pos_t", pos.T)
+                    capture("l0_head_1", scores[1])
+                    capture("l0_head_0", scores[0])
+                else:
+                    capture("l0_pos", pos)
+                    capture("l0_attention", scores)
+                data = REFERENCE["read_trace"](work, np.zeros(80), {"layer0"})
+                np.testing.assert_array_equal(data["l0_attention"], scores)
+                np.testing.assert_array_equal(data["l0_pos"], pos)
+                self.assertIn("encoder_layer_0", data)
+                self.assertNotIn("encoder_layer_1", data)
+                self.assertNotIn("l0_head_1", data)
+                self.assertNotIn("l0_pos_t", data)
+                self.assertNotIn("layer0", REFERENCE["DEFAULT_STAGES"])
+
+    def test_encoder_precision_scope(self):
+        expand = REFERENCE["_expanded_prefixes"]
+        self.assertEqual(expand("packed", "packed", "packed"), [])
+        self.assertEqual(expand("packed", "f32", "packed"), ["encoder.encoders.0.layers.0."])
+        self.assertEqual(expand("f32", "packed", "packed"), ["encoder_embed."])
+        prefixes = tuple(expand("packed", "packed", "f32"))
+        for name in ("encoder.encoders.0.layers.0.norm.bias", "encoder.encoders.5.encoder.layers.1.norm.bias",
+                     "encoder.downsample_output.bias"):
+            self.assertTrue(name.startswith(prefixes))
+        for name in ("encoder_embed.out.weight", "lang_embed.weight", "decoder.embed.weight", "joiner.enc.weight"):
+            self.assertFalse(name.startswith(prefixes))
+        for options in (("packed", "packed", "f16"), ("f32", "packed", "f32"), ("packed", "f32", "f32")):
+            with self.assertRaisesRegex(ValueError, "ENCODER"):
+                expand(*options)
+
+    def test_encoder_only_without_transcript(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name in ("encoder_input", "encoder_layer_0", "encoder_layer_1", "encoder_output"):
+                (work / f"{name}.bin").write_bytes(struct.pack("<Qff", 1, 0.125, -0.5))
+            result = REFERENCE["read_trace"](work, np.zeros(80),
+                                             {"encoder_input", "encoder_layers", "encoder_output"})
+            self.assertEqual(list(result), ["encoder_input", "encoder_layer_0", "encoder_layer_1", "encoder_output"])
+
     def test_unpinned_source_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

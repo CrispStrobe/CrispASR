@@ -12,6 +12,28 @@
   Branch pushed and draft PR opened with authorization. Temporary verification
   trigger removed; issue response remains unposted. No merge or release made.
 
+### TinyASR full Zipformer encoder (2027-01-01)
+
+- Extend the proven layer graph to the six recorded English stacks. The
+  encoder probe checks all 15 layer outputs and final encoder output against
+  the frozen Rust trace, starting from the same encoder input.
+- Kaggle CPU version 4 passed all 16 comparisons above 0.999 minimum cosine.
+  Final encoder output was 0.99979562. The next native dependency is the
+  pack's predictor and decoder. [Evidence](tools/tinyasr-ggml/cpu-encoder-20270101.json)
+
+### TinyASR first encoder layer (diagnostic source, 2027-01-01)
+
+- Added optional `--stages layer0` hooks to the upstream Zipformer and
+  Zapformer traces. A separate layer-zero precision switch holds frontend
+  precision fixed. Source type checks and five model-free tests pass.
+  Kaggle CPU version 2 captured both precision arms. Version 3 passed all
+  30 native first-layer comparisons with minimum cosine above 0.999.
+  [Per-stage evidence](tools/tinyasr-ggml/cpu-zipformer-20270101.json)
+- Continue with the remaining encoder stacks, the Zapformer layer graph
+  and decoding. The first layer consumes the frozen reference activation.
+  The [Korean reference audit](docs/validation/tinyasr-zapformer-layer0.md)
+  verifies the relative lag direction and content scaling before graph porting.
+
 ### VAD failure propagation — #815 (implementation verified, 2026-12-29)
 
 - Propagate load/execution failures across all shared VAD backends, Session calls
