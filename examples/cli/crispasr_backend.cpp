@@ -818,6 +818,8 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
     auto sep = fname.find_last_of("/\\");
     if (sep != std::string::npos)
         fname = fname.substr(sep + 1);
+    if (fname == "tinyasr" || fname == "tinyasr-en-ru-uk" || fname == "tinyasr-ko")
+        return "tinyasr";
     auto contains_ci = [&](const char* needle) {
         std::string lo;
         lo.reserve(fname.size());

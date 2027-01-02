@@ -760,6 +760,14 @@ constexpr Entry k_registry[] = {
      "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/moonshine-tiny-q8_0.gguf", "~33 MB",
      "tokenizer.bin", "https://huggingface.co/cstr/moonshine-tiny-GGUF/resolve/main/tokenizer.bin",
      "~2 MB"},
+    // Original TinyASR pack and Silero VAD, bundled for the external provider.
+    // The F32 tensor exports are diagnostic and have no auto-download profile.
+    {"tinyasr", "tinyasr-en-ru-uk-provider.gguf",
+     "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-en-ru-uk-provider.gguf",
+     "~40 MB", nullptr, nullptr, nullptr, "Apache-2.0", ""},
+    {"tinyasr-ko", "tinyasr-ko-provider.gguf",
+     "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-ko-provider.gguf",
+     "~44 MB", nullptr, nullptr, nullptr, "Apache-2.0", ""},
     // moonshine-de: fidoriel/moonshine-base-de fine-tune (61.5M, 6.9% WER
     // on CV22-de). Best quality German moonshine. CC-BY-NC-SA-4.0.
     {"moonshine-de", "moonshine-base-de-fidoriel-q8_0.gguf",
@@ -2294,6 +2302,8 @@ const Entry* find_by_backend(const std::string& backend) {
         return find_by_backend("haas");
     if (backend == "gigaam-mlv2")
         return find_by_backend("gigaam-multilingual-v2");
+    if (backend == "tinyasr-en-ru-uk")
+        return find_by_backend("tinyasr");
     // Fallback: the CLI passes the raw `--backend` alias (e.g. the short
     // `cosyvoice3` / `voxcpm2`) while the registry keys the canonical
     // `cosyvoice3-tts` / `voxcpm2-tts`. When the exact alias has no entry,

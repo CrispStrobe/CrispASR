@@ -1,5 +1,9 @@
 #include "tinyasr_runtime.h"
 #include "core/crispasr_env.h"
+#ifndef CRISPASR_TINYASR_TZF_ONLY
+#include "core/gguf_file.h"
+#include "gguf.h"
+#endif
 #include "../examples/json.hpp"
 
 #include <algorithm>
@@ -52,6 +56,7 @@ struct Runtime {
     }
 
     uint32_t (*version)() = nullptr;
+    tinyasr_models* (*load_bytes)(const uint8_t*, size_t, const uint8_t*, size_t, char*, size_t) = nullptr;
     tinyasr_models* (*load_file)(const char*, const char*, char*, size_t) = nullptr;
     int (*set_para_file)(tinyasr_models*, const char*, char*, size_t) = nullptr;
     void (*free)(tinyasr_models*) = nullptr;
@@ -103,6 +108,7 @@ struct Runtime {
             error = "TinyASR C API version 10 is required";
             return false;
         }
+        load_bytes = reinterpret_cast<decltype(load_bytes)>(symbol("tinyasr_load"));
         LOAD(load_file)
         LOAD(set_para_file)
         LOAD(free)
@@ -126,6 +132,68 @@ struct Runtime {
 };
 
 using Json = nlohmann::json;
+
+#ifndef CRISPASR_TINYASR_TZF_ONLY
+struct BundleBytes {
+    const uint8_t* data = nullptr;
+    size_t size = 0;
+};
+
+BundleBytes bundle_bytes(const gguf_context* gguf, const core_gguf::detail::MappedFile& file, const char* name) {
+    const auto tensor = gguf_find_tensor(gguf, name);
+    if (tensor < 0 || gguf_get_tensor_type(gguf, tensor) != GGML_TYPE_I8)
+        return {};
+    const size_t base = gguf_get_data_offset(gguf);
+    const size_t offset = gguf_get_tensor_offset(gguf, tensor);
+    const size_t size = gguf_get_tensor_size(gguf, tensor);
+    if (base > file.size || offset > file.size - base || size == 0 || size > file.size - base - offset)
+        return {};
+    return {static_cast<const uint8_t*>(file.base) + base + offset, size};
+}
+
+tinyasr_models* load_bundle(const Runtime& runtime, const char* path, const char* vad_path, char* detail,
+                            size_t detail_size, std::string& error) {
+    const auto close_file = [](FILE* file) { fclose(file); };
+    std::unique_ptr<FILE, decltype(close_file)> stream(core_gguf::detail::open_read(path), close_file);
+    std::unique_ptr<gguf_context, decltype(&gguf_free)> gguf(
+        stream ? gguf_init_from_file_ptr(stream.get(), {true, nullptr}) : nullptr, gguf_free);
+    const auto arch = gguf ? gguf_find_key(gguf.get(), "general.architecture") : -1;
+    const auto version = gguf ? gguf_find_key(gguf.get(), "tinyasr.provider_bundle_version") : -1;
+    if (arch < 0 || gguf_get_kv_type(gguf.get(), arch) != GGUF_TYPE_STRING ||
+        std::strcmp(gguf_get_val_str(gguf.get(), arch), "tinyasr") != 0 || version < 0 ||
+        gguf_get_kv_type(gguf.get(), version) != GGUF_TYPE_UINT32 || gguf_get_val_u32(gguf.get(), version) != 1 ||
+        gguf_get_n_tensors(gguf.get()) != 2) {
+        error = "expected a TinyASR provider-bundle GGUF; diagnostic weights require the native graph probe";
+        return nullptr;
+    }
+    if (!runtime.load_bytes) {
+        error = "TinyASR runtime is missing tinyasr_load for GGUF provider bundles";
+        return nullptr;
+    }
+    const core_gguf::detail::MappedFile file(path);
+    if (!file.ok) {
+        error = "could not map TinyASR GGUF provider bundle";
+        return nullptr;
+    }
+    const auto recognizer = bundle_bytes(gguf.get(), file, "tinyasr.recognizer");
+    const auto embedded_vad = bundle_bytes(gguf.get(), file, "tinyasr.vad");
+    if (!recognizer.data || !embedded_vad.data) {
+        error = "TinyASR GGUF bundle has invalid recognizer or VAD bytes";
+        return nullptr;
+    }
+    if (vad_path && *vad_path) {
+        const core_gguf::detail::MappedFile vad(vad_path);
+        if (!vad.ok || !vad.size) {
+            error = "could not map the TinyASR VAD override";
+            return nullptr;
+        }
+        return runtime.load_bytes(recognizer.data, recognizer.size, static_cast<const uint8_t*>(vad.base), vad.size,
+                                  detail, detail_size);
+    }
+    return runtime.load_bytes(recognizer.data, recognizer.size, embedded_vad.data, embedded_vad.size, detail,
+                              detail_size);
+}
+#endif
 
 std::string utf8_bytes(const std::filesystem::path& path) {
     const auto text = path.u8string();
@@ -200,6 +268,7 @@ bool Model::matches(const char* path) {
 }
 
 std::shared_ptr<Model> Model::load(const char* path, int threads, std::string& error) {
+    error.clear();
     if (!path || !*path) {
         error = "missing TinyASR pack path";
         return {};
@@ -215,9 +284,19 @@ std::shared_ptr<Model> Model::load(const char* path, int threads, std::string& e
     const char* vad = crispasr_env::get("CRISPASR_TINYASR_VAD");
     const auto companion = utf8_bytes(pack.parent_path() / "silero_vad.onnx");
     char detail[512] = {};
-    state->models = state->runtime.load_file(path, vad && *vad ? vad : companion.c_str(), detail, sizeof(detail));
+#ifndef CRISPASR_TINYASR_TZF_ONLY
+    std::ifstream input(pack, std::ios::binary);
+    char magic[4] = {};
+    const bool is_gguf = input.read(magic, sizeof(magic)) && std::memcmp(magic, "GGUF", sizeof(magic)) == 0;
+    input.close();
+    if (is_gguf)
+        state->models = load_bundle(state->runtime, path, vad, detail, sizeof(detail), error);
+    else
+#endif
+        state->models = state->runtime.load_file(path, vad && *vad ? vad : companion.c_str(), detail, sizeof(detail));
     if (!state->models) {
-        error = *detail ? detail : "could not load the TinyASR pack or Silero VAD";
+        if (error.empty())
+            error = *detail ? detail : "could not load the TinyASR pack or Silero VAD";
         return {};
     }
     state->runtime.set_threads(state->models, static_cast<uint32_t>(std::max(1, threads)));

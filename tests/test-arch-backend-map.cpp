@@ -75,6 +75,7 @@ static const std::vector<std::pair<std::string, std::string>>& converter_archs()
         {"jais_asr", "jais-asr"},
         {"moss_transcribe_diarize", "moss-diarize"},
         {"dots_scribe", "dots-scribe"},
+        {"tinyasr", "tinyasr"},
         {"funasr", "funasr"},
         {"paraformer", "paraformer"},
         {"sensevoice", "sensevoice"},

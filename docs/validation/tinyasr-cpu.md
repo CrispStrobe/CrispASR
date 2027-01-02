@@ -2,7 +2,11 @@
 
 CrispASR loads Telegram TinyASR's upstream C API version 10 at runtime. It reads the published uncompressed TZF packs through the same provider for both Zipformer and Zapformer. It uses TinyASR's recorded-audio decoder, live session decoder, Silero VAD and optional paragraph model. The adapter exposes the original word timings in CrispASR's centisecond units. Use a single pack language code for each recognition. A single-language pack can resolve `auto` to its language. A multilingual pack needs an explicit code.
 
-This integration uses the upstream INT4 CPU runtime. Independent GGUF conversion and device kernels, TinyLID selection, translation and a separate end-of-turn API are outside the current adapter. Host builds and users supply the runtime library and model assets. [Upstream source and API](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) · [Telegram model packs and credits](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
+This integration uses the upstream INT4 CPU runtime. Registry GGUFs package
+the original recognizer and Silero VAD for that provider. The F32 tensor
+exports from the same packs are for the isolated ggml graph probes. TinyLID
+selection, translation and a separate end-of-turn API are outside the
+adapter. [Upstream source and API](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) · [Telegram model packs and credits](https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239)
 
 ## Build the provider and run a pack
 
@@ -13,6 +17,19 @@ cargo rustc --release --offline --lib --features c-api --crate-type cdylib
 ```
 
 Set `CRISPASR_TINYASR_LIBRARY` to the absolute path of the resulting shared library. Depending on the target, the library is named `libtinyasr.so`, `libtinyasr.dylib` or `tinyasr.dll`. The output directory is `target/release` on native builds.
+
+```sh
+crispasr --backend tinyasr -m auto --auto-download -l en -f speech.wav -ojf
+crispasr -m tinyasr-ko --auto-download -l ko -f korean.wav -ojf
+```
+
+`tinyasr-en-ru-uk` is an explicit alias for the default pack. Python
+`Session` can auto-detect a provider bundle through `general.architecture`.
+The registry bundles have fixed precision. Use the same provider shared
+library with either GGUF or TZF. The [model card](https://huggingface.co/cstr/TinyASR-GGUF)
+lists the hashes and scope of each export.
+
+To load an upstream TZF directly:
 
 ```sh
 hf download TelegramMessenger/TinyASR --revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239 \

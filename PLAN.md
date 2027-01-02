@@ -10,6 +10,13 @@
   or runtime result.
 - [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
+### TinyASR GGUF publication and registry (2027-01-02)
+
+- Publish English and Korean provider bundles after checking exact payload
+  bytes and both public model entry points. Publish the native tensor exports
+  for per-stage validation and document the distinct downloadable artifacts.
+- Audit registry omissions against published, runtime-compatible files.
+
 ### TinyASR English live provider trace (#837, 2027-01-02)
 
 - Kaggle CPU captured both English paths with identical PCM and settings.

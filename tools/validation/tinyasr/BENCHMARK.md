@@ -31,7 +31,7 @@ export RUSTFLAGS='-Clinker=cc -Clink-self-contained=no -Clink-arg=-fuse-ld=bfd -
 rustc --edition=2024 --crate-name=tinyasr --crate-type=cdylib \
     '--cfg=feature="std"' '--cfg=feature="c-api"' -Copt-level=2 $RUSTFLAGS \
     "$TINYASR_SOURCE/src/lib.rs" -o "$d/libtinyasr.so"
-g++ -std=c++17 -O3 -DNDEBUG -I"$TINYASR_SOURCE/include" \
+g++ -std=c++17 -O3 -DNDEBUG -DCRISPASR_TINYASR_TZF_ONLY -I"$TINYASR_SOURCE/include" \
     -Iinclude -Isrc -Iexamples -Iggml/include src/tinyasr_runtime.cpp \
     tools/validation/tinyasr/bench.cpp "$d/libtinyasr.so" -ldl -o "$d/file-bench"
 python3 tests/test_tinyasr_bench.py -v

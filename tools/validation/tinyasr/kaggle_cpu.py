@@ -117,7 +117,8 @@ def main():
             '-Ccodegen-units=2', '-Clinker=cc', '-Clink-self-contained=no', '-Clink-arg=-fuse-ld=bfd', work/'upstream/src/lib.rs', '-o', library)
     executable = work/'probe'
     if PRIOR_ADAPTER is None:
-        command('g++', '-std=c++17', '-O1', '-Iinclude', '-Isrc', '-Iexamples', '-Iggml/include',
+        command('g++', '-std=c++17', '-O1', '-DCRISPASR_TINYASR_TZF_ONLY',
+            '-Iinclude', '-Isrc', '-Iexamples', '-Iggml/include',
             'src/tinyasr_runtime.cpp', 'tools/validation/tinyasr/probe.cpp', '-ldl', '-o', executable,
             cwd=work/'crispasr')
 
