@@ -6,6 +6,8 @@
 
 ### Ancient Greek speech (grc-clean-voice)
 
+- Active 2027-01-02, `integration/greek-mms-jan2`. Build a blinded local listening packet in `examples/grc-voice/`, with profile-specific references and pre-clamp measurements. No changes to the production voice.
+
 - [Independent Whisper readback](examples/grc-voice/quality.md) failed on both Ancient Greek synthesis paths. Modern Greek controls also exceeded 10% word error for human audio. Compare pre-clamp gain and seek blinded review from a Greek reader before promotion.
 
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)

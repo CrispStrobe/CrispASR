@@ -122,6 +122,7 @@ int main(int argc, char **argv) {
             dump(opt.dump + ".dur", result.duration);
             dump(opt.dump + ".mel", result.mel);
             dump(opt.dump + ".ctrl", result.controls);
+            dump(opt.dump + ".raw", result.samples);
         }
         wav(opt.output, result.samples);
         return 0;

@@ -8,7 +8,6 @@ import sys
 import numpy as np
 from scipy.signal import resample_poly
 import soundfile as sf
-from faster_whisper import WhisperModel
 from sanotts import nano as front, nano_dsp as dsp
 
 from encode import encode
@@ -41,13 +40,16 @@ def reference():
     weights = front.NanoWeights((VOICE / "front_q8.bin").read_bytes(), None, metadata)
     decoder = dsp.DspWeights.load_npz(VOICE / "dsp_decoder.npz")
 
-    def speak(text):
+    def speak(text, *, stages=None):
         ids = np.array(encode(text, VOICE / "vocab.json"))
         durations = front.duration_forward(weights, ids)
         plan = front.acoustic_plan(weights, ids, durations)
         frames = front.acoustic_frames(weights, plan, 0, int(durations.sum()))
         controls = dsp.controls(decoder, frames, True, True)
-        return np.clip(dsp.render_controls(decoder, controls, seed=7), -1, 1).astype(np.float32)
+        raw = dsp.render_controls(decoder, controls, seed=7)
+        if stages is not None:
+            stages.update(dur=durations, mel=frames, ctrl=controls, raw=raw)
+        return np.clip(raw, -1, 1).astype(np.float32)
 
     return speak
 
@@ -87,8 +89,14 @@ def stats(text, heard):
                 empty=int(not b))
 
 
-def verify_inputs():
+def verify_inputs(*, whisper=True):
     check(MODEL, "aae2cdd898f6e4f1599617e9108aeef230bb98e9d626ec0d0863cc92f5b98917")
+    if whisper:
+        verify_whisper()
+    verify_controls()
+
+
+def verify_whisper():
     check(WHISPER / "model.bin", "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671")
     for name, digest in {
         "config.json": "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
@@ -96,6 +104,9 @@ def verify_inputs():
         "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
     }.items():
         check(WHISPER / name, digest)
+
+
+def verify_controls():
     for name, digest in {
         "manifest.json": "114494eb1ffab16b86f976dde8407cfd60837881f297bf6a4299c5530e319305",
         "10515252308491498283.wav": "ded32a737617469447d92418846622d66a5a690a5a8421fee605a00328be04f3",
@@ -107,6 +118,8 @@ def verify_inputs():
 
 
 def main():
+    from faster_whisper import WhisperModel
+
     verify_inputs()
     controls = json.loads(Path("controls/manifest.json").read_text())
     if len(controls) != 4:

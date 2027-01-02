@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src data:">
+<title>Greek listening study</title>
+<style>
+:root{color-scheme:light dark;--paper:#faf8f3;--ink:#172e32;--edge:#98aaa9;--brand:#14575c;--panel:white}
+@media(prefers-color-scheme:dark){:root{--paper:#152125;--ink:#e3efed;--edge:#536a6f;--brand:#22626a;--panel:#1b3034}}
+body{margin:auto;padding:1rem;max-width:48rem;font:1rem/1.5 system-ui;background:var(--paper);color:var(--ink)}
+h1{font:2rem Georgia,serif} h2{font:1.75rem/1.4 Georgia,serif} header,nav{display:flex;justify-content:space-between;align-items:center;gap:1em}
+section{padding:1em;background:var(--panel);border:1px solid var(--edge);border-radius:1em;margin:1em 0}
+progress{width:100%;accent-color:var(--brand)}summary{cursor:pointer}audio{display:block;width:100%;margin:.5em 0}
+select,input,button{box-sizing:border-box;font:inherit;border:1px solid var(--edge);border-radius:.5em;padding:.6em;max-width:100%}
+button{color:white;background:var(--brand);cursor:pointer}button:disabled{opacity:.5;cursor:default}
+label{display:block} label select{display:block;width:100%}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(12em,1fr));gap:.5em}
+footer{padding-top:2em;font-size:.88rem}a{color:inherit}#message{font-weight:bold}
+</style>
+<header><h1>Greek listening study</h1><span id="counter"></span></header>
+<progress id="progress" value="0" max="15"></progress>
+<details open id="intro"><summary>Instructions and listening background</summary>
+<p>Keep your volume comfortable and steady. Some words may be very quiet. Listen through each recording, then rate it independently. Some recordings may be identical. Your background and convention lock after the first question. You can revisit a question. Your progress stays in this tab until you close it.</p>
+<div class="fields">
+<label>Reviewer code <input id="code" placeholder="Use a pseudonym" maxlength="32" required></label>
+<label>Convention for ancient phrases
+<select id="tradition">
+<option value="">Choose one</option><option value="attic">Reconstructed Attic</option>
+<option value="koine">Koine</option><option value="erasmian">Erasmian</option>
+<option value="modern">Modern Greek</option><option value="unsure">No preference</option>
+</select></label></div>
+<p>Check only the areas where you can assess pronunciation from training or fluent use. Leave all unchecked for a general listening review.</p>
+<label><input type="checkbox" value="attic"> Reconstructed Attic articles</label>
+<label><input type="checkbox" value="phrases"> Ancient phrases in my chosen convention</label>
+<label><input type="checkbox" value="modern"> Modern Greek sentences</label>
+</details>
+<main id="main"></main>
+<p role="status" id="message"></p>
+<nav><button id="back">Previous</button><button id="next">Next</button></nav>
+<footer><details><summary>Sources and privacy</summary>
+<p>Offline, private noncommercial evaluation. The exported JSON includes your code, background, convention and ratings. No network upload occurs. Keep the recordings private.</p>
+<p>The three spoken Attic reconstructions by Yokocentaur are
+<a href="https://commons.wikimedia.org/wiki/File:Ταῖς_Attic.ogg">ταῖς</a>,
+<a href="https://commons.wikimedia.org/wiki/File:Ἡ_Attic.ogg">ἡ</a> and
+<a href="https://commons.wikimedia.org/wiki/File:Τὰ_Attic.ogg">τὰ</a>.
+Those recordings, resampled and level adjusted, retain
+<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+<p>Modern Greek recordings and texts are from <a href="https://huggingface.co/datasets/google/fleurs">Google FLEURS</a> by Conneau et al.
+The experimental voice uses <a href="https://huggingface.co/ampixa/sanoTTS">Ampixa Labs sanoTTS</a> derived from Meta MMS, CC BY-NC 4.0. All clips are mono WAV at 16 kHz with playback level adjustment.</p>
+</details></footer>
+<script>
+const packet="__PACKET__", cases=__PAYLOAD__;
+const get=id=>document.getElementById(id);
+const profiles={
+ attic:["Classical Attic articles","Consider the breathing, vowel quality, length and contour. These are isolated words."],
+ modern:["Modern Greek sentences","Consider the vowels, stress and phrasing in contemporary Greek."],
+ phrases:["Ancient Greek phrases","Use your chosen reading convention throughout. These phrases have no human reference in this study."]
+};
+const votes=cases.map(c=>c.clips.map(()=>({heard:false,clarity:0,fit:0,issue:""})));
+let index=0;
+function select(parent,title,choices,vote,key){
+ const label=document.createElement("label"), menu=document.createElement("select");
+ label.textContent=title;
+ for(const [value,name] of choices) menu.add(new Option(name,value));
+ menu.value=vote[key];menu.onchange=()=>{vote[key]=key==="issue"?menu.value:Number(menu.value)};
+ label.append(menu);parent.append(label);
+}
+function display(){
+ const item=cases[index], main=get("main");
+ document.querySelectorAll("audio").forEach(a=>a.pause());
+ get("message").textContent="";
+ get("counter").textContent=(index+1)+" / "+cases.length;
+ get("progress").value=index;get("back").disabled=index===0;
+ get("next").textContent=index===cases.length-1?"Export review":"Next";
+ const [title,guide]=profiles[item.profile];
+ main.replaceChildren();
+ for(const [tag,text] of [["h3",title],["p",guide],["h2",item.text]]){
+  const node=document.createElement(tag);node.textContent=text;if(tag==="h2")node.lang="el";main.append(node);
+ }
+ item.clips.forEach((clip,i)=>{
+  const vote=votes[index][i], card=document.createElement("section"), name=document.createElement("strong");
+  const mark=()=>name.textContent="Clip "+"ABC"[i]+(vote.heard?" · played":"");
+  mark();card.append(name);
+  const player=document.createElement("audio");player.controls=true;player.src="data:audio/wav;base64,"+clip;
+  player.onplay=()=>document.querySelectorAll("audio").forEach(a=>{if(a!==player)a.pause()});
+  player.onended=()=>{vote.heard=true;mark()};card.append(player);
+  const fields=document.createElement("div");fields.className="fields";card.append(fields);
+  select(fields,"Intelligibility",[[0,"Choose"],[1,"1 · Unintelligible"],[2,"2 · Mostly unclear"],[3,"3 · Partly clear"],[4,"4 · Mostly clear"],[5,"5 · Completely clear"]],vote,"clarity");
+  select(fields,"Pronunciation fit",[[0,"Choose"],[1,"1 · Very poor"],[2,"2 · Poor"],[3,"3 · Mixed"],[4,"4 · Good"],[5,"5 · Excellent"],[-1,"Cannot assess"]],vote,"fit");
+  select(fields,"Main issue",[["","Choose"],["none","None"],["quiet","Too quiet"],["distortion","Distortion"],["syllables","Missing sounds"],["vowels","Vowels or length"],["stress","Accent or stress"],["other","Other"]],vote,"issue");
+  main.append(card);
+ });
+}
+get("back").onclick=()=>{if(index){index--;display();scrollTo(0,0)}};
+get("next").onclick=()=>{
+ const error=t=>get("message").textContent=t;
+ const code=get("code").value.trim(), tradition=get("tradition").value;
+ const training=[...document.querySelectorAll("input:checked")].map(e=>e.value);
+ if(!/^[a-zA-Z0-9_-]{2,32}$/.test(code)||!tradition||
+    (training.includes("phrases")&&tradition==="unsure")){
+  get("intro").open=true;error("Use 2–32 Latin letters, digits, underscores or hyphens as your code. Choose a convention for phrase assessment.");scrollTo(0,0);return;
+ }
+ if(votes[index].some(v=>!v.heard||!v.fit||!v.clarity||!v.issue))return error("Listen to each clip and fill in all three ratings.");
+ if(index+1<cases.length){index++;get("intro").open=false;get("tradition").disabled=true;document.querySelectorAll("input[type=checkbox]").forEach(box=>box.disabled=true);display();scrollTo(0,0);return}
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify({packet,code,tradition,training,votes})],{type:"application/json"}));
+ a.download="greek-review-"+code+".json";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+ get("progress").value=cases.length;error("Review exported. Return only the JSON file to the coordinator.");
+};
+display();
+</script></html>
