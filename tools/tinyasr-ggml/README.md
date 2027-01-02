@@ -413,10 +413,112 @@ build/tinyasr-graph/tinyasr-tdt-search-diff \
   build/tinyasr/search-trace/beam-1.tsv build/tinyasr/search-trace/beam-4.tsv
 ```
 
-This replay qualifies search using the recorded Rust score inputs. Wiring
-it to a native ggml predictor/joiner, context bias, streaming carry and EOU
-remain separate stages. The TinyASR transcription path still uses the upstream
-provider while native decoded quality and speed are being qualified.
+This replay qualifies the search algorithm using recorded Rust score inputs.
+The native search probe below supplies scores from ggml. Context bias,
+streaming carry and EOU still use the upstream provider in transcription.
+
+### Native English predictor and joiner
+
+The native probe scores each recorded Rust prefix on the same encoder frame.
+It then runs search independently with native logits and reports the first
+different transition and the final token IDs, frames and log probabilities.
+The LSTM state is cached by token prefix, and the joiner projects the encoder
+frames once. Exit 2 reports a decision mismatch even if the final tokens
+match. Logit deltas and normalized score deltas are reported separately.
+
+```sh
+python -m tools.reference_backends.tinyasr_search \
+  --source "$TINYASR_SOURCE" --model build/tinyasr/en-ru-uk.tzf \
+  --encoder-reference build/tinyasr/en-ru-uk-packed-ref.gguf \
+  --decoder-precision f32 --output build/tinyasr/search-f32
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+build/tinyasr-graph/tinyasr-tdt-diff --search \
+  build/tinyasr/en-ru-uk-decoder-weights-f32.gguf \
+  build/tinyasr/en-ru-uk-packed-ref.gguf \
+  build/tinyasr/search-f32/beam-4.tsv f32
+```
+
+The F32 capture expands the published decoder and joiner values while keeping
+the packed reference encoder frames fixed. Both F32 paths matched 4,540
+beam-4 transitions and all 34 selected token IDs and frames on this fixture.
+Q8_0 matched the final tokens but differed at transition 24 against that
+reference. [Frozen CPU evidence](../../docs/validation/tinyasr-native-search-20270102.json).
+The receipt covers a single decoder boundary. Full-file WER, CER,
+real-time factor and peak memory are pending.
+
+### WAV frontend and encoder
+
+The encoder probe can build the frontend and encoder in one ggml graph from
+a matching 16 kHz PCM16 WAV. Export its encoder output to feed the native
+decoder while keeping the Rust search capture fixed.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-encoder-diff
+build/tinyasr-graph/tinyasr-zipformer-encoder-diff \
+  build/tinyasr/tinyasr-en-ru-uk-diagnostic-f32.gguf \
+  build/tinyasr/en-ru-uk-packed-ref.gguf --wav samples/jfk.wav \
+  --export-output build/tinyasr/en-native-encoder.gguf
+build/tinyasr-graph/tinyasr-tdt-diff --search \
+  build/tinyasr/en-ru-uk-decoder-weights-f32.gguf \
+  build/tinyasr/en-native-encoder.gguf \
+  build/tinyasr/search-f32/beam-4.tsv f32
+```
+
+The WAV probe uses the reference language slot and evaluates one utterance
+on its encoder clock. File-mode VAD, segmentation, text assembly and
+timestamp remapping still require their own comparison.
+
+To isolate decoder behavior on the exported frames, run
+`tools.reference_backends.tinyasr_search` with `--native-encoder-output`
+and `--native-encoder-sha256` in place of `--encoder-reference`. Use the
+exported archive as the native decoder probe input as well. The Rust
+capture verifies the archive digest, WAV marker, model pack and dimensions.
+
+### Korean search on frozen encoder frames
+
+Use the [Korean encoder fixture](cpu-zapformer-encoder-20270101.json) and
+the [unmodified version 2 archive](cpu-zapformer-20270101.json).
+`TINYASR_SOURCE` must point to the pinned Rust source tree. Put the
+uncompressed `ko.tzf`, the complete diagnostic F32 GGUF and the packed
+encoder reference under `build/tinyasr/`. The diagnostic GGUF exposes
+the predictor tensors. The smaller provider bundle stores opaque model
+bytes and cannot run this graph.
+
+```sh
+python -m tools.reference_backends.tinyasr_search \
+  --language ko --decoder-precision f32 --source "$TINYASR_SOURCE" \
+  --model build/tinyasr/ko.tzf \
+  --encoder-reference build/tinyasr/ko-packed-ref.gguf \
+  --output build/tinyasr/ko-search-f32
+cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -DGGML_NATIVE=OFF -DGGML_BLAS=OFF
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+for beam in 1 4; do
+  build/tinyasr-graph/tinyasr-tdt-diff --search \
+    build/tinyasr/tinyasr-ko-diagnostic-f32.gguf \
+    build/tinyasr/ko-packed-ref.gguf \
+    "build/tinyasr/ko-search-f32/beam-$beam.tsv" || exit 1
+done
+```
+
+The [F32 search comparison](../../docs/validation/tinyasr-ko-native-search-20270102.json)
+used the same 80 unprojected encoder frames in Rust and ggml. Korean uses
+a [six-token convolutional predictor](../../docs/validation/tinyasr-ko-predictor.md)
+and all 3,104 global IDs in order. The Rust capture verifies the exact
+archive and pack hashes. The native probe checks the Korean preset,
+language, pack, upstream revision and frame shape. A separate encoder
+export marked `crispasr.ref.tinyasr_encoder_input=wav` can be compared
+against these traces if it retains that lineage. Keep such comparisons
+separate from this frozen-input result.
+
+| Search | Matched token winners | Matched duration winners | Matched transitions | Matched final IDs and frames |
+| --- | ---: | ---: | ---: | ---: |
+| Greedy | 21/21 | 21/21 | 21/21 | 12/12 |
+| Beam 4 | 297/297 | 297/297 | 1,188/1,188 | 12/12 |
+
+Both searches rendered `내일 오전에 회의 자료를 보내주세요.` from the saved
+tokenizer pieces. The 12 tokens are distinct from the 15 timed character
+units from the file API. Segmentation, pause compression, frame remapping,
+packed decoder arithmetic and final file timings remain unverified here.
 
 ### Colab CPU result on 2027-01-01
 

@@ -29,17 +29,29 @@ fn tdt_trace_scores(frame: usize, history: &[Token], tokens: &[f32], durations: 
 pub(crate) fn trace_search(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     const WIDTH: usize = 512;
     let model = Model::from_file(path)?;
-    if model.langs.first().map(|lang| lang.code.as_str()) != Some("en")
-        || model.joiner.enc.n() != WIDTH || model.dur.as_ref().map(|head| head.n()) != Some(5) {
-        return Err("expected the pinned English five-class TDT model".into());
+    if model.joiner.enc.n() != WIDTH || model.dur.as_ref().map(|head| head.n()) != Some(5) {
+        return Err("expected a five-class TDT model".into());
     }
+    let (_, ids) = &model.joiner.out[0];
+    let expected_frames = match model.langs.first().map(|lang| lang.code.as_str()) {
+        Some("en") => 273,
+        Some("ko") if model.langs.len() == 1
+            && model.langs[0].units == Units::Char
+            && model.zap.is_some()
+            && model.context == 6
+            && model.dec_conv2.as_ref().map(|conv| conv.k2) == Some(4)
+            && model.lstm.is_none()
+            && model.lang_dec.len() == 1
+            && model.dec_dim == WIDTH
+            && ids.iter().copied().eq(0u32..3104) => 80,
+        _ => return Err("unexpected TinyASR decoder preset".into()),
+    };
     let bytes = std::fs::read("frozen_encoder.f32")?;
     let frames = bytes.len() / (WIDTH * 4);
-    if frames == 0 || bytes.len() != frames * WIDTH * 4 {
+    if frames != expected_frames || bytes.len() != frames * WIDTH * 4 {
         return Err("invalid frozen encoder frames".into());
     }
     let encoder: Vec<_> = bytes.chunks_exact(4).map(|value| f32::from_le_bytes(value.try_into().unwrap())).collect();
-    let (_, ids) = &model.joiner.out[0];
     for beam in [1, 4] {
         let file = std::fs::File::create_new(format!("beam-{beam}.tsv"))?;
         let mut writer = std::io::BufWriter::new(file);

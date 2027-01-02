@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "date": "2027-01-02",
+  "scope": "Korean TZF7 F32 predictor, joiner and duration search on the same frozen raw encoder output. No audio preprocessing or VAD ran in this comparison.",
+  "base_commit": "b6149237beab0f2b4165eae5d5e373188215ced3",
+  "ggml_commit": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "ggml_archive_commit": "05c199925a4f01d431c985546af5fed22eb92287",
+  "ggml_sha256": {
+    "libggml-base.so.1.0.0": "107f7b7dd95eb0bf86c596c124c04faf0788eebb0a7f12fb4fa394dbbd46d2ae",
+    "libggml-cpu.so.1.0.0": "a0cd613ba8d9e51b61344420b33c63ae7c40222866c0bb252feec286607dac9c",
+    "libggml.so.1.0.0": "8655cdd415d65879b001fe94d2bc98c62c7f455580391bc0ec56d7a12650c9b2"
+  },
+  "sources_sha256": {
+    "tools/reference_backends/tinyasr_search.py": "189cef18ef5f9fec019184a71da3e3210045ae338c52ea86f119935925f0418e",
+    "tools/reference_backends/tinyasr_search_trace.rs": "cb539360933cd99ba8146c930caf7b6aa07c7035c0707061b14c4cb9058cc579",
+    "tools/reference_backends/tinyasr_decoder.py": "513e3180229b5eb078fe1c094ad27f7417ed1461c4a5fbb35c5c55930844bff5",
+    "tools/tinyasr-ggml/tdt.cpp": "4b4c17ca52ba42b7123831e4dd07f5550f8f7f4fd9b79fa216133fbd04c9f651",
+    "tools/tinyasr-ggml/tdt-native-search.cpp": "e8cc35b37c445eb4869946a1431f4330e302d6f01e3a12d380d128ee2b1f3cf6",
+    "tools/tinyasr-ggml/tdt-native-search.h": "338ac00486b94db60c5787782beaf74a53d8ad01d578cd8ae9de04089253ef4a",
+    "src/core/tinyasr_tdt.h": "5420b4d4b159d4a777a0fa643db31d1ef51ea7dbfae31633dfa84e775a6e237c",
+    "src/core/tinyasr_tdt_search.h": "38f6c0560755c96de8eff2e95f5227538aa251e49798ac550bf95d952fa0b342",
+    "src/core/tinyasr_tdt_ko.h": "0202aca3d072eb781dcc9e775531b3608a71612450dfa06e56a9ff4b060ead99"
+  },
+  "probe_sha256": "c94f481e188f81bbaf7c7c9d7317933aa1820fb76efde1f39d429d91565abd65",
+  "inputs": {
+    "rust_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "encoder_reference_sha256": "0e7594c996bf77b4563f1315b1dc33c01a01221e72a557a18f70216f0afc9ddd",
+    "pack_sha256": "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b",
+    "frames": 80,
+    "decoder_precision": "f32",
+    "language": "ko",
+    "beam-1.tsv": "9b72ee7b48b10af1b901cc6bb691d064c4c23183adf301dd1b4602856eb652b3",
+    "beam-4.tsv": "23f93cb9bedcb3fa1107cbb8e8a2895e92d4d24e420a20004cab8f00bccfc1fc",
+    "encoder_output_sha256": "9f60367589e761e673584638cc2cebf4aebaf0778d3d0a5f6b2c9f4472bb5c87",
+    "encoder_ggml_shape": [
+      512,
+      80
+    ],
+    "fixture": "samples/ko-369.wav",
+    "fixture_sha256": "9e6438f0a18a1d723653a93fe04f588e702866e8a573ce2bbf43033012ee90da",
+    "pack_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "diagnostic_gguf_sha256": "4b0948fb95512d2f3e7b85edf70f07d3468d01e60aa901e4d1cb39797c833a8a",
+    "vocabulary": "ordered IDs 0 through 3103"
+  },
+  "execution": {
+    "platform": "Linux x86_64 CPU",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "compiler": "g++ -std=c++17 -O1 -DNDEBUG",
+    "threads": 1,
+    "timeout_per_process_seconds": 90,
+    "virtual_memory_cap_bytes": 1073741824,
+    "capture_peak_rss_kib": 393680
+  },
+  "checks": [
+    "Per-prefix score rows were compared on the captured Rust token history. Independent native search started with an empty predictor cache.",
+    "Decisions compare frame, round, parent, token, duration and destination. Floating-point scores differ. Minimum cosine is preserved at the precision printed by the probe.",
+    "A one-frame synthetic English nonblank case produced identical output on the prior and updated probes after removing elapsed time. The Korean probe rejected wrong character units, vocabulary size and token order.",
+    "A synthetic 80-frame archive marked wav passed 20 artificial transitions. The native probe rejected altered revision and pack identifiers. The Rust capture rejected the synthetic archive because its hash differed from the frozen source."
+  ],
+  "searches": {
+    "1": {
+      "scored_prefix_frame_rows": 21,
+      "native_prefix_cache_entries": 13,
+      "matched_logits": {
+        "token": {
+          "winners": 21,
+          "max_abs": 0.00028038,
+          "min_cos_printed": 1.0
+        },
+        "duration": {
+          "winners": 21,
+          "max_abs": 9.91821e-05,
+          "min_cos_printed": 1.0
+        }
+      },
+      "reference_transitions": 21,
+      "matching_native_transitions": 21,
+      "blank_transitions": 9,
+      "zero_duration_transitions": 0,
+      "max_token_logp_delta": 7.62939e-06,
+      "max_score_delta": 7.62939e-06,
+      "identical_final_ids_and_frames": [
+        [
+          74,
+          12
+        ],
+        [
+          1598,
+          16
+        ],
+        [
+          72,
+          20
+        ],
+        [
+          960,
+          24
+        ],
+        [
+          314,
+          32
+        ],
+        [
+          1561,
+          36
+        ],
+        [
+          49,
+          40
+        ],
+        [
+          1872,
+          44
+        ],
+        [
+          1568,
+          48
+        ],
+        [
+          760,
+          52
+        ],
+        [
+          1335,
+          63
+        ],
+        [
+          5,
+          67
+        ]
+      ],
+      "native_stdout_sha256": "4534e43a272517be81c11dd1a1bbe2905447499ee2a08ff809c54348ea7676de",
+      "peak_rss_kib": 277840
+    },
+    "4": {
+      "scored_prefix_frame_rows": 297,
+      "native_prefix_cache_entries": 90,
+      "matched_logits": {
+        "token": {
+          "winners": 297,
+          "max_abs": 0.000291824,
+          "min_cos_printed": 1.0
+        },
+        "duration": {
+          "winners": 297,
+          "max_abs": 0.00015831,
+          "min_cos_printed": 1.0
+        }
+      },
+      "reference_transitions": 1188,
+      "matching_native_transitions": 1188,
+      "blank_transitions": 407,
+      "zero_duration_transitions": 7,
+      "max_token_logp_delta": 0.000139236,
+      "max_score_delta": 0.00019455,
+      "identical_final_ids_and_frames": [
+        [
+          74,
+          11
+        ],
+        [
+          1598,
+          15
+        ],
+        [
+          72,
+          19
+        ],
+        [
+          960,
+          23
+        ],
+        [
+          314,
+          30
+        ],
+        [
+          1561,
+          33
+        ],
+        [
+          49,
+          41
+        ],
+        [
+          1872,
+          45
+        ],
+        [
+          1568,
+          49
+        ],
+        [
+          760,
+          53
+        ],
+        [
+          1335,
+          61
+        ],
+        [
+          5,
+          68
+        ]
+      ],
+      "native_stdout_sha256": "8832dcbbbeeb7f09b563665165e2d6f31b63ffb2a8285291edad8b545df6f717",
+      "peak_rss_kib": 278480
+    }
+  },
+  "tokenizer_pieces_both_beams": [
+    "▁내",
+    "일",
+    "▁오",
+    "전에",
+    "▁회",
+    "의",
+    "▁자",
+    "료",
+    "를",
+    "▁보내",
+    "주세요",
+    "."
+  ],
+  "piece_text": "내일 오전에 회의 자료를 보내주세요.",
+  "limits": "The fixture has 80 unprojected encoder frames. No packed Rust decoder comparison, per-stage predictor capture, decoded file word timing, streaming, quantized decoder or end-to-end speed measurement."
+}

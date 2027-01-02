@@ -1,0 +1,614 @@
+{
+  "schema_version": 1,
+  "date": "2027-01-02",
+  "base_commit": "dddbdcedbd97151d4cbaa6fd01e7a92951969d82",
+  "qualification": "Frozen English encoder output and isolated decoder search on Linux x86_64 CPU",
+  "ggml_commit": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "archived_library_source_commit": "05c199925a",
+  "native_source_sha256": {
+    "reference_capture": "cc2ac08993f83ffbd7378b85a2ce240e8bece9444d601c521f24a9e4881583ea",
+    "reference_decoder": "513e3180229b5eb078fe1c094ad27f7417ed1461c4a5fbb35c5c55930844bff5",
+    "native_driver": "b60af42eea810543f33fb12dd2063fc2527f5e47cd628465786f912d36477898",
+    "native_search": "a606b3436624378d058d35443534b91e44da475ce272a00584a44840b1b5abac",
+    "native_graph": "5420b4d4b159d4a777a0fa643db31d1ef51ea7dbfae31633dfa84e775a6e237c"
+  },
+  "native_search_cpp_sha256_before_formatting": "97b5806c5a60dfcc2d3552ebbbb8a082c3baae4f2cfa901fbe31bb43c14808d6",
+  "native_binary_sha256": "320fb007e983db8b384936bfdc78cd9110b61034881b3eb3eae414f619e83bba",
+  "resources": {
+    "cpu": "Intel Xeon Processor (Skylake, IBRS, no TSX)",
+    "thread_count": 1,
+    "user_slice_limit_bytes": 5368709120,
+    "user_slice_before_steps_bytes": [
+      3018997760,
+      2584403968,
+      2513375232,
+      2514259968
+    ],
+    "virtual_memory_process_cap_bytes": 1073741824,
+    "rust_capture_peak_rss_kib": 392052,
+    "isolated_decoder_search_single_trial": true
+  },
+  "inputs": {
+    "packed_rust": {
+      "rust_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+      "encoder_reference_sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+      "pack_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+      "frames": 273,
+      "beam-1.tsv": "24d195de403ac09166d4fb48bf611d8c191a4f12173a9f244e95e96799216ed3",
+      "beam-4.tsv": "1e390f8488e1b80e00671cb0de09e550eb78cd5cf641c0e8848910eb45e48657"
+    },
+    "expanded_decoder_rust": {
+      "rust_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+      "encoder_reference_sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+      "pack_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+      "frames": 273,
+      "decoder_precision": "f32",
+      "beam-1.tsv": "8c5cd0114bf7ea166ecc3384cf7677659a51528a589ce2d717dd44cfe28c8b06",
+      "beam-4.tsv": "ae0b3cae4dd1060d12c8ae646a84a5f6f71d5237ed47b44091b68eb327dabe94"
+    },
+    "decoder_weights_f32_sha256": "7b2ee33df5fa32a8ead2f8f47c4d739146b17467d8780176049596fabdbb4283",
+    "teacher_forced_f32_reference_sha256": "0b77e3e53c818e0021eb1bf3508be3c76c34445359f3264c5d01c12d2208523b"
+  },
+  "exact_final_tokens": {
+    "columns": [
+      "token_id",
+      "encoder_frame"
+    ],
+    "frame_ms": 40,
+    "greedy": [
+      [134, 20],
+      [161, 28],
+      [4, 32],
+      [199, 36],
+      [348, 40],
+      [918, 44],
+      [823, 52],
+      [53, 60],
+      [95, 64],
+      [490, 68],
+      [845, 96],
+      [160, 116],
+      [174, 140],
+      [208, 152],
+      [907, 160],
+      [392, 164],
+      [162, 172],
+      [136, 180],
+      [121, 188],
+      [76, 196],
+      [5, 212],
+      [784, 216],
+      [1013, 224],
+      [174, 228],
+      [76, 236],
+      [162, 240],
+      [136, 244],
+      [121, 252],
+      [208, 256],
+      [907, 260],
+      [392, 264],
+      [5, 268],
+      [12, 270]
+    ],
+    "beam4": [
+      [134, 19],
+      [161, 27],
+      [4, 31],
+      [199, 35],
+      [348, 43],
+      [918, 47],
+      [823, 55],
+      [53, 59],
+      [95, 63],
+      [490, 67],
+      [4, 87],
+      [845, 95],
+      [160, 115],
+      [174, 143],
+      [208, 151],
+      [907, 159],
+      [392, 163],
+      [162, 175],
+      [136, 179],
+      [121, 187],
+      [76, 195],
+      [5, 207],
+      [784, 215],
+      [1013, 223],
+      [174, 227],
+      [76, 235],
+      [162, 239],
+      [136, 247],
+      [121, 251],
+      [208, 255],
+      [907, 259],
+      [392, 263],
+      [5, 267],
+      [12, 271]
+    ]
+  },
+  "first_transition_difference_columns": [
+    "frame",
+    "round",
+    "parent",
+    "token_id",
+    "duration_class",
+    "destination"
+  ],
+  "teacher_forced_legacy_mode": {
+    "f32": {
+      "token_argmax": "18/18",
+      "duration_argmax": "18/18",
+      "exit_code": 0
+    },
+    "q8_0": {
+      "token_argmax": "18/18",
+      "duration_argmax": "18/18",
+      "exit_code": 0
+    }
+  },
+  "source_checks": {
+    "native_cpp_warnings_as_errors_syntax": "PASS",
+    "clang_format_new_native_files": "PASS",
+    "git_diff_check": "PASS",
+    "decoder_trace_python_tests": "3/3 PASS",
+    "rust_score_only_replay": "71/71 and 4536/4536 packed, 71/71 and 4540/4540 F32, exact scored probabilities on this host"
+  },
+  "cases": [
+    {
+      "rust_weights": "packed",
+      "native_weights": "f32",
+      "beam": 1,
+      "prefixes": 34,
+      "reference_steps": 71,
+      "native_steps": 71,
+      "common_steps": 71,
+      "max_token_logp_delta": 0.0220308,
+      "max_score_delta": 0.0220308,
+      "final_common": 33,
+      "reference_tokens": 33,
+      "native_tokens": 33,
+      "final_match": true,
+      "decisions_match": true,
+      "native_search_ms": 293.602,
+      "maxrss_kib": 39680,
+      "exit_code": 0,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.288525,
+          "min_cos": 0.999972
+        },
+        "duration": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.141951,
+          "min_cos": 0.999913
+        }
+      },
+      "first_logit_rank_differences": [],
+      "matrix_bytes": 17901568,
+      "max_final_logp_delta": 0.022031000000000023
+    },
+    {
+      "rust_weights": "packed",
+      "native_weights": "f32",
+      "beam": 4,
+      "prefixes": 209,
+      "reference_steps": 4536,
+      "native_steps": 4540,
+      "common_steps": 5,
+      "max_token_logp_delta": 9.53674e-06,
+      "max_score_delta": 0.0425539,
+      "final_common": 34,
+      "reference_tokens": 34,
+      "native_tokens": 34,
+      "final_match": true,
+      "decisions_match": false,
+      "native_search_ms": 2152.86,
+      "maxrss_kib": 41192,
+      "exit_code": 2,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 1131,
+          "rows": 1134,
+          "max_abs": 0.390642,
+          "min_cos": 0.999951
+        },
+        "duration": {
+          "argmax_matches": 1132,
+          "rows": 1134,
+          "max_abs": 0.182903,
+          "min_cos": 0.999292
+        }
+      },
+      "first_logit_rank_differences": [
+        {
+          "head": "token",
+          "row": 58,
+          "frame": 13,
+          "reference": 0,
+          "native": 1017,
+          "reference_gap": 0.0441294,
+          "native_gap": 0.0241718
+        },
+        {
+          "head": "duration",
+          "row": 178,
+          "frame": 39,
+          "reference": 3,
+          "native": 4,
+          "reference_gap": 0.000151634,
+          "native_gap": 0.00194979
+        }
+      ],
+      "first_transition_difference": {
+        "row": 6,
+        "reference": [
+          1,
+          0,
+          0,
+          0,
+          3,
+          4
+        ],
+        "native": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          3
+        ]
+      },
+      "matrix_bytes": 17901568,
+      "max_final_logp_delta": 0.020910999999999957
+    },
+    {
+      "rust_weights": "packed",
+      "native_weights": "q8_0",
+      "beam": 1,
+      "prefixes": 34,
+      "reference_steps": 71,
+      "native_steps": 71,
+      "common_steps": 71,
+      "max_token_logp_delta": 0.0331545,
+      "max_score_delta": 0.0331545,
+      "final_common": 33,
+      "reference_tokens": 33,
+      "native_tokens": 33,
+      "final_match": true,
+      "decisions_match": true,
+      "native_search_ms": 243.154,
+      "maxrss_kib": 44544,
+      "exit_code": 0,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.390736,
+          "min_cos": 0.999962
+        },
+        "duration": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.225901,
+          "min_cos": 0.999923
+        }
+      },
+      "first_logit_rank_differences": [],
+      "matrix_bytes": 4755104,
+      "max_final_logp_delta": 0.03315400000000002
+    },
+    {
+      "rust_weights": "packed",
+      "native_weights": "q8_0",
+      "beam": 4,
+      "prefixes": 190,
+      "reference_steps": 4536,
+      "native_steps": 4476,
+      "common_steps": 5,
+      "max_token_logp_delta": 2.00272e-05,
+      "max_score_delta": 0.036757,
+      "final_common": 34,
+      "reference_tokens": 34,
+      "native_tokens": 34,
+      "final_match": true,
+      "decisions_match": false,
+      "native_search_ms": 2075.65,
+      "maxrss_kib": 46208,
+      "exit_code": 2,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 1128,
+          "rows": 1134,
+          "max_abs": 0.445156,
+          "min_cos": 0.999922
+        },
+        "duration": {
+          "argmax_matches": 1132,
+          "rows": 1134,
+          "max_abs": 0.278317,
+          "min_cos": 0.998229
+        }
+      },
+      "first_logit_rank_differences": [
+        {
+          "head": "token",
+          "row": 12,
+          "frame": 7,
+          "reference": 1015,
+          "native": 13,
+          "reference_gap": 0.0121269,
+          "native_gap": 0.0775585
+        },
+        {
+          "head": "duration",
+          "row": 178,
+          "frame": 39,
+          "reference": 3,
+          "native": 4,
+          "reference_gap": 0.000151634,
+          "native_gap": 0.0465431
+        }
+      ],
+      "first_transition_difference": {
+        "row": 6,
+        "reference": [
+          1,
+          0,
+          0,
+          0,
+          3,
+          4
+        ],
+        "native": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          3
+        ]
+      },
+      "matrix_bytes": 4755104,
+      "max_final_logp_delta": 0.03688299999999997
+    },
+    {
+      "rust_weights": "f32",
+      "native_weights": "f32",
+      "beam": 1,
+      "prefixes": 34,
+      "reference_steps": 71,
+      "native_steps": 71,
+      "common_steps": 71,
+      "max_token_logp_delta": 3.24249e-05,
+      "max_score_delta": 3.24249e-05,
+      "final_common": 33,
+      "reference_tokens": 33,
+      "native_tokens": 33,
+      "final_match": true,
+      "decisions_match": true,
+      "native_search_ms": 273.915,
+      "maxrss_kib": 39680,
+      "exit_code": 0,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.00037384,
+          "min_cos": 1.0
+        },
+        "duration": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.000279427,
+          "min_cos": 1.0
+        }
+      },
+      "first_logit_rank_differences": [],
+      "matrix_bytes": 17901568,
+      "max_final_logp_delta": 2.4000000000024002e-05
+    },
+    {
+      "rust_weights": "f32",
+      "native_weights": "f32",
+      "beam": 4,
+      "prefixes": 209,
+      "reference_steps": 4540,
+      "native_steps": 4540,
+      "common_steps": 4540,
+      "max_token_logp_delta": 0.000256538,
+      "max_score_delta": 0.000505447,
+      "final_common": 34,
+      "reference_tokens": 34,
+      "native_tokens": 34,
+      "final_match": true,
+      "decisions_match": true,
+      "native_search_ms": 1983.45,
+      "maxrss_kib": 41216,
+      "exit_code": 0,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 1135,
+          "rows": 1135,
+          "max_abs": 0.000420332,
+          "min_cos": 1.0
+        },
+        "duration": {
+          "argmax_matches": 1135,
+          "rows": 1135,
+          "max_abs": 0.000332832,
+          "min_cos": 1.0
+        }
+      },
+      "first_logit_rank_differences": [],
+      "matrix_bytes": 17901568,
+      "max_final_logp_delta": 4.700000000001925e-05
+    },
+    {
+      "rust_weights": "f32",
+      "native_weights": "q8_0",
+      "beam": 4,
+      "prefixes": 190,
+      "reference_steps": 4540,
+      "native_steps": 4476,
+      "common_steps": 23,
+      "max_token_logp_delta": 0.0318413,
+      "max_score_delta": 0.050519,
+      "final_common": 34,
+      "reference_tokens": 34,
+      "native_tokens": 34,
+      "final_match": true,
+      "decisions_match": false,
+      "native_search_ms": 2290.24,
+      "maxrss_kib": 45952,
+      "exit_code": 2,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 1130,
+          "rows": 1135,
+          "max_abs": 0.304911,
+          "min_cos": 0.999958
+        },
+        "duration": {
+          "argmax_matches": 1133,
+          "rows": 1135,
+          "max_abs": 0.175529,
+          "min_cos": 0.999741
+        }
+      },
+      "first_logit_rank_differences": [
+        {
+          "head": "token",
+          "row": 12,
+          "frame": 7,
+          "reference": 1015,
+          "native": 13,
+          "reference_gap": 0.0479336,
+          "native_gap": 0.0775585
+        },
+        {
+          "head": "duration",
+          "row": 1090,
+          "frame": 267,
+          "reference": 4,
+          "native": 3,
+          "reference_gap": 0.0146788,
+          "native_gap": 0.00128603
+        }
+      ],
+      "first_transition_difference": {
+        "row": 24,
+        "reference": [
+          5,
+          0,
+          0,
+          5,
+          4,
+          9
+        ],
+        "native": [
+          5,
+          0,
+          0,
+          0,
+          2,
+          7
+        ]
+      },
+      "matrix_bytes": 4755104,
+      "max_final_logp_delta": 0.03384599999999999
+    },
+    {
+      "rust_weights": "f32",
+      "native_weights": "q8_0 with F32 duration matrix",
+      "beam": 4,
+      "prefixes": 189,
+      "reference_steps": 4540,
+      "native_steps": 4456,
+      "common_steps": 23,
+      "max_token_logp_delta": 0.0318413,
+      "max_score_delta": 0.0324306,
+      "final_common": 34,
+      "reference_tokens": 34,
+      "native_tokens": 34,
+      "final_match": true,
+      "decisions_match": false,
+      "native_search_ms": 1919.75,
+      "maxrss_kib": 45952,
+      "exit_code": 2,
+      "compared_logits": {
+        "token": {
+          "argmax_matches": 1130,
+          "rows": 1135,
+          "max_abs": 0.304911,
+          "min_cos": 0.999958
+        },
+        "duration": {
+          "argmax_matches": 1134,
+          "rows": 1135,
+          "max_abs": 0.136877,
+          "min_cos": 0.999789
+        }
+      },
+      "first_logit_rank_differences": [
+        {
+          "head": "token",
+          "row": 12,
+          "frame": 7,
+          "reference": 1015,
+          "native": 13,
+          "reference_gap": 0.0479336,
+          "native_gap": 0.0775585
+        },
+        {
+          "head": "duration",
+          "row": 1091,
+          "frame": 267,
+          "reference": 3,
+          "native": 2,
+          "reference_gap": 0.00810286,
+          "native_gap": 0.0122859
+        }
+      ],
+      "first_transition_difference": {
+        "row": 24,
+        "reference": [
+          5,
+          0,
+          0,
+          5,
+          4,
+          9
+        ],
+        "native": [
+          5,
+          0,
+          0,
+          0,
+          2,
+          7
+        ]
+      },
+      "matrix_bytes": 4762624,
+      "max_final_logp_delta": 0.03384599999999999
+    }
+  ],
+  "scope": {
+    "min_cos": "Cosine is rounded to six significant digits. See max_abs for measured logit drift.",
+    "native_search_ms": "Independent native search only, excluding encoder projection, input, and Rust-prefix replay.",
+    "maxrss_kib": "Whole diagnostic process with one preloaded decoder, including both replays.",
+    "unrun": [
+      "native WAV-to-transcript",
+      "Korean native search",
+      "full-file WER/CER",
+      "full-file real-time factor",
+      "full-file peak RSS",
+      "Kaggle",
+      "CUDA runtime"
+    ],
+    "shipping_backend": "Upstream Rust provider"
+  }
+}

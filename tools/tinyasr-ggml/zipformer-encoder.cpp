@@ -4,6 +4,7 @@
 #include "crispasr_diff.h"
 #include "ggml-cpu.h"
 #include "gguf.h"
+#include "wav-fbank.h"
 
 #include <chrono>
 #include <cstdio>
@@ -40,7 +41,8 @@ int main(int argc, char** argv) {
     try {
         require(argc >= 3, std::string("usage: ") + argv[0] +
                                " model.gguf reference.gguf [--depthwise=ssm|taps|cpu] [--allocator=sched|arena] "
-                               "[--attention=materialized|fused-softmax|flash] [--benchmark [--verify-repeats]]");
+                               "[--attention=materialized|fused-softmax|flash] [--benchmark [--verify-repeats]] "
+                               "[--wav audio.wav] [--export-output encoder.gguf]");
         using core_tinyasr::AttentionKernel;
         using core_tinyasr::DepthwiseKernel;
         std::optional<DepthwiseKernel> depthwise_flag;
@@ -48,6 +50,8 @@ int main(int argc, char** argv) {
         std::optional<bool> scheduled_flag;
         bool benchmark = false;
         bool verify_repeats = false;
+        const char* wav = nullptr;
+        const char* output = nullptr;
         for (int i = 3; i < argc; ++i) {
             const std::string_view flag(argv[i]);
             if (!depthwise_flag && (flag == "--depthwise=ssm" || flag == "--depthwise=taps"))
@@ -66,6 +70,10 @@ int main(int argc, char** argv) {
                 benchmark = true;
             else if (flag == "--verify-repeats" && !verify_repeats)
                 verify_repeats = true;
+            else if (flag == "--wav" && !wav && i + 1 < argc)
+                wav = argv[++i];
+            else if (flag == "--export-output" && !output && i + 1 < argc)
+                output = argv[++i];
             else
                 throw std::invalid_argument("unexpected argument " + std::string(flag));
         }
@@ -151,10 +159,34 @@ int main(int argc, char** argv) {
         std::unique_ptr<ggml_context, decltype(&ggml_free)> graph(
             ggml_init({scheduled ? metadata_size : arena_size, nullptr, scheduled}), ggml_free);
         require(graph != nullptr, "could not allocate the encoder diagnostic");
-        auto* input = ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, expected_input->ne[0], expected_input->ne[1]);
-        ggml_set_input(input);
-        std::vector<std::pair<ggml_tensor*, std::vector<float>>> position_inputs;
         const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.ctx, name.c_str()); };
+        ggml_tensor* input = nullptr;
+        ggml_tensor* graph_input = nullptr;
+        std::vector<float> fbank;
+        if (wav) {
+            const auto* expected_mel = ggml_get_tensor(metadata.get(), "mel_spectrogram");
+            require(expected_mel && expected_mel->ne[0] == 80 && expected_mel->ne[1] >= 9 &&
+                        expected_mel->ne[1] <= 1500 && expected_mel->ne[2] == 1 && expected_mel->ne[3] == 1,
+                    "invalid reference fbank shape");
+            const auto language = reference.get_f32("language_id");
+            const auto languages = config(model.get(), "n_langs", 16);
+            require(language.first && language.second == 1 && std::isfinite(*language.first) &&
+                        *language.first >= 0.0f && *language.first < languages && std::floor(*language.first) == *language.first,
+                    "invalid reference language ID");
+            fbank = tinyasr_wav_fbank(wav, expected_mel->ne[1]);
+            graph_input = ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, 80, expected_mel->ne[1]);
+            input = core_tinyasr::build_frontend(graph.get(), graph_input, find, zapformer,
+                                                 static_cast<unsigned>(*language.first), languages).stages.back();
+            require(std::equal(std::begin(expected_input->ne), std::end(expected_input->ne), input->ne) &&
+                        ggml_is_contiguous(input),
+                    "native frontend output has a different encoder input shape");
+            ggml_set_output(input);
+        } else {
+            graph_input = input =
+                ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, expected_input->ne[0], expected_input->ne[1]);
+        }
+        ggml_set_input(graph_input);
+        std::vector<std::pair<ggml_tensor*, std::vector<float>>> position_inputs;
         const auto positions = [&](int64_t frames, int width) {
             auto values = zapformer ? core_tinyasr::zapformer_relative_encoding(frames)
                                     : core_tinyasr::zipformer_relative_encoding(frames, width);
@@ -223,24 +255,27 @@ int main(int argc, char** argv) {
                 std::printf("depthwise_frame %s\n", core_cpu_depthwise::frame_kernel_name());
         }
         std::vector<float> readback;
-        const auto compare = [&] {
-            for (int i = 0; i <= layers; ++i) {
-                const auto name = stage_name(i);
-                const auto* actual = tensor(i);
-                const auto count = static_cast<size_t>(ggml_nelements(actual));
-                const auto* data = static_cast<const float*>(actual->data);
-                if (scheduled) {
-                    readback.resize(count);
-                    ggml_backend_tensor_get(actual, readback.data(), 0, ggml_nbytes(actual));
-                    data = readback.data();
-                }
-                const auto report = reference.compare(name, data, count, crispasr_diff::Ref::COS_FIRST_DIM);
-                require(report.found && report.n_nonfinite == 0 && report.n_elem == count,
-                        "invalid encoder comparison " + name);
-                std::printf("%s %zu max_abs=%.8g rms=%.8g cos_min=%.8g cos_mean=%.8g norm_ratio=%.8g\n", name.c_str(),
-                            report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean,
-                            report.norm_ratio);
+        const auto read = [&](const ggml_tensor* actual) {
+            if (scheduled) {
+                readback.resize(ggml_nelements(actual));
+                ggml_backend_tensor_get(actual, readback.data(), 0, ggml_nbytes(actual));
+                return static_cast<const float*>(readback.data());
             }
+            return static_cast<const float*>(actual->data);
+        };
+        const auto compare_tensor = [&](const std::string& name, const ggml_tensor* actual) {
+            const auto count = static_cast<size_t>(ggml_nelements(actual));
+            const auto report = reference.compare(name, read(actual), count, crispasr_diff::Ref::COS_FIRST_DIM);
+            require(report.found && report.n_nonfinite == 0 && report.n_elem == count,
+                    "invalid encoder comparison " + name);
+            std::printf("%s %zu max_abs=%.8g rms=%.8g cos_min=%.8g cos_mean=%.8g norm_ratio=%.8g\n", name.c_str(),
+                        report.n_elem, report.max_abs, report.rms, report.cos_min, report.cos_mean, report.norm_ratio);
+        };
+        const auto compare = [&] {
+            if (wav)
+                compare_tensor("encoder_input", input);
+            for (int i = 0; i <= layers; ++i)
+                compare_tensor(stage_name(i), tensor(i));
         };
         const auto set_input = [&](ggml_tensor* dst, const float* values) {
             if (scheduled)
@@ -250,7 +285,7 @@ int main(int argc, char** argv) {
         };
         for (int run = 0; run < (benchmark ? 4 : 1); ++run) {
             // The scheduler can reuse the storage of inputs after their final use.
-            set_input(input, source.first);
+            set_input(graph_input, wav ? fbank.data() : source.first);
             for (const auto& entry : position_inputs)
                 set_input(entry.first, entry.second.data());
             const auto compute_start = Clock::now();
@@ -266,6 +301,18 @@ int main(int argc, char** argv) {
         }
         if (!verify_repeats)
             compare();
+        if (output) {
+            std::unique_ptr<gguf_context, decltype(&gguf_free)> captured(gguf_init_empty(), gguf_free);
+            require(captured != nullptr, "could not allocate native encoder output metadata");
+            for (const char* key : {"crispasr.ref.tinyasr_language", "crispasr.ref.tinyasr_source_sha256",
+                                    "crispasr.ref.tinyasr_revision"})
+                gguf_set_val_str(captured.get(), key, value(file.get(), key).c_str());
+            gguf_set_val_str(captured.get(), "crispasr.ref.tinyasr_encoder_input", wav ? "wav" : "reference");
+            ggml_set_name(encoder_output, "encoder_output");
+            gguf_add_tensor(captured.get(), encoder_output);
+            gguf_set_tensor_data(captured.get(), "encoder_output", read(encoder_output));
+            require(gguf_write_to_file(captured.get(), output, false), "could not write native encoder output");
+        }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "TinyASR encoder: %s\n", e.what());
         return 1;
