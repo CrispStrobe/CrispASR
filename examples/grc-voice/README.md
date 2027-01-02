@@ -110,3 +110,5 @@ These checks measure the combined synthesis and recognition path. A Greek
 reader still needs to assess the audio.
 
 See also the [controlled Whisper comparison](quality.md) with human Modern Greek recordings and upstream nano output.
+
+Prepare a [local listening study](listening.md) to compare the current reader with a pre-clamp gain alternative and seven human controls. No listener approval has been recorded.

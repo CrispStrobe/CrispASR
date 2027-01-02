@@ -1,3 +1,12 @@
+## 2027-01-02 — Greek listening controls
+
+The [local playback study](examples/grc-voice/listening.md) matched the
+reference durations on 15 prompts. Isolated ἡ and τὰ were unusually quiet
+in both the original and the port. The packet includes three spoken
+Classical Attic reconstructions and four human Modern Greek sentences.
+No expert ballots, recordings or weights are bundled. Production audio
+remains unchanged.
+
 ## 2027-01-02 — Greek speech readback with human controls
 
 [Colab CPU diagnostics](examples/grc-voice/quality.md) found equal
