@@ -83,15 +83,18 @@ class TeacherForcedLayout(unittest.TestCase):
 
 
 class FrozenSearchFrames(unittest.TestCase):
-    def archive(self, language, rows, value=0.0):
+    def archive(self, language, rows, value=0.0, wav=False):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         path = Path(scratch.name) / "encoder.gguf"
         fixture = search.search_fixture(language)
+        metadata = {"tinyasr_language": language, "tinyasr_revision": search.REVISION,
+                    "tinyasr_source_sha256": fixture["pack_sha256"]}
+        if wav:
+            metadata["tinyasr_encoder_input"] = "wav"
         decoder.write_gguf_archive(
             {"encoder_output": np.full((rows, 512), value, dtype=np.float32)},
-            {"tinyasr_language": language, "tinyasr_revision": search.REVISION,
-             "tinyasr_source_sha256": fixture["pack_sha256"]}, path)
+            metadata, path)
         fixture["v2_packed_encoder_reference_sha256"] = search.sha256(path)
         return path, fixture
 
@@ -112,6 +115,19 @@ class FrozenSearchFrames(unittest.TestCase):
             search.encoder_frames(path, fixture)
         with self.assertRaisesRegex(ValueError, "unsupported"):
             search.search_fixture("unknown")
+
+    def test_native_frames_require_their_own_digest_and_wav_metadata(self):
+        path, _ = self.archive("ko", 80, wav=True)
+        original = search.search_fixture("ko")
+        digest = search.sha256(path)
+        self.assertEqual(search.encoder_frames(path, original, digest).shape, (80, 512))
+        with self.assertRaisesRegex(ValueError, "exact packed"):
+            search.encoder_frames(path, original)
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            search.encoder_frames(path, original, "0" * 64)
+        unstamped, fixture = self.archive("ko", 80)
+        with self.assertRaisesRegex(ValueError, "tinyasr_encoder_input"):
+            search.encoder_frames(unstamped, fixture, search.sha256(unstamped))
 
     def test_reject_nonfinite_encoder_frames(self):
         path, fixture = self.archive("ko", 80, np.nan)

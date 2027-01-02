@@ -8,6 +8,11 @@
   difference occurred with the duration matrix retained in F32.
 - [Decoder evidence](docs/validation/tinyasr-native-search-20270102.json).
   Full-file English and Korean parity, timing and memory remain pending.
+- Kaggle CPU compiled the combined native WAV graph and decoder probes.
+  English F32 and Q8_0 and Korean F32 matched the final token IDs and
+  encoder frames on one clip per language. The Korean beam difference
+  followed the encoder inputs when Rust and ggml were scored on the same
+  native frames. [WAV evidence](docs/validation/tinyasr-native-wav-20270102.json).
 
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 

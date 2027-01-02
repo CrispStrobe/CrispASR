@@ -468,6 +468,12 @@ The WAV probe uses the reference language slot and evaluates one utterance
 on its encoder clock. File-mode VAD, segmentation, text assembly and
 timestamp remapping still require their own comparison.
 
+To isolate decoder behavior on the exported frames, run
+`tools.reference_backends.tinyasr_search` with `--native-encoder-output`
+and `--native-encoder-sha256` in place of `--encoder-reference`. Use the
+exported archive as the native decoder probe input as well. The Rust
+capture verifies the archive digest, WAV marker, model pack and dimensions.
+
 ### Korean search on frozen encoder frames
 
 Use the [Korean encoder fixture](cpu-zapformer-encoder-20270101.json) and
