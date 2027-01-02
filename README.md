@@ -13,9 +13,11 @@ $ crispasr --backend qwen3 -m auto      -f samples/jfk.wav                    # 
 $ crispasr --backend kokoro -m auto --tts "Hello world" --tts-output out.wav  # TTS
 ```
 
-No Python. No PyTorch. No separate per-model binary. No `pip install`. Just one C++ binary and a GGUF file.
+Most models run directly from GGUF without Python or PyTorch. Some backends
+use other formats. [Telegram TinyASR](#telegram-tinyasr) loads a CPU provider
+and a TZF language pack. Run `crispasr --list-backends` to check your build.
 
-**Browser**: All backends compile to WebAssembly (4.3 MB) via `build-wasm.sh`.
+**Browser**: Build the WebAssembly target via `build-wasm.sh`.
 Multithreaded, runs entirely client-side with COOP/COEP headers.
 
 **Demo**: [HuggingFace Space](https://huggingface.co/spaces/cstr/CrispASR) —
@@ -38,9 +40,9 @@ live transcription + TTS + language detection, auto-deployed from `hf-space/`.
 - [Supported backends](#supported-backends) — [ASR](#asr-backends) + [TTS](#text-to-speech-models) + [translation](#translation) + [post-processing](#post-processing-models) + [music & audio analysis](#music--audio-analysis)
 - [Feature matrix](#feature-matrix)
 - [Install & build](#install--build) — quick install (full guide in [docs/install.md](docs/install.md)); **[which prebuilt Linux tarball to download](docs/install.md#prebuilt-linux-tarballs--which-one-to-download-355)** — the `-vulkan` build requires the Vulkan driver and does **not** fall back to CPU (the `-cuda` tarballs do since v0.8.30, the `-hip` tarball since #586)
-- [Quick start — ASR](#quick-start)
+- [Quick start — ASR](#quick-start) · [Telegram TinyASR](#telegram-tinyasr)
 - [Troubleshooting](docs/troubleshooting.md) — it printed the banner and stopped, reading the exit code, `--no-gpu` bisect, which Windows zip
-- [**Text-to-Speech (TTS)**](docs/tts.md) — 52 engines: Kokoro, Qwen3-TTS, VibeVoice, dots.tts, Orpheus, Chatterbox, IndexTTS, Irodori, VoxCPM2, CosyVoice3, CSM, Dia, Zonos, Bark, Piper, MeloTTS, and more
+- [**Text-to-Speech (TTS)**](docs/tts.md) — Kokoro, Qwen3-TTS, VibeVoice, dots.tts, Orpheus, Chatterbox, IndexTTS, Irodori, VoxCPM2, CosyVoice3, CSM, Dia, Zonos, Bark, Piper, MeloTTS, and more
 - [Streaming & live transcription](docs/streaming.md)
 - [Server mode (HTTP API)](docs/server.md)
 - [Concurrency, parallelism & scaling](docs/concurrency.md) — how one transcription uses multiple cores, concurrent server requests (`--server-workers`), bulk offline transcription, replicas behind a load balancer
@@ -158,13 +160,31 @@ CrispASR ships **156 backends** (see the [generated feature matrix](docs/feature
 **74 TTS engines** for synthesis. It also ships audio-to-audio S2S backends,
 including Sidon restoration and the VoxCPM2 AudioVAE speech upscaler; see the [feature matrix](docs/feature-matrix.md)
 for the complete capability list.
-Pick at the CLI with `--backend NAME`, or omit it to let the binary auto-detect
-from the GGUF metadata. Jump to the [TTS table](#text-to-speech-models) for the synthesis side.
+Use `crispasr --list-backends-json` for
+the capabilities of your binary. Pick a name with `--backend NAME` or let
+CrispASR detect a supported file header. [See the synthesis models](#text-to-speech-models).
+
+<details>
+<summary>Additional CLI names by task and model family</summary>
+
+| Family | Values for `--backend` |
+|---|---|
+| Persian transcription | `quds-fa` |
+| Multilingual transcription | `omniasr-300m`, `omniasr-llm-1b` |
+| German Moonshine | `moonshine-streaming-small-de-onnx`, `moonshine-streaming-tiny-de-onnx`, `moonshine-tiny-de-phreak87-onnx` |
+| German Orpheus | `lex-au-orpheus-de`, `kartoffel-orpheus-de-natural`, `kartoffel-orpheus-de-synthetic` |
+| Pocket TTS | `pocket-tts-de`, `pocket-tts-es`, `pocket-tts-it`, `pocket-tts-pt`, `pocket-tts-fr` |
+| Speech synthesis | `tada-1b`, `bark-tts`, `dia-tts`, `supertonic-tts`, `csm-tts` |
+| Singing and voice conversion | `omnivoice-singing`, `rvc-svc`, `meanvc2` |
+| Chords and beats | `btc-chords`, `beat-this` |
+
+</details>
 
 ### ASR backends
 
 | Backend | Model | Architecture | Languages | License |
 |---|---|---|---|---|
+| [**tinyasr**](#telegram-tinyasr) | [Telegram TinyASR packs](https://huggingface.co/TelegramMessenger/TinyASR) | INT4 Zipformer or Zapformer, CPU provider, recorded and live decoding | Pack-specific, e.g. `en-ru-uk`, `hi-mr-ur`, `ar`, `ko` | Apache-2.0 |
 | **whisper** | [`ggml-base.en.bin`](https://huggingface.co/ggerganov/whisper.cpp/) and all OpenAI Whisper variants | Encoder-decoder transformer | 99 | MIT |
 | **whisper** | [`distil-whisper/distil-large-v3`](https://huggingface.co/cstr/distil-large-v3-GGUF) | Distilled Whisper: 32L encoder + 2L decoder (6.3x faster) | English | MIT |
 | **thewhisper** | [`TheStageAI/thewhisper-large-v3-turbo`](https://huggingface.co/cstr/thewhisper-large-v3-turbo-GGML) | Whisper large-v3-turbo checkpoint (32L encoder + 4L decoder, 128 mels; standard whisper runtime, `--backend thewhisper -m auto`) | 99 | CC-BY-4.0 |
@@ -517,10 +537,6 @@ for the per-task flags and output formats.
 
 ## Feature matrix
 
-**Telegram TinyASR** (`--backend tinyasr`) supports recorded transcription,
-word timing and live partials using the upstream CPU provider and TZF packs.
-[Setup and validation](docs/validation/tinyasr-cpu.md)
-
 Run `crispasr --list-backends` to see it live. Each backend declares capabilities at runtime; if you ask for a feature the selected backend does not support, CrispASR prints a warning and silently ignores the flag.
 
 **Sortable / filterable view:** [`docs/feature-matrix.html`](docs/feature-matrix.html) — click any column header to sort, type to filter rows, click cap pills to require a capability. Generated from `crispasr --list-backends-json` (single source of truth — drift impossible). Regenerate via `python tools/gen-feature-matrix.py`. A Markdown twin lives at [`docs/feature-matrix.md`](docs/feature-matrix.md).
@@ -825,6 +841,31 @@ Deeper ASR examples below. If this is your first run, use
 [Start here](#start-here) instead. For TTS, the runnable guide is
 [docs/tts.md](docs/tts.md) ([Text-to-Speech](#text-to-speech-models) below is
 the model catalogue).
+
+### Telegram TinyASR
+
+For recorded speech with word timestamps, [build the TinyASR C API v10
+provider](docs/validation/tinyasr-cpu.md#build-the-provider-and-run-a-pack).
+Set `CRISPASR_TINYASR_LIBRARY` to its absolute path. This example uses Linux.
+On macOS use `libtinyasr.dylib` and on Windows use `tinyasr.dll`.
+
+```sh
+export CRISPASR_TINYASR_LIBRARY=/absolute/path/to/libtinyasr.so
+hf download TelegramMessenger/TinyASR --revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239 \
+  models/en-ru-uk.tzf.gz models/silero_vad.onnx.gz --local-dir tinyasr-assets
+gzip -dk tinyasr-assets/models/en-ru-uk.tzf.gz tinyasr-assets/models/silero_vad.onnx.gz
+crispasr --backend tinyasr -m tinyasr-assets/models/en-ru-uk.tzf -l en -f samples/jfk.wav -ojf
+```
+
+Choose one language from a multilingual pack with `-l`. A single-language
+pack accepts `-l auto`. Keep `silero_vad.onnx` beside the uncompressed
+`.tzf` or point `CRISPASR_TINYASR_VAD` at it.
+
+[Live decoding](docs/streaming.md#tinyasr-live-decoding) returns partials.
+The [Hindi and English checks](docs/validation/tinyasr-cpu.md#matched-beam-english-and-hindi-subtitle-check)
+matched recorded word timings. English live runs differed by one word.
+The [ggml diagnostics](tools/tinyasr-ggml/README.md) test individual stages
+separately from this provider.
 
 ### Whisper (historical path, byte-identical to upstream whisper.cpp)
 
