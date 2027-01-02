@@ -147,3 +147,34 @@ matched inputs. The earlier missing-word result did not recur, its cause
 remains open, and the release gate still holds. The receipt pins the raw
 traces, logs and retained Linux replay archive so the next targeted check
 can reuse the build.
+
+### Inside the English live decoder
+
+A second [hosted CPU trace](tinyasr-live-decode-20270102.json) reused the
+verified CLI, CrispASR library, PCM fixture and C++ interposer. A scratch
+overlay on the pinned Rust provider captured speech probabilities,
+end-of-utterance scores, the exact compressed audio for each decode,
+encoder outputs, TDT hypotheses and ranked token/duration candidates.
+Both surfaces passed all recorded checks and retained the final “Ask.”
+
+The two streams agreed bit for bit on all 343 VAD rows, six end-of-utterance
+scores and two freeze boundaries. The fifth full decode ended at 1.84 s
+in Session and 1.80 s in HTTP. Session made 23 full decodes and HTTP made
+22. Across 11 common compressed-audio inputs, the encoder output and all
+output tokens, frame positions, probabilities and retained words agreed
+bit for bit. All 538 common TDT hypothesis rows around the last sentence
+agreed, including 568,128 token logits and 2,690 duration logits.
+
+The final common decode emitted these scores on the winning prefixes.
+Original frames map back to the input timeline in 40 ms units.
+
+| Piece | ID | Compressed frame | Original frame | Winning token logit | Runner-up logit |
+|---|---:|---:|---:|---:|---:|
+| `▁As` | 784 | 151 | 217 | 23.728870 | 17.018759 |
+| `k` | 1013 | 155 | 221 | 18.698322 | 16.479685 |
+| `▁what` | 174 | 163 | 229 | 24.145782 | 13.219122 |
+
+The trace localizes the observed intermediate divergence to the timing
+of decoder invocations with the native clock. The final omission from
+version 14 remains unresolved. Instrumentation affects timing, and the
+earlier failing path has no internal trace to compare.

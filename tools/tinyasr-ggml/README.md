@@ -329,6 +329,70 @@ duration logits. In the F32 arm they were 0.00039577484 and 0.00020599365.
 Streaming, duration-aware search and complete recognition remain separate
 validation boundaries. [Per-stage receipt](cpu-tdt-20270101.json)
 
+### Decoder matrix precision comparison
+
+Pass `f32`, `f16`, `q8_0` or `q4_k` as a third argument to
+`tinyasr-tdt-diff`. Use the same decoded F32 weight archive and the same
+F32 Rust reference for all four runs. The probe packs the three recurrent
+predictor matrices and four joiner matrices with ggml. Embeddings, the
+grouped convolution, biases, the predictor gate and all three frozen
+encoder inputs stay fixed. The probe reports packed matrix bytes,
+all 55 intermediate comparisons, and the IDs and runner-up margins for
+every token and duration ranking.
+
+To isolate a single matrix, append an exact tensor name and precision after
+the default. For example, `q8_0 joiner.duration_linear.weight=q4_k` changes the
+duration head alone. The probe prints the actual precision and byte count of
+each of the seven matrices.
+
+The four comparisons start from the published TinyASR pack after
+dequantization. They measure decoder sensitivity to an additional
+quantization step. The fixture uses forced histories and frozen frames.
+Full-file accuracy, the best beam path, weight precision of the encoder,
+and inference speed require independent checks.
+
+The published English pack stores these seven matrices in TZF INT8.
+Its full inventory contains 366 INT4, 16 INT8 and 423 F32 tensors. The
+published Korean pack contains 159 INT4, 7 INT8 and 404 F32 tensors.
+TZF's grouping and scales differ from GGML's Q8_0 and Q4_K layouts.
+
+Kaggle CPU version 2 ran all four arms against the same Rust F32 logits.
+The floor was 0.999 minimum per-row cosine with exact top token and
+duration IDs. Matrix bytes exclude the rest of the model.
+
+| Matrix precision | Matrix bytes | Minimum cosine | Token top-1 | Duration top-1 | Max absolute token / duration logit error |
+|---|---:|---:|---:|---:|---:|
+| F32 | 17,901,568 | 1.0 | 18/18 | 18/18 | 0.000396 / 0.000206 |
+| F16 | 8,950,784 | 0.99999994 | 18/18 | 18/18 | 0.006506 / 0.003939 |
+| Q8_0 | 4,755,104 | 0.99995369 | 18/18 | 18/18 | 0.170220 / 0.076271 |
+| Q4_K | 2,517,408 | 0.98016816 | 18/18 | 16/18 | 1.969069 / 0.923022 |
+
+With Q4_K, the encoder projection was the first stage below the floor
+at 0.99883503. The two duration differences both chose class 0 instead of
+2 on encoder frame 0, for the two teacher-forced histories that share
+their last two tokens. A changed duration can alter the destination frame
+even when the winning token stays the same.
+
+Version 3 isolated the affected stages. All four mixed arms matched 18/18
+token winners. The [precision receipt](cpu-decoder-quants-20270102.json)
+keeps every stage and ranking and the initial worker configuration error.
+
+| Default with one override | Matrix bytes | Minimum cosine | Duration top-1 |
+|---|---:|---:|---:|
+| Q8_0 with Q4_K duration head | 4,753,824 | 0.98721546 | 16/18 |
+| Q4_K with Q8_0 duration head | 2,518,688 | 0.99448693 | 16/18 |
+| Q8_0 with Q4_K encoder projection | 4,624,032 | 0.99788576 | 18/18 |
+| Q8_0 with Q4_K token head | 3,960,480 | 0.99895364 | 18/18 |
+
+Q4_K in the duration head alone reproduced the original two class changes.
+Restoring Q8_0 for that head restored those rows and exposed two different
+duration changes with the other matrices still in Q4_K. The encoder
+projection alone accounted for nine stages below the floor. The token head
+alone missed the floor on one logit stage. Q8_0 across the seven matrices is
+the smallest recipe to pass this check. Connecting the predictor and joiner
+to native search and measuring decoded accuracy and speed are still required
+for an end-to-end choice.
+
 ## English duration-search replay
 
 Replay full-context greedy search and beam-4 search over the same
