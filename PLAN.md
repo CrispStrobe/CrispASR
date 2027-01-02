@@ -1,9 +1,11 @@
 ### TinyASR file boundary replay (2027-01-02)
 
-- Capture the upstream file API's VAD flags, actual decoder windows, frame
-  maps and final timed units. Replay native tokens through the same file
-  formatter and compare the emitted text and timestamps.
-- Measure native and Rust on matched file inputs after the replay passes.
+- The pinned Rust file trace captures VAD and EOU events, decoded PCM windows,
+  frame maps and final timed units. English F32 and Q8_0 and Korean F32
+  reproduced every timed unit through Rust's file formatter on the two
+  retained clips. [File replay evidence](docs/validation/tinyasr-file-boundary-20270102.json).
+- The multi-piece fixture oracle ran on both languages. Kaggle returned 429
+  before creating the paired CPU job. The benchmark remains pending.
 
 ### TinyASR native decoder search (2027-01-02)
 
@@ -47,6 +49,9 @@
   downloads matched the pinned hashes. The JFK transcription and both
   synthesized speech roundtrips had zero normalized word errors.
   [Stock runtime smoke](docs/validation/stock-registry-smoke-20270102.json).
+- The three public asset URLs returned matching linked hashes and sizes.
+  Colab CPU allocation returned 503, so the direct cold-cache runtime
+  check remains pending.
 
 ### TinyASR GGUF publication and registry (2027-01-02)
 

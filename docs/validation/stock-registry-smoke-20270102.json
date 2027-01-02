@@ -151,5 +151,38 @@
       "multilingual accuracy panel",
       "paired runtime benchmark"
     ]
+  },
+  "direct_endpoint_followup": {
+    "date": "2027-01-02",
+    "scope": "Controller HTTP HEAD verified public pinned endpoint metadata.",
+    "assets": [
+      {
+        "url": "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/cohere-transcribe-2-nano-q8_0.gguf",
+        "redirect_status": 302,
+        "final_status": 200,
+        "linked_sha256": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+        "bytes": 504498240
+      },
+      {
+        "url": "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/backbone-ptq.gguf",
+        "redirect_status": 302,
+        "final_status": 200,
+        "linked_sha256": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
+        "bytes": 663150624
+      },
+      {
+        "url": "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/zac-keep2.gguf",
+        "redirect_status": 302,
+        "final_status": 200,
+        "linked_sha256": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+        "bytes": 452325440
+      }
+    ],
+    "cold_runtime_status": "UNRUN",
+    "colab_cpu_allocation_http_status": 503,
+    "owned_worker_allocated": false,
+    "latest_release_version": "v0.8.61",
+    "latest_release_commit": "1c8cfaab997d4bec962faa0079798219f3af62b8",
+    "release_contains_registry_change_869": false
   }
 }

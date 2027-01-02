@@ -1,0 +1,477 @@
+{
+  "schema_version": 1,
+  "date": "2027-01-02",
+  "upstream_rust_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "ggml_revision": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "local_file_canary_source": "0e3d52095a7ee08251f17f77eed9d5f8f52c28d2",
+  "diagnostic_binaries_sha256": {
+    "rust_file_probe": "2cc50b68de47a55a74a649dee38b760665c8a00913bebecd48202fca9be8aea2",
+    "native_encoder": "04e1c4ac8c3f4be92e9d8778f8c9a6ed1e5f77fb26b2e2f1ceb35db48d850f08",
+    "native_decoder": "4600a31025422a48f1b4ac0126c9eaa109c3f7533f01f29110c3e826b65f73f7"
+  },
+  "tested_file_canaries": {
+    "en": {
+      "rust_capture": {
+        "samples": 176000,
+        "pieces": 2,
+        "windows": 2,
+        "load_ms": 875.161479,
+        "decode_ms": 2215.923561
+      },
+      "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "timed_units": 22,
+      "windows": [
+        {
+          "name": "window-0000",
+          "start_frame": 0,
+          "opened_frame": 0,
+          "end_frame": 67,
+          "reused_eou": true,
+          "samples": 39040,
+          "map_count": 61,
+          "encoder_frames": 59,
+          "pcm_sha256": "f2df2e374bd6db742c4dea3023c92273c5a50e19a00704f04e3345bd13a46a44",
+          "map_sha256": "cc789dacd7efe5552adf2e5ce49e4a4efb47a446872f95d20d2aab84ae95dea5",
+          "encoder": {
+            "exit_code": 0,
+            "peak_rss_kib": 252900,
+            "process_ms": 5360.23407895118
+          },
+          "encoder_cosine": {
+            "encoder_input": 0.99980438,
+            "encoder_layer_0": 0.99979705,
+            "encoder_layer_1": 0.99973553,
+            "encoder_layer_2": 0.99980974,
+            "encoder_layer_3": 0.99982601,
+            "encoder_layer_4": 0.9998582,
+            "encoder_layer_5": 0.99987543,
+            "encoder_layer_6": 0.99986041,
+            "encoder_layer_7": 0.99989933,
+            "encoder_layer_8": 0.99988484,
+            "encoder_layer_9": 0.9998253,
+            "encoder_layer_10": 0.9998647,
+            "encoder_layer_11": 0.99985278,
+            "encoder_layer_12": 0.99983448,
+            "encoder_layer_13": 0.9997769,
+            "encoder_layer_14": 0.99952322,
+            "encoder_output": 0.99965185
+          },
+          "native_encoder_sha256": "5677070f91c2e11fec0192f71b438897f335a0c73e51be2f25647a921d8b97e7",
+          "arms": {
+            "f32": {
+              "measurements": {
+                "exit_code": 2,
+                "peak_rss_kib": 261344,
+                "process_ms": 1692.190176108852
+              },
+              "search": "native_search beam=4 frames=59 prefixes=63 reference_steps=1144 native_steps=1148 common_steps=32 max_token_logp_delta=0.0693388 max_score_delta=0.189768 final_common=11 reference_tokens=11 native_tokens=11 final_match=1 decisions_match=0 native_search_ms=564.004",
+              "first_transition_difference": "first_transition_difference row=33 reference=6,1,0,1017,4,10 native=6,1,0,0,4,10",
+              "ids_equal": true,
+              "ids_and_frames_equal": true
+            },
+            "q8_0": {
+              "measurements": {
+                "exit_code": 2,
+                "peak_rss_kib": 266208,
+                "process_ms": 2876.2599790934473
+              },
+              "search": "native_search beam=4 frames=59 prefixes=63 reference_steps=1144 native_steps=1144 common_steps=35 max_token_logp_delta=0.0606251 max_score_delta=0.178616 final_common=11 reference_tokens=11 native_tokens=11 final_match=1 decisions_match=0 native_search_ms=583.297",
+              "first_transition_difference": "first_transition_difference row=36 reference=6,1,0,1016,4,10 native=6,1,0,0,3,9",
+              "ids_equal": true,
+              "ids_and_frames_equal": true
+            }
+          }
+        },
+        {
+          "name": "window-0001",
+          "start_frame": 67,
+          "opened_frame": 67,
+          "end_frame": 275,
+          "reused_eou": true,
+          "samples": 129280,
+          "map_count": 202,
+          "encoder_frames": 200,
+          "pcm_sha256": "7b63aee94299cc5161396a25dbc636aa7f18239801e21b4c369978cf2569305c",
+          "map_sha256": "ffbb090866659c22790389078e121f16e9a17e407b987cf83092402a146492c3",
+          "encoder": {
+            "exit_code": 0,
+            "peak_rss_kib": 293304,
+            "process_ms": 13794.50540500693
+          },
+          "encoder_cosine": {
+            "encoder_input": 0.99970603,
+            "encoder_layer_0": 0.99968284,
+            "encoder_layer_1": 0.99967653,
+            "encoder_layer_2": 0.99977458,
+            "encoder_layer_3": 0.99967307,
+            "encoder_layer_4": 0.99985677,
+            "encoder_layer_5": 0.99978542,
+            "encoder_layer_6": 0.99984413,
+            "encoder_layer_7": 0.99988264,
+            "encoder_layer_8": 0.99987173,
+            "encoder_layer_9": 0.99981523,
+            "encoder_layer_10": 0.99985129,
+            "encoder_layer_11": 0.99984419,
+            "encoder_layer_12": 0.99985075,
+            "encoder_layer_13": 0.99985075,
+            "encoder_layer_14": 0.99982065,
+            "encoder_output": 0.99986804
+          },
+          "native_encoder_sha256": "97c4b90ac4856f799758e3f2b7385838a9b83c016cfa60664266ab96be777cae",
+          "arms": {
+            "f32": {
+              "measurements": {
+                "exit_code": 2,
+                "peak_rss_kib": 263776,
+                "process_ms": 3844.0905900206417
+              },
+              "search": "native_search beam=4 frames=200 prefixes=147 reference_steps=3484 native_steps=3472 common_steps=39 max_token_logp_delta=0.130821 max_score_delta=0.197875 final_common=24 reference_tokens=24 native_tokens=24 final_match=1 decisions_match=0 native_search_ms=1455.18",
+              "first_transition_difference": "first_transition_difference row=40 reference=6,1,1,1027,2,8 native=6,1,1,1019,4,10",
+              "ids_equal": true,
+              "ids_and_frames_equal": true
+            },
+            "q8_0": {
+              "measurements": {
+                "exit_code": 2,
+                "peak_rss_kib": 268768,
+                "process_ms": 5106.191647937521
+              },
+              "search": "native_search beam=4 frames=200 prefixes=147 reference_steps=3484 native_steps=3468 common_steps=39 max_token_logp_delta=0.134782 max_score_delta=0.242292 final_common=24 reference_tokens=24 native_tokens=24 final_match=1 decisions_match=0 native_search_ms=1627.11",
+              "first_transition_difference": "first_transition_difference row=40 reference=6,1,1,1027,2,8 native=6,1,1,1019,4,10",
+              "ids_equal": true,
+              "ids_and_frames_equal": true
+            }
+          }
+        }
+      ],
+      "arms": {
+        "control": {
+          "status": "COMPARED",
+          "events_equal": true,
+          "measurements": {
+            "exit_code": 0,
+            "peak_rss_kib": 254036,
+            "process_ms": 2176.313372096047
+          },
+          "raw_unit_text_equal": true,
+          "piece_assignment_equal": true,
+          "exact_timed_units": true,
+          "max_start_drift_ms": 0.0,
+          "max_end_drift_ms": 0.0,
+          "expected_units": 22,
+          "actual_units": 22,
+          "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country."
+        },
+        "f32": {
+          "status": "COMPARED",
+          "events_equal": true,
+          "measurements": {
+            "exit_code": 0,
+            "peak_rss_kib": 254036,
+            "process_ms": 1962.9376120865345
+          },
+          "raw_unit_text_equal": true,
+          "piece_assignment_equal": true,
+          "exact_timed_units": true,
+          "max_start_drift_ms": 0.0,
+          "max_end_drift_ms": 0.0,
+          "expected_units": 22,
+          "actual_units": 22,
+          "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country."
+        },
+        "q8_0": {
+          "status": "COMPARED",
+          "events_equal": true,
+          "measurements": {
+            "exit_code": 0,
+            "peak_rss_kib": 254036,
+            "process_ms": 2059.526375029236
+          },
+          "raw_unit_text_equal": true,
+          "piece_assignment_equal": true,
+          "exact_timed_units": true,
+          "max_start_drift_ms": 0.0,
+          "max_end_drift_ms": 0.0,
+          "expected_units": 22,
+          "actual_units": 22,
+          "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country."
+        }
+      },
+      "audio_sha256": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0",
+      "native_minimum_encoder_cosine": 0.99952322,
+      "capture_events_sha256": "668c0bd755848e7551e680b272c15174bd6056dd249cefef69c8fd6ab7450a8b",
+      "rust_file_words_sha256": "126adc7b2e4359bc8c24115e3a875c875f21a336f499e6441875c9e64f1b1685"
+    },
+    "ko": {
+      "rust_capture": {
+        "samples": 52080,
+        "pieces": 1,
+        "windows": 1,
+        "load_ms": 1120.316907,
+        "decode_ms": 1940.871611
+      },
+      "transcript": "\ub0b4\uc77c \uc624\uc804\uc5d0 \ud68c\uc758 \uc790\ub8cc\ub97c \ubcf4\ub0b4\uc8fc\uc138\uc694.",
+      "timed_units": 15,
+      "windows": [
+        {
+          "name": "window-0000",
+          "start_frame": 0,
+          "opened_frame": 0,
+          "end_frame": 82,
+          "reused_eou": false,
+          "samples": 65280,
+          "map_count": 82,
+          "encoder_frames": 100,
+          "pcm_sha256": "5a7aad4d69423b2f28dcdc421dd43a43c7b042876d4d184e1532a6bd874bb49e",
+          "map_sha256": "685713a101abaccefc62deb9124a5abb3af03f3e395e4a374aad8a8a99107776",
+          "encoder": {
+            "exit_code": 0,
+            "peak_rss_kib": 291224,
+            "process_ms": 11292.182468110695
+          },
+          "encoder_cosine": {
+            "encoder_input": 1.0,
+            "encoder_layer_0": 0.99997288,
+            "encoder_layer_1": 0.99993002,
+            "encoder_layer_2": 0.99981815,
+            "encoder_layer_3": 0.99994344,
+            "encoder_layer_4": 0.99990857,
+            "encoder_layer_5": 0.99988025,
+            "encoder_layer_6": 0.99983013,
+            "encoder_layer_7": 0.99993616,
+            "encoder_layer_8": 0.99993026,
+            "encoder_layer_9": 0.99991202,
+            "encoder_layer_10": 0.99990189,
+            "encoder_layer_11": 0.99990827,
+            "encoder_layer_12": 0.99989098,
+            "encoder_layer_13": 0.99988592,
+            "encoder_layer_14": 0.99987853,
+            "encoder_layer_15": 0.9998619,
+            "encoder_layer_16": 0.99985027,
+            "encoder_layer_17": 0.99981093,
+            "encoder_layer_18": 0.99975365,
+            "encoder_layer_19": 0.99988526,
+            "encoder_layer_20": 0.99978179,
+            "encoder_layer_21": 0.99962336,
+            "encoder_layer_22": 0.99947649,
+            "encoder_output": 0.99951929
+          },
+          "native_encoder_sha256": "2140b12ae2e4df2720a639e15de8a00c9aa5fc32ba325f35971d20e421b4abb3",
+          "arms": {
+            "f32": {
+              "measurements": {
+                "exit_code": 2,
+                "peak_rss_kib": 278604,
+                "process_ms": 3042.156395036727
+              },
+              "search": "native_search beam=4 frames=100 prefixes=85 reference_steps=1504 native_steps=1504 common_steps=199 max_token_logp_delta=0.256751 max_score_delta=0.32564 final_common=12 reference_tokens=12 native_tokens=12 final_match=1 decisions_match=0 native_search_ms=1124.78",
+              "first_transition_difference": "first_transition_difference row=200 reference=19,0,3,1667,4,23 native=19,0,3,1596,1,20",
+              "ids_equal": true,
+              "ids_and_frames_equal": true
+            }
+          }
+        }
+      ],
+      "arms": {
+        "control": {
+          "status": "COMPARED",
+          "events_equal": true,
+          "measurements": {
+            "exit_code": 0,
+            "peak_rss_kib": 265808,
+            "process_ms": 1484.432214172557
+          },
+          "raw_unit_text_equal": true,
+          "piece_assignment_equal": true,
+          "exact_timed_units": true,
+          "max_start_drift_ms": 0.0,
+          "max_end_drift_ms": 0.0,
+          "expected_units": 15,
+          "actual_units": 15,
+          "transcript": "\ub0b4\uc77c \uc624\uc804\uc5d0 \ud68c\uc758 \uc790\ub8cc\ub97c \ubcf4\ub0b4\uc8fc\uc138\uc694."
+        },
+        "f32": {
+          "status": "COMPARED",
+          "events_equal": true,
+          "measurements": {
+            "exit_code": 0,
+            "peak_rss_kib": 265808,
+            "process_ms": 858.7236069142818
+          },
+          "raw_unit_text_equal": true,
+          "piece_assignment_equal": true,
+          "exact_timed_units": true,
+          "max_start_drift_ms": 0.0,
+          "max_end_drift_ms": 0.0,
+          "expected_units": 15,
+          "actual_units": 15,
+          "transcript": "\ub0b4\uc77c \uc624\uc804\uc5d0 \ud68c\uc758 \uc790\ub8cc\ub97c \ubcf4\ub0b4\uc8fc\uc138\uc694."
+        }
+      },
+      "audio_sha256": "71c0b51f617d958aa887e8e553366a427c81557a6744d685c43a4fafd4f04c52",
+      "native_minimum_encoder_cosine": 0.99947649,
+      "capture_events_sha256": "d36352d9e05401c12ca6111ec6d61d74ae16207eb20a9815a14decbe7abdace5",
+      "rust_file_words_sha256": "2608de094dcb9819fa61d4b8e1f206f2ec12abe34a2473c48c9ba9bceeba9d5a"
+    }
+  },
+  "rust_only_two_copy_panel": {
+    "en": {
+      "samples": 403200,
+      "duration_seconds": 25.2,
+      "copies": 2,
+      "inserted_silence_samples": 51200,
+      "pcm_sha256": "536887d980950e4e3bff713cda81c439e38e067688de2d0848cf1953a6604dd3",
+      "events_sha256": "9f11dd3c7883186a84069f57e38679275b123ccce70655662656a28635bd88ab",
+      "timed_words_sha256": "3cf168fdffe7f34597d33a79a530d76ae0ef1ba2e838d1c27c443c7b1d8b1a7a",
+      "pieces": 4,
+      "timed_units": 44,
+      "fixture_text_scores": {
+        "word_edits": 0,
+        "words": 44,
+        "character_edits": 0,
+        "characters": 166
+      },
+      "windows": [
+        {
+          "name": "window-0000",
+          "start_frame": 0,
+          "opened_frame": 0,
+          "end_frame": 67,
+          "reused_eou": true,
+          "samples": 39040,
+          "map_count": 61,
+          "encoder_frames": 59,
+          "pcm_sha256": "f2df2e374bd6db742c4dea3023c92273c5a50e19a00704f04e3345bd13a46a44",
+          "map_sha256": "cc789dacd7efe5552adf2e5ce49e4a4efb47a446872f95d20d2aab84ae95dea5"
+        },
+        {
+          "name": "window-0001",
+          "start_frame": 67,
+          "opened_frame": 67,
+          "end_frame": 275,
+          "reused_eou": true,
+          "samples": 129280,
+          "map_count": 202,
+          "encoder_frames": 200,
+          "pcm_sha256": "7b63aee94299cc5161396a25dbc636aa7f18239801e21b4c369978cf2569305c",
+          "map_sha256": "ffbb090866659c22790389078e121f16e9a17e407b987cf83092402a146492c3"
+        },
+        {
+          "name": "window-0002",
+          "start_frame": 350,
+          "opened_frame": 350,
+          "end_frame": 422,
+          "reused_eou": true,
+          "samples": 42240,
+          "map_count": 66,
+          "encoder_frames": 64,
+          "pcm_sha256": "41023a7033b407c5a09813e0dac9659cbd3e0affa20ac30cd979496b00e4fecd",
+          "map_sha256": "322fb47b379edb84cdd32e00a3ef70ca3c3cf045161dc732c68c5e71a08cc61c"
+        },
+        {
+          "name": "window-0003",
+          "start_frame": 422,
+          "opened_frame": 422,
+          "end_frame": 630,
+          "reused_eou": true,
+          "samples": 129280,
+          "map_count": 202,
+          "encoder_frames": 200,
+          "pcm_sha256": "7b63aee94299cc5161396a25dbc636aa7f18239801e21b4c369978cf2569305c",
+          "map_sha256": "8b649c2e1bc76c9b5b1164cffa734fd497d4ef4f64b2e83e978c73ba000baf1d"
+        }
+      ],
+      "original_token_replay": {
+        "pieces": 4,
+        "units": 44,
+        "replay_words_sha256": "3cf168fdffe7f34597d33a79a530d76ae0ef1ba2e838d1c27c443c7b1d8b1a7a",
+        "exact_words_and_events": true
+      }
+    },
+    "ko": {
+      "samples": 155360,
+      "duration_seconds": 9.71,
+      "copies": 2,
+      "inserted_silence_samples": 51200,
+      "pcm_sha256": "3f6d119f8f1ccdb23700d9c12699d15050016bb566ae4f8bc1a8184e7716c150",
+      "events_sha256": "7eaca1842ec7ea194e7232c137c752ab86a86c19a742b707961566c0414e7219",
+      "timed_words_sha256": "463baf00433128103db7dae0a20b908fa6d2cebc215681dc00db1364d0f3b3ae",
+      "pieces": 2,
+      "timed_units": 30,
+      "fixture_text_scores": {
+        "word_edits": 0,
+        "words": 10,
+        "character_edits": 0,
+        "characters": 30
+      },
+      "windows": [
+        {
+          "name": "window-0000",
+          "start_frame": 0,
+          "opened_frame": 0,
+          "end_frame": 139,
+          "reused_eou": false,
+          "samples": 79360,
+          "map_count": 104,
+          "encoder_frames": 122,
+          "pcm_sha256": "d30cd985ec6af3c477cb0526ec722dc75e4b5f4a5783be9e6116c9a71b48ae86",
+          "map_sha256": "d0a216e049eaee84bee9c73475dac73fc865643b3108d0e9eacb36a53ce7459a"
+        },
+        {
+          "name": "window-0001",
+          "start_frame": 139,
+          "opened_frame": 139,
+          "end_frame": 243,
+          "reused_eou": false,
+          "samples": 79360,
+          "map_count": 104,
+          "encoder_frames": 122,
+          "pcm_sha256": "63450edb728ba776dd6a3d35b17a6750af0ab27b19c29013eebfd7e3aae5759f",
+          "map_sha256": "3da7139169a611ef04ec20943fe9c3dd60126d8a07103d919942f8d613cd8b23"
+        }
+      ],
+      "original_token_replay": {
+        "pieces": 2,
+        "units": 30,
+        "replay_words_sha256": "463baf00433128103db7dae0a20b908fa6d2cebc215681dc00db1364d0f3b3ae",
+        "exact_words_and_events": true
+      }
+    }
+  },
+  "provider_attempts": {
+    "initial": {
+      "http_status": 429,
+      "method": "SaveKernel",
+      "worker_created": false,
+      "utc": "2027-01-02T12:01:35.458187+00:00"
+    },
+    "paired": {
+      "http_status": 429,
+      "method": "SaveKernel",
+      "worker_created": false,
+      "utc": "2027-01-02T12:03:07.527051+00:00"
+    },
+    "paired_source_commit": "cc4a7277851dd40d7a348705d0f357da1c88919c",
+    "paired_worker_sha256": "e7fad177e1f06455612e0c33abf04efbeebdaa9234c352c19a15f245a6a853c8"
+  },
+  "direct_replay_control": {
+    "source_commit": "c832c7a1799a749470d6527e8c7ae2b2ddb2e612",
+    "english_first_window": {
+      "encoder_export_bytes_equal": true,
+      "q8_0_token_rows_equal": true,
+      "encoded_sha256": "5677070f91c2e11fec0192f71b438897f335a0c73e51be2f25647a921d8b97e7"
+    }
+  },
+  "scope": {
+    "canaries": "One CPU core and one short recording per language, with a 1 GiB process limit. The compiled probes reuse archived CPU ggml libraries.",
+    "quality": "The native decoder supplied the token stream for each captured Rust window. Rust retained VAD, EOU, segmentation, timing and formatting.",
+    "timing": "Canary process metrics include diagnostic work and are not paired throughput samples.",
+    "panel_reference": "Two unchanged copies of each verified input with inserted silence. Labels are retained provider outputs.",
+    "remaining": [
+      "native two-copy replay on the off-machine CPU worker",
+      "paired staged-file throughput and peak RSS",
+      "native VAD and independent file window selection",
+      "independently labeled corpus WER/CER"
+    ]
+  }
+}
