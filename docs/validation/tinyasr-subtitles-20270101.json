@@ -1,0 +1,165 @@
+{
+  "kaggle_cpu_version": 14,
+  "offline": true,
+  "terminal": "ERROR",
+  "submitted_script_sha256": "778e1acdaf4b9441207871af63f5b28c04a140df6ab897a88f15a35ddc38f81c",
+  "terminal_log_sha256": "8aed1d8bf2f3cff1700d4c21115d63818440bec4c70690f83cc4e8276bd3d9bc",
+  "worker_receipt_sha256": "f17daed3064b406bc1bf47c8989baff9d3589589061b8ea2163ec723fc66b446",
+  "source": {
+    "rev": "988f11ce67e33c673b18d8544b554aa839306d16",
+    "tree": "662a8f220342ac8e8889fa3ce8d32174ba3edb5e",
+    "base_rev": "518b0f0567dd7623c13e8b6096194584cba576dc",
+    "submodules": {
+      "ggml": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+      "third_party/c2pa-audio": "e40329b83f16f67bb5ddc7bb13ae18de0a9376fc"
+    },
+    "files": 9199,
+    "delta_files": 175,
+    "upstream": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "upstream_files": 24,
+    "model_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "models": {
+      "hi-mr-ur.tzf.gz": {
+        "gzip_sha256": "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
+        "uncompressed_sha256": "8b936c34c4aa1857425c016e5e304db87419129d3509835fd539ade5ddd4a133"
+      },
+      "silero_vad.onnx.gz": {
+        "gzip_sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        "uncompressed_sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+      },
+      "en-ru-uk.tzf.gz": {
+        "gzip_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+        "uncompressed_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+      }
+    },
+    "assets": {
+      "tinyasr-source.bin": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+      "rust-native.bin": "dc6849f47aa5f13b58c5ae910670448136edcd32cb52739b67c1acd8954a3410",
+      "tinyasr-surfaces.bin": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b",
+      "crisp837-tree.bin": "52d0b997f2e187bda8224a240da20fe63217a9db573fbba55f4f55957811bbeb",
+      "crisp837-overlay.bin": "aff4735aab557d50c45c5f7dcfe81d09c5c115fc4fc5124586c060a5377c7de5",
+      "hi-fleurs-original.bin": "f9910565cad24bb9a7a3129d1e6a171393fd041d339f961c8233ba0bd1276fef",
+      "hi-mr-ur-tzf.bin": "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed"
+    },
+    "english": {
+      "source": "samples/jfk.wav",
+      "sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e"
+    },
+    "hindi": {
+      "dataset": "google/fleurs",
+      "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+      "license": "CC BY 4.0",
+      "archive": "data/hi_in/audio/dev.tar.gz",
+      "member": "dev/10028896103651079035.wav",
+      "id": "1601",
+      "source_sha256": "f9910565cad24bb9a7a3129d1e6a171393fd041d339f961c8233ba0bd1276fef",
+      "samples": 164160,
+      "pcm16_sha256": "1a99e263541aa0f1c8019d22d25b24f64f831b8dd286d8f1caa367863b308a78",
+      "conversion": "mono 16 kHz F32 to PCM16 with nearest-even rounding and clipping",
+      "credit": "Alexis Conneau et al., Google FLEURS. Hindi development split, item 1601.",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source_url": "https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/hi_in",
+      "transcript_source": "data/hi_in/dev.tsv",
+      "reference_sha256": "1604c71812d5d06028de0d6ebd710f0884f4a1300e08e804eec20e2667de486a"
+    },
+    "upstream_url": "https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "models_url": "https://huggingface.co/TelegramMessenger/TinyASR/tree/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models",
+    "source_sha256": {
+      "tools/validation/tinyasr/surfaces.py": "0359942a4554409a8005d04e6e07e618be3eee9ae9655af894e29c97c042e177",
+      "tools/validation/tinyasr/kaggle_cpu.py": "82b7b619f0d9dc8e0c1f62acea2a14b842c4206d9094737d365204ecf65b5fe4"
+    }
+  },
+  "passed": false,
+  "build": {
+    "options": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG",
+      "-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG",
+      "-DCRISPASR_BUILD_TESTS=OFF",
+      "-DGGML_NATIVE=OFF",
+      "-DGGML_CUDA=OFF",
+      "-DGGML_BLAS=OFF",
+      "-DCRISPASR_CURL=OFF",
+      "-DCRISPASR_OPUS=OFF",
+      "-DCRISPASR_AMR=OFF",
+      "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
+    ],
+    "jobs": 1,
+    "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "compile_seconds": 2193.523,
+    "rust_seconds": 20.949,
+    "configure_seconds": 7.237
+  },
+  "provider": {
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "library": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2"
+  },
+  "linked": {
+    "cli": "72f82e5f7f1ed686d53666cc19e6e32fc81e62e498a65fa8ffd155ded8126121",
+    "shared_library": "849b1436f1caa8fe5447152ba54465248d87b38e2ecde7f4e3a75bb1f35a3f26"
+  },
+  "logs_sha256": {
+    "rust.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "configure.log": "5763e8c92bfb417e481e7e82367b3018eaecbc3c20c17a6a205884755ffc4723",
+    "build.log": "95473b121c6de447738946e7b148642369065ac75ff6586dc8a0682245a02dbf",
+    "surfaces-hi.log": "3546797a74258f7d48708ce70b128f48d9af2f2c1227fa19a4c7652c6a877639",
+    "surfaces-en.log": "ffcdd26c35f69af84435d6ae309492a0c2825f8d3a6baec785ee6aa246ab53a1"
+  },
+  "cases": {
+    "en": {
+      "frames": 176000,
+      "pack": "en-ru-uk",
+      "beam": 4,
+      "threads": 2,
+      "passed": false,
+      "transcript": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "direct_words": 22,
+      "direct_segments": 2,
+      "direct_file_sha256": "82b56d752622b9b4167c3cf48d6e1f57b1d4bc05ee23a304c7f7ad1bc8245504",
+      "seconds": 11.0,
+      "failure": "ValueError: HTTP streaming final text 'And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.' differs from Session 'And so my fellow Americans. Ask not what your country can do for you. What you can do for your country.'",
+      "before_failure": "The English runner reached the final live comparison after passing recorded Session, CLI and HTTP text, CLI-vs-Session word timings, both subtitle format checks and one SSE completion.",
+      "missing": "Invalid-language rejection runs after the failed comparison. The worker saved raw CLI files only after successful exit, so English CLI artifacts, subtitle cue count and the additional direct-to-CLI word comparison are unavailable."
+    },
+    "hi": {
+      "frames": 164160,
+      "pack": "hi-mr-ur",
+      "beam": 4,
+      "threads": 2,
+      "passed": true,
+      "transcript": "वैज्ञानिकों का मानना है कि ओसे लोडस्कंद के द्वारा जानवरों का पीछा करते और खाते हैं, ये सूखते हुए कि वे ज़मीन पर कहाँ रहे होंगे.",
+      "direct_words": 26,
+      "direct_segments": 1,
+      "surfaces": {
+        "cli": true,
+        "session": true,
+        "http": true,
+        "stream": "वैज्ञानिकों का मानना है कि ओसे लोडस्कंद के द्वारा जानवरों का पीछा करते और खाते हैं, ये सूखते हुए कि वे ज़मीन पर कहाँ रहे होंगे.",
+        "partials": 17,
+        "http_stream_chunks": 18,
+        "subtitle_cues": 1,
+        "beam_size": 4,
+        "timed_words": 26
+      },
+      "artifacts": {
+        "cli-hi.json": "5d37426aad2a8a04986d26b75d3e495c08678a725fa536260ff2947da1bbc5f6",
+        "cli-hi.srt": "483b765a0ae962ccbbaf36af8aaaaed83b16eead2aa3eb9049f64d1c7a012733",
+        "cli-hi.vtt": "bd6c76115f0b06c69e51809e9567464da25747947b077201f2096db54f47b4a7"
+      },
+      "provider_words_match": true,
+      "direct_file_sha256": "929f2ed0273fc24e4916df6f776857c99469aa23a7c635d948fd2fc6d99d3592",
+      "seconds": 10.26,
+      "cue_offsets_ms": [
+        {
+          "from": 0,
+          "to": 9440
+        }
+      ]
+    }
+  },
+  "scope": "Linux CPU with beam four and two threads. The C API file decoder supplied the expected transcript. Live HTTP and Session used separate live recognitions with the same provider. This checks integration on two clips and gives no corpus accuracy, device, editor integration or release verdict.",
+  "unpassed": [
+    "en"
+  ],
+  "observed_terminal_utc": "2027-01-01T22:53:18Z"
+}

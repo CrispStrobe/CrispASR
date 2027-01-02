@@ -1,0 +1,154 @@
+{
+  "pins": {
+    "upstream": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "model_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "english": {
+      "source": "samples/jfk.wav",
+      "sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "s16_sha256": "a29462b8ebd467318000e683b9117ade46230d3255ed2024e7db894abd9b38c9"
+    },
+    "models": {
+      "en-ru-uk.tzf.gz": {
+        "gzip_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+        "uncompressed_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+      },
+      "silero_vad.onnx.gz": {
+        "gzip_sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        "uncompressed_sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+      }
+    },
+    "assets": {
+      "tinyasr-source.bin": "90c358938279eac0461063635dff6114a89310f03c0029caadbbe6fcd2d3c5b1",
+      "rust-native.bin": "dc6849f47aa5f13b58c5ae910670448136edcd32cb52739b67c1acd8954a3410",
+      "tinyasr-surfaces.bin": "1b3d88f70ead715e09a94c790e81161595d39b785f1813e3f078d2e53c100c8b"
+    },
+    "harness_sha256": "d05e2f5c7a4c4707d0c8a7d783a351ed177e0a229bea95c00befb028015263ca",
+    "v14": {
+      "rev": "988f11ce67e33c673b18d8544b554aa839306d16",
+      "script": "778e1acdaf4b9441207871af63f5b28c04a140df6ab897a88f15a35ddc38f81c",
+      "receipt": "3990e58707a8e4669335d677bdc71164b0f2dbc90dd227af9c82c22bf0ffad31",
+      "live_log": "ffcdd26c35f69af84435d6ae309492a0c2825f8d3a6baec785ee6aa246ab53a1",
+      "provider": {
+        "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+        "library": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2"
+      },
+      "texts": {
+        "http": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+        "session": "And so my fellow Americans. Ask not what your country can do for you. What you can do for your country."
+      }
+    }
+  },
+  "complete": true,
+  "arms": {
+    "fast": {
+      "step_seconds": 0.0001,
+      "clock_callback_calls": 616,
+      "pushes": 110,
+      "finishes": 1,
+      "events": {
+        "partial": 23,
+        "eou": 6,
+        "commit": 3
+      },
+      "event_total": 32,
+      "nonempty_calls": 25,
+      "commits_at": [
+        27,
+        102,
+        110
+      ],
+      "elapsed_s": 11.2664,
+      "final": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "matches": {
+        "http": true,
+        "session": false
+      },
+      "events_sha256": "41df429f6a0eade54f720f2231977686736d410bcffb9bed5eb1ada28d16bf53"
+    },
+    "slow": {
+      "step_seconds": 0.03,
+      "clock_callback_calls": 108,
+      "pushes": 110,
+      "finishes": 1,
+      "events": {
+        "partial": 23,
+        "eou": 6,
+        "commit": 3
+      },
+      "event_total": 32,
+      "nonempty_calls": 25,
+      "commits_at": [
+        27,
+        102,
+        110
+      ],
+      "elapsed_s": 9.7447,
+      "final": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "matches": {
+        "http": true,
+        "session": false
+      },
+      "events_sha256": "dfb72b786a134c4080b22aa7193d5ef971450b69bc96541cc6fcc9e64f1f072a"
+    },
+    "native": {
+      "step_seconds": null,
+      "clock_callback_calls": 0,
+      "pushes": 110,
+      "finishes": 1,
+      "events": {
+        "partial": 22,
+        "eou": 6,
+        "commit": 3
+      },
+      "event_total": 31,
+      "nonempty_calls": 26,
+      "commits_at": [
+        27,
+        110
+      ],
+      "elapsed_s": 7.358,
+      "final": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "matches": {
+        "http": true,
+        "session": false
+      },
+      "events_sha256": "c5ddc641902df50ac01185b34daa09dc67297b0d3cc39becb8875b47edb58296"
+    }
+  },
+  "verified_inputs": {
+    "samples": 176000,
+    "seconds": 11,
+    "hz": 16000,
+    "chunk": 1600,
+    "lang": "en",
+    "beam": 4,
+    "threads": 2,
+    "context": "",
+    "low_cpu": 0,
+    "f32_sha256": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0"
+  },
+  "build": {
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "library": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2",
+    "flags": [
+      "--edition=2024",
+      "--crate-name=tinyasr",
+      "--crate-type=cdylib",
+      "--cfg=feature=\"std\"",
+      "--cfg=feature=\"c-api\"",
+      "-Copt-level=2",
+      "-Cpanic=abort",
+      "-Ccodegen-units=2",
+      "-Clinker=cc",
+      "-Clink-self-contained=no",
+      "-Clink-arg=-fuse-ld=bfd"
+    ],
+    "same_binary_as_v14": true
+  },
+  "terminal": "COMPLETE",
+  "offline_cpu": true,
+  "worker_version": 1,
+  "script_sha256": "8207f5492efb91c3a8872f358f0e0c4bb8aae5d1574c250535359a9f1bc45459",
+  "raw_receipt_sha256": "1b667e097226b0fa76f3757f7900507b6b62da1c753e9c8c708ed47ffa64bf9b",
+  "scope": "One English fixture using the upstream C ABI. No CrispASR execution. Natural clock readings from v14 were not retained. The v14 live mismatch remains a failed acceptance check."
+}
