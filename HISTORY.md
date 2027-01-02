@@ -1,3 +1,14 @@
+## 2027-01-02 — Greek speech checks
+
+Verified CLI, shared API and headless reader output on a short phrase.
+Added four polytonic Greek phrases to the [round-trip tests](examples/grc-voice/README.md#repeat-the-transcription-check).
+Both OmniASR models exceeded the error limit for both voices.
+
+A 92-word reading of John 1:1–8 produced 650,240 samples across two chunks.
+The joined output exactly matched separate synthesis of each chunk.
+The reference produced 822,016 samples with punctuation. After lowercasing
+and removing punctuation, both produced 650,240 samples with correlation 0.992.
+
 ## 2027-01-01 — Experimental Ancient Greek speech
 
 Added the opt-in CPU backend [mms-grc](examples/grc-voice/README.md),

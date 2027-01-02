@@ -91,7 +91,7 @@ The word score preserves accents. Case folding treats iota subscript and
 adscript alike. The additional letter count ignores combining marks and
 spaces and leaves the pass threshold unchanged.
 
-CPU measurements using the C APIs at `e59f702fc`, two threads, beam size
+CPU measurements using the C APIs with Greek CTC mapping, two threads, beam size
 one and the same recognizer settings for each pair gave these edit counts
 over 14 words and 64 letters. The reference column uses the original
 runtime above. The port column uses the independent CPU implementation.
