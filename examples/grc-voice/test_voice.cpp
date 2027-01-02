@@ -19,11 +19,11 @@ void check(bool condition, const std::string& message) {
         throw std::runtime_error(message);
 }
 
-Audio speak(const mms_grc_context* ctx, const std::string& text, int expected) {
+Audio speak(const mms_grc_context* ctx, const std::string& text, int expected = -1) {
     int count = -1;
     Pcm pcm(mms_grc_synthesize(ctx, text.c_str(), &count), std::free);
-    check(pcm && count == expected, text + " expected " + std::to_string(expected) + " samples, got " +
-                                       std::to_string(count));
+    check(pcm && count > 0 && (expected < 0 || count == expected),
+          text + " expected " + std::to_string(expected) + " samples, got " + std::to_string(count));
     Audio samples(pcm.get(), pcm.get() + count);
     check(std::all_of(samples.begin(), samples.end(), [](float v) { return std::isfinite(v) && std::abs(v) <= 1; }),
           "Invalid PCM for " + text);
@@ -60,7 +60,27 @@ int main(int argc, char** argv) {
         check(reference == speak(model, u8"χαι\u0342ρε", 34560), "NFC and NFD audio differ");
         check(reference == speak(model, u8"ΧΑΙ\u0342ΡΕ", 34560), "Uppercase and lowercase audio differ");
 
+        const std::string second = u8"θεός";
+        auto tail = speak(model, second);
+        Audio separate = reference;
+        separate.insert(separate.end(), tail.begin(), tail.end());
+        for (auto sep : {". ", "! ", "? ", "... ", "\n", "\n\n", "\r\n", ".\t", ".   "}) {
+            check(speak(model, greeting + sep + second) == separate,
+                  std::string("Incorrect sentence boundary for ") + sep);
+        }
+        auto joined = speak(model, greeting + " " + second);
+        check(joined != separate, "Ordinary space started a new sentence");
+        for (auto sep : {", ", u8"· ", "; ", ": ", u8"… ", u8"· ", u8"; ", "\r", "\t", u8"\u2028", ".\" ", ".) ",
+                         u8".» ", u8"。 "}) {
+            check(speak(model, greeting + sep + second) == joined,
+                  std::string("Unexpected sentence boundary for ") + sep);
+        }
+        check(speak(model, greeting + "." + second) != separate, "Period without whitespace split the sentence");
+        check(speak(model, greeting + "...!?") == reference, "Trailing punctuation changed the audio");
+
         reject(model, nullptr);
+        reject(model, ".!? \n...");
+        reject(model, u8"χαῖρε. 中");
         reject(model, "");
         reject(model, " \n\t ");
         reject(model, "\xc0\xaf");
@@ -73,14 +93,20 @@ int main(int argc, char** argv) {
             oversized += u8"α";
         reject(model, oversized.c_str());
 
-        // A 254-letter word fills the chunk regardless of how spaces are encoded.
-        std::string first;
-        for (int i = 0; i < 50; ++i)
-            first += greeting;
-        first += u8"θεός";
+        std::string repeated = greeting;
+        for (int i = 1; i < 43; ++i)
+            repeated += " " + greeting;
+        speak(model, repeated, 324352);
+
+        // 170 + 170 + 168 letters, two spaces and BOS/EOS fill all 512 IDs.
+        std::string stem;
+        for (int i = 0; i < 33; ++i)
+            stem += greeting;
+        const auto word = stem + greeting;
+        const auto first = word + " " + word + " " + stem + u8"καὶ";
         int n = 0;
         Pcm prefix(mms_grc_synthesize(model, first.c_str(), &n), std::free);
-        check(prefix && n > 0, "Failed to synthesize a full 254-token chunk");
+        check(prefix && n > 0, "Failed to synthesize a full 512-token chunk");
         auto combined = speak(model, first + " " + greeting, n + 34560);
         check(std::equal(prefix.get(), prefix.get() + n, combined.begin()), "Split changed the first chunk");
         check(std::equal(reference.begin(), reference.end(), combined.begin() + n), "Split changed the last word");

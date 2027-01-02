@@ -47,7 +47,10 @@ build/bin/crispasr --backend mms-grc -m voices/grc.cfvoice \
 
 Select `mms-grc` explicitly in the shared session API as well. Use polytonic
 Greek, preferably NFC. The vocabulary contains 119 characters and one
-reserved entry. The tokenizer splits long phrases at word boundaries.
+reserved entry. A newline or a period, exclamation mark or question mark
+immediately followed by whitespace starts a new synthesis segment.
+The reader concatenates segments without inserting silence. Longer segments
+split at word boundaries to stay within 512 IDs including the two boundaries.
 Write numbers as words. A single word over 254 tokens or an unsupported
 letter fails the request.
 

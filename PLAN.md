@@ -1,6 +1,5 @@
 ### Ancient Greek speech (grc-clean-voice)
 
-- Compare punctuation, pause timing and durations against the original voice on John 1:1–8.
 - Review Greek samples with a reader and retest pronunciation with an independent recognizer before promotion.
 
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)

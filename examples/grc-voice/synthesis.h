@@ -3,6 +3,8 @@
 #include "vocoder.h"
 
 namespace voice {
+inline constexpr size_t max_ids = 512; // Includes BOS and EOS.
+
 struct Result {
     std::vector<int32_t> duration;
     Values mel, controls, samples;
@@ -23,7 +25,7 @@ inline Sequence encode(const Model &m, const string &projection, const string &b
 }
 
 inline std::vector<int32_t> durations(const Model &m, const std::vector<int> &ids) {
-    require(!ids.empty() && ids.size() <= 256, "Expected 1 to 256 tokens");
+    require(!ids.empty() && ids.size() <= max_ids, "Expected 1 to 512 tokens");
     const auto &table = m("DUR_EMB", {123, 26});
     Sequence input(ids.size(), 29);
     for (size_t t = 0; t < ids.size(); ++t) {

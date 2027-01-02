@@ -36,6 +36,13 @@ class VoiceTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 encode.encode(text, self.path)
 
+    def test_long_phrase_boundaries(self):
+        self.provide(self.vocab)
+        full = " ".join("α" * n for n in (170, 170, 168))
+        self.assertEqual(len(encode.encode(full, self.path)), 512)
+        with self.assertRaisesRegex(ValueError, "exceeds 512"):
+            encode.encode(full + "ο", self.path)
+
     def test_space_precedes_bar(self):
         self.vocab[" "] = self.vocab.pop("ο")
         self.provide(self.vocab)

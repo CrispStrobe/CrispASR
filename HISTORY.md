@@ -4,10 +4,11 @@ Verified CLI, shared API and headless reader output on a short phrase.
 Added four polytonic Greek phrases to the [round-trip tests](examples/grc-voice/README.md#repeat-the-transcription-check).
 Both OmniASR models exceeded the error limit for both voices.
 
-A 92-word reading of John 1:1–8 produced 650,240 samples across two chunks.
-The joined output exactly matched separate synthesis of each chunk.
-The reference produced 822,016 samples with punctuation. After lowercasing
-and removing punctuation, both produced 650,240 samples with correlation 0.992.
+Fixed sentence boundaries and extended multi-word phrases to 512 IDs.
+A 92-word reading of John 1:1–8 matched the reference duration in all
+three layouts. Verse lines and punctuated prose produced identical audio
+at 806,912 samples. A single paragraph without full stops produced
+635,392 samples. Waveform correlation was 0.992 for each comparison.
 
 ## 2027-01-01 — Experimental Ancient Greek speech
 

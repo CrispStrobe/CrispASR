@@ -170,7 +170,7 @@ std::vector<Tokens> tokenize(const Vocabulary& vocab, const std::string& text) {
     auto finish_word = [&] {
         if (word.empty())
             return;
-        if (chunk.size() + spaces + word.size() > 255)
+        if (chunk.size() + spaces + word.size() + 1 > voice::max_ids)
             finish_chunk();
         if (chunk.size() > 1 && space != vocab.end())
             chunk.insert(chunk.end(), spaces, space->second);
@@ -178,14 +178,24 @@ std::vector<Tokens> tokenize(const Vocabulary& vocab, const std::string& text) {
         spaces = 0;
         word.clear();
     };
+    bool after_stop = false;
     for (auto cp : normalize(text)) {
         auto category = core_unicode::category(cp);
         if (core_unicode::is_space(category)) {
             finish_word();
-            if (space != vocab.end())
+            // Only a stop immediately before whitespace or an LF ends a sentence.
+            if (after_stop || cp == '\n') {
+                finish_chunk();
+                spaces = 0;
+            } else if (space != vocab.end() && chunk.size() > 1) {
                 ++spaces;
+            }
+            after_stop = false;
             continue;
         }
+        after_stop = cp == '.' || cp == '!' || cp == '?';
+        if (after_stop)
+            continue;
         auto it = vocab.find(cp);
         if (it == vocab.end() && category == core_unicode::CAT_P)
             continue;

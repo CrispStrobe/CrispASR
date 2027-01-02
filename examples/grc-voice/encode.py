@@ -34,20 +34,25 @@ def encode(text, path):
 
     ids = [121]
     has_content = False
+    word_length = 0
     for char in text:
         if char.isspace():
+            word_length = 0
             if separator not in vocab:
                 continue
             char = separator
         elif char in vocab:
+            word_length += 1
+            if word_length > 254:
+                raise ValueError("Single word exceeds 254 tokens")
             has_content = True
         elif unicodedata.category(char).startswith("P"):
             continue
         else:
             raise ValueError(f"Unmapped character {char!r}")
         ids.append(vocab[char] + 1)
-        if len(ids) >= 256:
-            raise ValueError("Encoded text exceeds 256 IDs including boundaries")
+        if len(ids) >= 512:
+            raise ValueError("Encoded text exceeds 512 IDs including boundaries")
     if not has_content:
         raise ValueError("Text has no mappable content")
     ids.append(122)
