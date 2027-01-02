@@ -4,7 +4,9 @@ import importlib.util
 from pathlib import Path
 import struct
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import wave
 
 if not importlib.util.find_spec("numpy"):
@@ -13,6 +15,7 @@ if not importlib.util.find_spec("numpy"):
 import numpy as np
 
 from tools.validation.tinyasr.file_replay import (
+    paired_file_replay,
     read_window,
     text_scores,
     timed_words,
@@ -67,6 +70,33 @@ class TinyasrFileReplay(unittest.TestCase):
             self.assertEqual(time_scores(decoded, moved, 1)["max_start_drift_ms"], 62.5)
         self.assertEqual(text_scores("보내 주세요.", "보내주세요.")["character_edits"], 0)
         self.assertGreater(text_scores("보내 주세요.", "보내주세요.")["word_edits"], 0)
+
+    def test_paired_replay_alternates_and_excludes_warmup(self):
+        args = SimpleNamespace(benchmark_pairs=2, encoder_probe="encoder", tdt_probe="tdt", gguf_model="model")
+        words = [(0, 0.0, .5, False, "Ask")]
+        calls = []
+
+        def fake_run(command, cores):
+            self.assertEqual(cores, [0, 1])
+            if command[0] == "tdt":
+                return "native_token 1 0 -0.5\n", {"peak_rss_kib": 25}
+            if command[0] == "upstream":
+                calls.append(command[2])
+                command[1].mkdir()
+                (command[1] / "words.tsv").write_text("0\t0\t1056964608\t0\t41736b\n")
+            return "", {"peak_rss_kib": 15}
+
+        with tempfile.TemporaryDirectory() as temp, patch("tools.validation.tinyasr.file_replay.run", fake_run):
+            root = Path(temp)
+            capture = root / "capture"
+            window = capture / "window-0000"
+            window.mkdir(parents=True)
+            (window / "frames").write_text("2\n")
+            result = paired_file_replay(args, ["upstream"], capture, root, [0, 1], words, ["f32"], 1.)
+            self.assertEqual(calls, ["replay", "plain", "plain", "replay", "replay", "plain"])
+            self.assertEqual([(row["pair"], row["arm"]) for row in result["f32"]["runs"]],
+                             [(0, "rust"), (0, "native"), (1, "native"), (1, "rust")])
+            self.assertEqual(result["f32"]["arms"]["native"]["peak_child_rss_kib"]["median"], 25)
 
 
 if __name__ == "__main__":

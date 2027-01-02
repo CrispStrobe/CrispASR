@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import re
 import struct
+import time
 import unicodedata
 import wave
 
@@ -14,7 +15,7 @@ import numpy as np
 from tools.dump_reference import write_gguf_archive
 from tools.reference_backends.tinyasr import REVISION, read_trace
 from tools.reference_backends.tinyasr_search import search_fixture
-from .bench import digest, machine, run
+from .bench import digest, machine, run, stats
 
 
 VAD_SHA256 = "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
@@ -155,6 +156,57 @@ def file_events(path):
     return [line for line in path.read_text().splitlines() if not line.startswith("R\t")]
 
 
+def paired_file_replay(args, common, capture, root, cores, upstream, kinds, duration):
+    results = {}
+    for kind in kinds:
+        rows = []
+        for pair in range(-1, args.benchmark_pairs):
+            order = ("native", "rust") if pair % 2 else ("rust", "native")
+            for arm in order:
+                work = root / f"timing-{kind}-{pair}-{arm}"
+                work.mkdir()
+                started = time.monotonic()
+                resources = []
+                if arm == "native":
+                    tokens = work / "tokens"
+                    tokens.mkdir()
+                    for window in sorted(capture.glob("window-*")):
+                        frames = int((window / "frames").read_text())
+                        decoded = []
+                        if frames > 0:
+                            encoded = work / (window.name + ".gguf")
+                            _, encoder = run(
+                                [args.encoder_probe, args.gguf_model, window/"reference.gguf", "--wav",
+                                 window/"pcm.wav", "--export-output", encoded, "--output-only"], cores,
+                            )
+                            text, decoder = run(
+                                [args.tdt_probe, "--decode", args.gguf_model, encoded, window/"search.tsv", kind], cores,
+                            )
+                            decoded = token_rows(text, "native_token", frames)
+                            resources.extend((encoder, decoder))
+                        write_tokens(tokens / (window.name + ".tsv"), decoded)
+                    command = [*common, work/"file", "replay", capture, tokens]
+                else:
+                    command = [*common, work/"file", "plain"]
+                _, formatter = run(command, cores)
+                resources.append(formatter)
+                elapsed_ms = (time.monotonic() - started) * 1000
+                if timed_words(work/"file/words.tsv") != upstream:
+                    raise ValueError(f"{kind} {arm} paired run changed the timed words")
+                if pair >= 0:
+                    rows.append(dict(pair=pair, arm=arm, wall_ms=elapsed_ms, rtfx=duration * 1000 / elapsed_ms,
+                                     peak_child_rss_kib=max(item["peak_rss_kib"] for item in resources)))
+        results[kind] = dict(
+            runs=rows,
+            arms={
+                arm: {key: stats([row[key] for row in rows if row["arm"] == arm])
+                      for key in ("wall_ms", "rtfx", "peak_child_rss_kib")}
+                for arm in ("native", "rust")
+            },
+        )
+    return results
+
+
 def evaluate(args):
     chosen = machine()
     cores = chosen["affinity"]
@@ -267,6 +319,20 @@ def evaluate(args):
                     raise
             finally:
                 save()
+        if args.benchmark_pairs:
+            window_quality = all(
+                window["encoder_frames"] == 0 or min(window["encoder_cosine"].values()) >= 0.999
+                for window in report["windows"]
+            )
+            eligible = [kind for kind in kinds if window_quality and report["arms"][kind].get("exact_timed_units")]
+            report["benchmark_scope"] = (
+                "Cold staged file replay using frozen windows, native encoder/decoder subprocesses, "
+                "and the Rust VAD/EOU and formatter. Peak RSS is the largest child of each serial run."
+            )
+            report["benchmark_ineligible"] = [kind for kind in kinds if kind not in eligible]
+            report["paired_benchmark"] = paired_file_replay(
+                args, common, capture, root, cores, upstream, eligible, report["duration_seconds"]
+            )
         report["completed"] = True
     except Exception as error:
         report["error"] = str(error)
@@ -282,6 +348,8 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--language", choices=FIXTURES, required=True)
     parser.add_argument("--copies", choices=(1, 2), type=int, default=1)
+    parser.add_argument("--benchmark-pairs", choices=(0, 1, 2, 3), type=int, default=0,
+                        help="warmup plus paired runs after exact timed-unit and encoder gates")
     evaluate(parser.parse_args())
 
 
