@@ -1,3 +1,20 @@
+## 2027-01-02 — Greek speech integration replay
+
+Colab CPU `folio-jan2-port` replayed `ea033376d` with ggml
+`fa1daac09`. The two [MMS GGUF graphs](docs/mms-grc.md) and the
+separate opt-in [CFVOICE1 backend](examples/grc-voice/README.md)
+coexist. All eight voice packer tests and the C++ voice regressions
+passed. The CFVOICE1 digest matched the reader pin.
+
+For “Ἐν ἀρχῇ ἦν ὁ λόγος”, upstream dumps preceded
+`crispasr-diff-piper`. Durations were exact at baseline and after
+`crispasr-quantize` Q8_0 with automatic precision protection.
+PCM cosine was 0.9999997 for nano and 0.9999942 for VITS in both runs.
+The quantizer used the focused build of its main and common-ggml
+sources against the same ggml with GGML_MAX_NAME=128. Both voices
+remain external CC BY-NC 4.0 artifacts. The earlier failed ASR
+readback still blocks pronunciation claims.
+
 ## 2027-01-02 — Greek speech checks
 
 Verified CLI, shared API and headless reader output on a short phrase.
