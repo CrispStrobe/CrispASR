@@ -54,3 +54,45 @@ of Ancient Greek cannot be established by a Modern Greek recognizer.
 The control set helps detect problems across the recognition and
 synthesis chain. It is too small to rank voices or establish a
 population error rate.
+
+## Colab CPU result, 2 January 2027
+
+[Per-utterance diagnostics](quality-20270102.json) from `folio-grc-quality`,
+CrispASR `ab3bd30f2`, harness `58894e5ad`, Python 3.13.18. We ran
+the C++ voice regression and 11 Python tests successfully. We verified
+the manifest, control audio and Whisper file digests on the same VM.
+The readback gate failed with status 1.
+
+| Text | Reading | Word edits | Letter edits |
+| --- | --- | ---: | ---: |
+| Ancient Greek, eight phrases | Original runtime | 36 / 36 | 77 / 153 |
+| Ancient Greek, eight phrases | CFVOICE1 | 35 / 36 | 72 / 153 |
+| Modern Greek, four controls | Human | 14 / 41 | 37 / 221 |
+| Same controls | Original runtime | 15 / 41 | 38 / 221 |
+| Same controls | CFVOICE1 | 15 / 41 | 39 / 221 |
+
+On the four original Ancient Greek prompts alone both runtimes gave
+13 word edits over 14 words. The source gave 38 letter edits and
+CFVOICE1 gave 36 over 64 letters. No readback was empty.
+
+All twelve paired synthesis durations matched exactly. The lowest
+source-to-port waveform correlation was 0.999988. Whisper still produced
+different letter sequences for six Ancient Greek pairs and two Modern
+Greek pairs. Small readback score differences are unreliable here.
+The port reached full scale on 2,644 of 451,072 Ancient Greek samples
+and 6,119 of 444,928 Modern Greek samples. These are counts after
+clamping. Compare gain before the clamp in a future controlled trial
+before changing synthesis.
+
+The Modern Greek recognizer exceeded 10% word error even on the human
+controls. Both synthesized readings were close to those controls on
+the same sentences. Ancient Greek readback was much poorer for both
+implementations. This test cannot separate accent convention, recognizer
+language coverage and source pronunciation. Keep the voice opt-in.
+A qualified listener should compare blinded clips before promotion.
+
+The score can be reproduced without any model or recording.
+
+```sh
+python examples/grc-voice/score_quality.py examples/grc-voice/quality-20270102.json
+```

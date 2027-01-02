@@ -1,0 +1,294 @@
+[
+  {
+    "id": "grc-0",
+    "samples": 53760,
+    "source": {
+      "word_errors": 4,
+      "words": 5,
+      "letter_errors": 6,
+      "letters": 15,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 4,
+      "words": 5,
+      "letter_errors": 7,
+      "letters": 15,
+      "empty": 0
+    },
+    "asr_disagreement": 3,
+    "rms_db": -12.382,
+    "clipped_samples": 119,
+    "correlation": 0.9999999886143526
+  },
+  {
+    "id": "grc-1",
+    "samples": 34560,
+    "source": {
+      "word_errors": 1,
+      "words": 1,
+      "letter_errors": 6,
+      "letters": 5,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 1,
+      "words": 1,
+      "letter_errors": 6,
+      "letters": 5,
+      "empty": 0
+    },
+    "asr_disagreement": 2,
+    "rms_db": -16.304,
+    "clipped_samples": 0,
+    "correlation": 0.999999969974048
+  },
+  {
+    "id": "grc-2",
+    "samples": 56576,
+    "source": {
+      "word_errors": 2,
+      "words": 3,
+      "letter_errors": 0,
+      "letters": 15,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 2,
+      "words": 3,
+      "letter_errors": 0,
+      "letters": 15,
+      "empty": 0
+    },
+    "asr_disagreement": 0,
+    "rms_db": -13.824,
+    "clipped_samples": 358,
+    "correlation": 0.9999971807349367
+  },
+  {
+    "id": "grc-3",
+    "samples": 83456,
+    "source": {
+      "word_errors": 6,
+      "words": 5,
+      "letter_errors": 26,
+      "letters": 29,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 6,
+      "words": 5,
+      "letter_errors": 23,
+      "letters": 29,
+      "empty": 0
+    },
+    "asr_disagreement": 4,
+    "rms_db": -10.281,
+    "clipped_samples": 340,
+    "correlation": 0.9999972823046649
+  },
+  {
+    "id": "grc-4",
+    "samples": 60416,
+    "source": {
+      "word_errors": 6,
+      "words": 5,
+      "letter_errors": 13,
+      "letters": 26,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 5,
+      "words": 5,
+      "letter_errors": 12,
+      "letters": 26,
+      "empty": 0
+    },
+    "asr_disagreement": 6,
+    "rms_db": -10.804,
+    "clipped_samples": 378,
+    "correlation": 0.9999981359704055
+  },
+  {
+    "id": "grc-5",
+    "samples": 52992,
+    "source": {
+      "word_errors": 6,
+      "words": 6,
+      "letter_errors": 13,
+      "letters": 23,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 6,
+      "words": 6,
+      "letter_errors": 13,
+      "letters": 23,
+      "empty": 0
+    },
+    "asr_disagreement": 5,
+    "rms_db": -10.623,
+    "clipped_samples": 557,
+    "correlation": 0.9999999878082181
+  },
+  {
+    "id": "grc-6",
+    "samples": 61184,
+    "source": {
+      "word_errors": 7,
+      "words": 7,
+      "letter_errors": 7,
+      "letters": 26,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 7,
+      "words": 7,
+      "letter_errors": 5,
+      "letters": 26,
+      "empty": 0
+    },
+    "asr_disagreement": 4,
+    "rms_db": -11.305,
+    "clipped_samples": 643,
+    "correlation": 0.9999998314793814
+  },
+  {
+    "id": "grc-7",
+    "samples": 48128,
+    "source": {
+      "word_errors": 4,
+      "words": 4,
+      "letter_errors": 6,
+      "letters": 14,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 4,
+      "words": 4,
+      "letter_errors": 6,
+      "letters": 14,
+      "empty": 0
+    },
+    "asr_disagreement": 0,
+    "rms_db": -12.658,
+    "clipped_samples": 249,
+    "correlation": 0.9999956206218322
+  },
+  {
+    "id": "1755",
+    "human": {
+      "word_errors": 2,
+      "words": 9,
+      "letter_errors": 5,
+      "letters": 47,
+      "empty": 0
+    },
+    "samples": 101120,
+    "source": {
+      "word_errors": 2,
+      "words": 9,
+      "letter_errors": 3,
+      "letters": 47,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 2,
+      "words": 9,
+      "letter_errors": 3,
+      "letters": 47,
+      "empty": 0
+    },
+    "asr_disagreement": 0,
+    "rms_db": -9.467,
+    "clipped_samples": 1738,
+    "correlation": 0.999998762941011
+  },
+  {
+    "id": "1871",
+    "human": {
+      "word_errors": 2,
+      "words": 12,
+      "letter_errors": 2,
+      "letters": 55,
+      "empty": 0
+    },
+    "samples": 118016,
+    "source": {
+      "word_errors": 3,
+      "words": 12,
+      "letter_errors": 5,
+      "letters": 55,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 3,
+      "words": 12,
+      "letter_errors": 5,
+      "letters": 55,
+      "empty": 0
+    },
+    "asr_disagreement": 0,
+    "rms_db": -9.843,
+    "clipped_samples": 2026,
+    "correlation": 0.999999021073303
+  },
+  {
+    "id": "1902",
+    "human": {
+      "word_errors": 6,
+      "words": 9,
+      "letter_errors": 27,
+      "letters": 59,
+      "empty": 0
+    },
+    "samples": 104960,
+    "source": {
+      "word_errors": 6,
+      "words": 9,
+      "letter_errors": 27,
+      "letters": 59,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 6,
+      "words": 9,
+      "letter_errors": 27,
+      "letters": 59,
+      "empty": 0
+    },
+    "asr_disagreement": 1,
+    "rms_db": -9.312,
+    "clipped_samples": 1203,
+    "correlation": 0.9999999571796964
+  },
+  {
+    "id": "1880",
+    "human": {
+      "word_errors": 4,
+      "words": 11,
+      "letter_errors": 3,
+      "letters": 60,
+      "empty": 0
+    },
+    "samples": 120832,
+    "source": {
+      "word_errors": 4,
+      "words": 11,
+      "letter_errors": 3,
+      "letters": 60,
+      "empty": 0
+    },
+    "port": {
+      "word_errors": 4,
+      "words": 11,
+      "letter_errors": 4,
+      "letters": 60,
+      "empty": 0
+    },
+    "asr_disagreement": 1,
+    "rms_db": -9.439,
+    "clipped_samples": 1152,
+    "correlation": 0.9999880521843622
+  }
+]

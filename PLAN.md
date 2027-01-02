@@ -6,7 +6,7 @@
 
 ### Ancient Greek speech (grc-clean-voice)
 
-- Compare CFVOICE1 and upstream nano with [independent Whisper readback and matching human controls](examples/grc-voice/quality.md) on `integration/greek-mms-jan2`. Review samples with a Greek reader before promotion.
+- [Independent Whisper readback](examples/grc-voice/quality.md) failed on both Ancient Greek synthesis paths. Modern Greek controls also exceeded 10% word error for human audio. Compare pre-clamp gain and seek blinded review from a Greek reader before promotion.
 
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 

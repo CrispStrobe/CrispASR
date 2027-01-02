@@ -108,3 +108,5 @@ Both pairs failed the 10% word error limit. Insertions can drive the
 count above 14. CTC returned Latin script for three of the four prompts.
 These checks measure the combined synthesis and recognition path. A Greek
 reader still needs to assess the audio.
+
+See also the [controlled Whisper comparison](quality.md) with human Modern Greek recordings and upstream nano output.

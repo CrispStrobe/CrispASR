@@ -1,3 +1,11 @@
+## 2027-01-02 — Greek speech readback with human controls
+
+[Colab CPU diagnostics](examples/grc-voice/quality.md) found equal
+durations across all twelve source and CFVOICE1 pairs. Ancient Greek
+readback failed with 35 word edits over 36 words. Human Modern Greek
+controls yielded 14 edits over 41 words on the same recognizer.
+The opt-in status and voice implementation are unchanged.
+
 ## 2027-01-02 — Greek speech integration replay
 
 Colab CPU `folio-jan2-port` replayed `ea033376d` with ggml
