@@ -173,10 +173,15 @@ void print_step(const char* kind, const TdtTransition& step) {
     std::cout << ' ' << kind << '=' << step.frame << ',' << step.round << ',' << step.parent << ',' << step.token << ','
               << step.duration << ',' << step.destination;
 }
+
+void print_tokens(const char* kind, const std::vector<TdtToken>& tokens) {
+    for (const auto& tok : tokens)
+        std::cout << kind << ' ' << tok.id << ' ' << tok.frame << ' ' << tok.log_probability << '\n';
+}
 } // namespace
 
 bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const core_tinyasr::FindWeight& find,
-                           const char* trace, bool korean) {
+                           const char* trace, bool korean, bool decode_only) {
     std::ifstream input(trace);
     require(read<std::string>(input) == "TDT1", "invalid TDT capture format");
     const auto frame_count = read<size_t>(input);
@@ -195,6 +200,12 @@ bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const cor
             require(ids[i] >= 0 && ids[i] < 1056, "invalid English TDT token ID");
     }
     NativeScorer scorer(storage, frames, find, ids, korean);
+    const auto score_native = [&](size_t frame, const auto& prefix) { return scorer.score(frame, prefix); };
+    if (decode_only) {
+        const auto tokens = tdt_search(frame_count, ids, beam, score_native, [](const auto&) {});
+        print_tokens("native_token", tokens);
+        return true;
+    }
     LogitStats token_stats, duration_stats;
     std::vector<TdtTransition> expected_steps;
     const auto score_reference = [&](size_t frame, const std::vector<TdtToken>& prefix) {
@@ -224,7 +235,7 @@ bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const cor
         expected_steps.push_back(expected);
     };
     const auto expected = tdt_search(frame_count, ids, beam, score_reference, observe_reference);
-    require(read<char>(input) == 'W' && read<size_t>(input) == expected.size() && !expected.empty(),
+    require(read<char>(input) == 'W' && read<size_t>(input) == expected.size(),
             "missing or different Rust final token count");
     for (const auto& tok : expected)
         require(read<char>(input) == 'W' && read<int32_t>(input) == tok.id && read<size_t>(input) == tok.frame &&
@@ -257,17 +268,13 @@ bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const cor
         max_score_delta = std::max(max_score_delta, std::abs(step.score - ref.score));
     };
     const auto start = std::chrono::steady_clock::now();
-    const auto native = tdt_search(
-        frame_count, ids, beam, [&](size_t frame, const auto& prefix) { return scorer.score(frame, prefix); },
-        observe_native);
+    const auto native = tdt_search(frame_count, ids, beam, score_native, observe_native);
     const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
     const auto match = std::mismatch(expected.begin(), expected.end(), native.begin(), native.end(),
                                      [](const auto& a, const auto& b) { return a.id == b.id && a.frame == b.frame; });
     const bool final_match = match.first == expected.end() && match.second == native.end();
-    for (const auto& tok : expected)
-        std::cout << "reference_token " << tok.id << ' ' << tok.frame << ' ' << tok.log_probability << '\n';
-    for (const auto& tok : native)
-        std::cout << "native_token " << tok.id << ' ' << tok.frame << ' ' << tok.log_probability << '\n';
+    print_tokens("reference_token", expected);
+    print_tokens("native_token", native);
     const bool decisions_match = matched_steps == steps && steps == expected_steps.size() && final_match;
     std::cout << "native_search beam=" << beam << " frames=" << frame_count << " prefixes=" << scorer.prefixes()
               << " reference_steps=" << expected_steps.size() << " native_steps=" << steps

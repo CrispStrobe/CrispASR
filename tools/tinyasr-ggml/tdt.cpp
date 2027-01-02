@@ -63,12 +63,14 @@ ggml_type matrix_type(const std::string& name) {
 
 int main(int argc, char** argv) {
     try {
-        const bool search = argc >= 2 && std::string(argv[1]) == "--search";
+        const std::string mode = argc >= 2 ? argv[1] : "";
+        const bool decode_only = mode == "--decode";
+        const bool search = mode == "--search" || decode_only;
         const int base = search ? 2 : 1;
         const int trace_arg = base + 2;
         const int type_arg = trace_arg + search;
         require(argc >= type_arg,
-                "usage: tinyasr-tdt-diff [--search] model.gguf reference.gguf "
+                "usage: tinyasr-tdt-diff [--search|--decode] model.gguf reference.gguf "
                 "[trace.tsv (search only)] [matrix_type [matrix=type ...]]");
         const auto type = matrix_type(argc > type_arg ? argv[type_arg] : "f32");
         ggml_context* weight_context = nullptr;
@@ -105,7 +107,7 @@ int main(int argc, char** argv) {
         require(encoder_shape && encoder_shape->ne[0] == width && encoder_shape->ne[1] > 0 &&
                     encoder_shape->ne[1] <= 4096 && encoder_shape->ne[2] == 1 && encoder_shape->ne[3] == 1 &&
                     (search || encoder_shape->ne[1] == rows) &&
-                    (!korean || (encoder_shape->ne[1] == 80 && encoder_shape->type == GGML_TYPE_F32)),
+                    (!korean || encoder_shape->type == GGML_TYPE_F32),
                 "invalid encoder frame shape");
         const auto encoder = reference.get_f32(input_name);
         require(encoder.first && encoder.second == size_t(ggml_nelements(encoder_shape)),
@@ -118,7 +120,7 @@ int main(int argc, char** argv) {
                 require(weight && weight->type == GGML_TYPE_F32, "missing Korean F32 tensor " + name);
                 return weight;
             };
-            return compare_native_search(ctx.get(), frames, find, argv[trace_arg], true) ? 0 : 2;
+            return compare_native_search(ctx.get(), frames, find, argv[trace_arg], true, decode_only) ? 0 : 2;
         }
         auto* zero = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, width);
         std::memset(zero->data, 0, ggml_nbytes(zero));
@@ -171,7 +173,7 @@ int main(int argc, char** argv) {
             return iter == overrides.end() ? ggml_get_tensor(weights.get(), name.c_str()) : iter->second;
         };
         if (search)
-            return compare_native_search(ctx.get(), frames, find, argv[trace_arg]) ? 0 : 2;
+            return compare_native_search(ctx.get(), frames, find, argv[trace_arg], false, decode_only) ? 0 : 2;
 
         const auto row_ids = reference.get_f32("decoder_encoder_row_ids");
         constexpr std::array<float, rows> expected_rows = {0, 136, 272};

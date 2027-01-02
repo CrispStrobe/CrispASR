@@ -85,3 +85,41 @@ excluded from timing summaries.
   agreement with the pinned provider. They cannot establish corpus WER.
 
 [Results and comparison with other implementations](../../../docs/validation/tinyasr-performance.md) · [Kaggle CPU version 9 receipt](cpu-pairs-20270101.json)
+
+## File-window replay
+
+The pinned Rust file probe captures the VAD decisions, compression map,
+encoder checkpoints, search rows and timed output from the actual file
+decoder. The probe preserves the EOU-selected lookahead window when the
+provider reuses its encoder output. Native token IDs and encoder frames
+can then be fed through the same Rust mapper and formatter. Replay checks
+the exact PCM bytes and map at every window, plus the VAD and EOU decisions.
+
+```sh
+python -m tools.reference_backends.tinyasr_file \
+  --source "$TINYASR_SOURCE" --output build/tinyasr-file-trace
+cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -DGGML_NATIVE=OFF -DGGML_BLAS=OFF
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-encoder-diff \
+  tinyasr-zapformer-encoder-diff tinyasr-tdt-diff
+python -m tools.validation.tinyasr.file_replay --language en \
+  --audio samples/jfk.wav --pack "$TINYASR_ASSETS/en-ru-uk.tzf" \
+  --vad "$TINYASR_ASSETS/silero_vad.onnx" \
+  --gguf-model "$TINYASR_ASSETS/tinyasr-en-ru-uk-diagnostic-f32.gguf" \
+  --rust-probe build/tinyasr-file-trace \
+  --encoder-probe build/tinyasr-graph/tinyasr-zipformer-encoder-diff \
+  --tdt-probe build/tinyasr-graph/tinyasr-tdt-diff \
+  --output build/tinyasr-jfk-file
+```
+
+For Korean use `samples/ko-369.wav`, `ko.tzf`, the Korean diagnostic F32
+GGUF and the Zapformer encoder probe. `--copies 2` inserts 3.2 seconds of
+silence between two verified copies of the input. The reference label is
+the retained provider transcript repeated twice.
+
+On an off-machine CPU worker, `--benchmark-pairs 2` runs one warmup pair
+and two pairs in alternating order after the encoder cosine and exact
+timed-unit checks pass. The native arm runs each encoder and decoder
+window in a subprocess, then replays VAD, EOU and text formatting in
+Rust. The prototype timing includes each process startup and adapter
+file I/O. Peak memory is the largest child RSS for the serial pipeline.
+[File replay evidence](../../../docs/validation/tinyasr-file-boundary-20270102.json).

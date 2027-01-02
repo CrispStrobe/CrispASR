@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
         require(argc >= 3, std::string("usage: ") + argv[0] +
                                " model.gguf reference.gguf [--depthwise=ssm|taps|cpu] [--allocator=sched|arena] "
                                "[--attention=materialized|fused-softmax|flash] [--benchmark [--verify-repeats]] "
-                               "[--wav audio.wav] [--export-output encoder.gguf]");
+                               "[--wav audio.wav] [--export-output encoder.gguf [--output-only]]");
         using core_tinyasr::AttentionKernel;
         using core_tinyasr::DepthwiseKernel;
         std::optional<DepthwiseKernel> depthwise_flag;
@@ -50,6 +50,7 @@ int main(int argc, char** argv) {
         std::optional<bool> scheduled_flag;
         bool benchmark = false;
         bool verify_repeats = false;
+        bool output_only = false;
         const char* wav = nullptr;
         const char* output = nullptr;
         for (int i = 3; i < argc; ++i) {
@@ -74,6 +75,8 @@ int main(int argc, char** argv) {
                 wav = argv[++i];
             else if (flag == "--export-output" && !output && i + 1 < argc)
                 output = argv[++i];
+            else if (flag == "--output-only" && !output_only)
+                output_only = true;
             else
                 throw std::invalid_argument("unexpected argument " + std::string(flag));
         }
@@ -81,6 +84,8 @@ int main(int argc, char** argv) {
         const auto attention = attention_flag.value_or(AttentionKernel::materialized);
         const bool scheduled = scheduled_flag.value_or(true);
         require(!verify_repeats || benchmark, "--verify-repeats requires --benchmark");
+        require(!output_only || (wav && output && !verify_repeats),
+                "--output-only requires --wav and --export-output without --verify-repeats");
         using Clock = std::chrono::steady_clock;
         const auto elapsed_ms = [](Clock::time_point from) {
             return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
@@ -180,7 +185,8 @@ int main(int argc, char** argv) {
             require(std::equal(std::begin(expected_input->ne), std::end(expected_input->ne), input->ne) &&
                         ggml_is_contiguous(input),
                     "native frontend output has a different encoder input shape");
-            ggml_set_output(input);
+            if (!output_only)
+                ggml_set_output(input);
         } else {
             graph_input = input =
                 ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, expected_input->ne[0], expected_input->ne[1]);
@@ -217,7 +223,7 @@ int main(int argc, char** argv) {
             return i == layers ? std::string("encoder_output") : "encoder_layer_" + std::to_string(i);
         };
         const auto tensor = [&](int i) { return i == layers ? encoder_output : encoder_layers.at(i); };
-        for (int i = 0; i <= layers; ++i) {
+        for (int i = output_only ? layers : 0; i <= layers; ++i) {
             const auto name = stage_name(i);
             auto* actual = tensor(i);
             const auto* expected = ggml_get_tensor(metadata.get(), name.c_str());
@@ -299,7 +305,7 @@ int main(int argc, char** argv) {
                 compare();
             }
         }
-        if (!verify_repeats)
+        if (!verify_repeats && !output_only)
             compare();
         if (output) {
             std::unique_ptr<gguf_context, decltype(&gguf_free)> captured(gguf_init_empty(), gguf_free);
