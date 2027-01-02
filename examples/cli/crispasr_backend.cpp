@@ -3,6 +3,7 @@
 #include "crispasr_backend.h"
 #include "tinyasr_runtime.h"
 #include "whisper_params.h"
+#include "crispasr_cache.h"
 #include "crispasr_model_registry.h"
 #ifdef CRISPASR_HAS_ONNX
 #include "moonshine_onnx.h"
@@ -415,11 +416,11 @@ static std::unique_ptr<CrispasrBackend> make_backend(const std::string& requeste
         return crispasr_make_confucius4_tts_backend();
     if (name == "parler-tts" || name == "parler_tts" || name == "parler" || name == "parlertts")
         return crispasr_make_parler_tts_backend();
-    if (name == "zonos3" || name == "zonos3-mini" || name == "zonos3_mini")
+    if (core_backend::is_zonos3_backend(name))
         return crispasr_create_zonos3_backend();
     if (name == "zonos" || name == "zonos-tts" || name == "zonos_tts")
         return crispasr_make_zonos_backend();
-    if (name == "csm" || name == "csm-tts" || name == "csm_tts" || name == "sesame" || name == "sesame-csm")
+    if (core_backend::is_csm_backend(name))
         return crispasr_make_csm_tts_backend();
     if (name == "bananamind" || name == "bananamind-tts" || name == "bananamind_tts" || name == "banana-tts")
         return crispasr_make_bananamind_tts_backend();
@@ -916,9 +917,16 @@ static std::string detect_backend_unchecked(const std::string& model_path) {
         return "mini-omni2";
     if (contains_ci("cohere")) {
         // Transcribe 2 / Nano GGUFs share the "cohere" name with 03-2026 but need
-        // the cohere_v2 runtime; the GGUF architecture decides.
-        const std::string by_arch = gguf_arch_backend(model_path);
-        return by_arch.empty() ? "cohere" : by_arch;
+        // the cohere_v2 runtime. On-disk architecture takes precedence over
+        // a download alias or a conventional filename.
+        if (crispasr_cache::file_present(model_path)) {
+            const std::string by_arch = gguf_arch_backend(model_path);
+            if (!by_arch.empty())
+                return by_arch;
+        }
+        if (contains_ci("cohere-transcribe-2") || contains_ci("cohere_v2") || contains_ci("cohere-v2"))
+            return "cohere_v2";
+        return "cohere";
     }
     if (contains_ci("mega-asr") || contains_ci("mega_asr") || contains_ci("megaasr"))
         return "mega-asr";

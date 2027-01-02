@@ -441,6 +441,15 @@ Cohere Transcribe 2 (2.15B) and Transcribe 2 Nano (0.45B), HF `cohere_asr_v2`; G
 arch `cohere-transcribe-v2` (`models/convert-cohere-asr-v2-to-gguf.py`), runtime
 `src/cohere_v2.cpp`. Separate from the 03-2026 `cohere` runtime, whose GGUFs are unchanged.
 
+```sh
+crispasr --backend cohere_v2 -m auto --auto-download -f speech.wav
+crispasr --backend cohere_v2 -m cohere-transcribe-2-nano --auto-download -f speech.wav
+```
+
+Both registry selections default to Q8_0 and support `f16`, `q8_0`, `q6_k`,
+`q5_k`, `q5_0` and `q4_k` through `--model-quant`. The registry pins the
+published bytes from the [parity manifest](../tools/cohere_v2_parity_manifest.json).
+
 - **Front end:** NeMo-style log-mel (128 bins, n_fft 512, hop 160, pre-emphasis 0.97,
   per-feature z-score). Valid length is `n / hop` frames (the extractor's attention
   mask), not the `n / hop + 1` STFT frames.

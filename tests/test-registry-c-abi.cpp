@@ -6,6 +6,29 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+
+TEST_CASE("registry C ABI: Cohere, Zonos3 and CSM expose the registered defaults", "[unit][registry][c-abi]") {
+    char name[128] = {}, url[512] = {}, size[64] = {}, backend[64] = {}, license[64] = {};
+    int32_t needs_acceptance = -1;
+    for (const auto& model : {std::pair{"cohere_v2", "cohere-transcribe-2-q8_0.gguf"},
+                              std::pair{"cohere-v2-nano", "cohere-transcribe-2-nano-q8_0.gguf"},
+                              std::pair{"csm-tts", "csm-1b-q4_k.gguf"}}) {
+        REQUIRE(crispasr_registry_lookup_abi(model.first, name, sizeof(name), url, sizeof(url), size, sizeof(size)) ==
+                0);
+        REQUIRE(std::string(name) == model.second);
+    }
+    REQUIRE(crispasr_registry_default_bundle_info_abi("zonos3_mini", backend, sizeof(backend), license, sizeof(license),
+                                                      &needs_acceptance) == 2);
+    REQUIRE(std::string(backend) == "zonos3");
+    REQUIRE(std::string(license) == "Apache-2.0");
+    REQUIRE(needs_acceptance == 0);
+    int32_t kind = -1;
+    REQUIRE(crispasr_registry_default_bundle_artifact_abi("zonos3-mini", 1, &kind, name, sizeof(name), url, sizeof(url),
+                                                          size, sizeof(size)) == 0);
+    REQUIRE(kind == CRISPASR_REGISTRY_ARTIFACT_COMPANION);
+    REQUIRE(std::string(name) == "zac-keep2.gguf");
+}
 
 TEST_CASE("registry C ABI: Nemotron F16 default preserves its license and exact files",
           "[unit][registry][c-abi][nemotron]") {

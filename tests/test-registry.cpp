@@ -46,6 +46,60 @@ TEST_CASE("registry: TinyASR resolves fixed provider bundles", "[unit][registry]
     REQUIRE_FALSE(crispasr_registry_lookup("tinyasr-ko", alias, "q4_k"));
 }
 
+TEST_CASE("registry: Cohere Transcribe 2 model families select only published profiles", "[unit][registry]") {
+    CrispasrRegistryEntry old, full, nano, entry;
+    REQUIRE(crispasr_registry_lookup("cohere", old));
+    REQUIRE(crispasr_registry_lookup("cohere_v2", full));
+    REQUIRE(crispasr_registry_lookup("cohere-transcribe-2.0-nano", nano));
+    REQUIRE(old.filename == "cohere-transcribe-q4_k.gguf");
+    REQUIRE(full.filename == "cohere-transcribe-2-q8_0.gguf");
+    REQUIRE(nano.filename == "cohere-transcribe-2-nano-q8_0.gguf");
+    REQUIRE(full.license == "Apache-2.0");
+    REQUIRE(nano.license == "Apache-2.0");
+    for (const char* quant : {"q4_k", "q5_0", "q5_k", "q6_k", "q8_0", "f16"}) {
+        REQUIRE(crispasr_registry_lookup("cohere-transcribe-2", entry, quant));
+        REQUIRE(entry.filename == std::string("cohere-transcribe-2-") + quant + ".gguf");
+        REQUIRE(entry.url.find("/22225efed010d41d55c7b6e188111088fab07be4/") != std::string::npos);
+        REQUIRE(crispasr_registry_lookup("cohere-transcribe-2-nano", entry, quant));
+        REQUIRE(entry.filename == std::string("cohere-transcribe-2-nano-") + quant + ".gguf");
+        REQUIRE(entry.url.find("/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/") != std::string::npos);
+    }
+    REQUIRE_FALSE(crispasr_registry_lookup("cohere_v2", entry, "q4_k_m"));
+    REQUIRE_FALSE(crispasr_registry_lookup("cohere-v2-nano", entry, "q8_0-dec-q4_k"));
+    REQUIRE(crispasr_registry_lookup_by_filename("cohere-transcribe-2-q4_k-down-q5_k.gguf", entry));
+    REQUIRE_FALSE(crispasr_registry_lookup_by_filename("cohere-transcribe-2-q4_k-down-q5_k.gguf", entry, "q8_0"));
+    REQUIRE(crispasr_registry_blocks_default_fallback("cohere-transcribe-2-nano-q4_k_m.gguf"));
+}
+
+TEST_CASE("registry: Zonos3 aliases retain the qualified backbone and adjacent decoder", "[unit][registry]") {
+    for (const char* key : {"zonos3", "zonos3-mini", "zonos3_mini"}) {
+        CrispasrRegistryBundle bundle;
+        REQUIRE(crispasr_registry_default_bundle(key, bundle));
+        REQUIRE(bundle.backend == "zonos3");
+        REQUIRE(bundle.license == "Apache-2.0");
+        REQUIRE(bundle.artifacts.size() == 2);
+        REQUIRE(bundle.artifacts[0].filename == "zonos3-mini-backbone-ptq.gguf");
+        REQUIRE(bundle.artifacts[0].url == "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/"
+                                           "2921b8821772b0bd10a04456863d21abf9d2f283/gguf/backbone-ptq.gguf");
+        REQUIRE(bundle.artifacts[1].filename == "zac-keep2.gguf");
+        REQUIRE(bundle.artifacts[1].url == "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/"
+                                           "2921b8821772b0bd10a04456863d21abf9d2f283/gguf/zac-keep2.gguf");
+        CrispasrRegistryEntry entry;
+        REQUIRE_FALSE(crispasr_registry_lookup(key, entry, "q8_0"));
+    }
+}
+
+TEST_CASE("registry: CSM runtime aliases select the existing canonical model", "[unit][registry]") {
+    CrispasrRegistryEntry canonical, entry;
+    REQUIRE(crispasr_registry_lookup("csm", canonical));
+    for (const char* key : {"csm-tts", "csm_tts", "sesame", "sesame-csm"}) {
+        REQUIRE(crispasr_registry_lookup(key, entry));
+        REQUIRE(entry.backend == "csm");
+        REQUIRE(entry.filename == canonical.filename);
+        REQUIRE(entry.url == canonical.url);
+    }
+}
+
 TEST_CASE("registry: Qwen3 Ultra aligner resolves the pinned F16 and keeps the aligner filename", "[unit][registry]") {
     CrispasrRegistryEntry entry;
     REQUIRE(crispasr_registry_lookup("qwen3-forced-aligner-ultra", entry));
@@ -934,10 +988,12 @@ TEST_CASE("registry: fill with preferred quant does not crash on any entry (#152
         CrispasrRegistryEntry e;
         // Exercise the quant-rewriting path for every entry
         crispasr_registry_get_at(i, e);
+        CAPTURE(e.backend, e.filename);
         CrispasrRegistryEntry eq;
         const bool found = crispasr_registry_lookup(e.backend, eq, "q4_k");
         if (e.backend == "nemotron" || e.backend == "voice-isolator-realtime" || e.backend == "mtsidon" ||
-            e.backend == "moss-diarize-ja-nsfw" || e.backend == "piper" || e.backend == "tiny-voca") {
+            e.backend == "moss-diarize-ja-nsfw" || e.backend == "piper" || e.backend == "tiny-voca" ||
+            e.backend == "tinyasr" || e.backend == "tinyasr-ko" || e.backend == "zonos3") {
             // These profiles have no qualified Q4_K artifact. tiny-voca publishes
             // F16 (default), the guard Q4_0 recipe and F32 only (a q4_k request
             // is the SAME guard file bytes as q4_0 — docs/tts.md — so it is not

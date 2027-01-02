@@ -82,7 +82,7 @@ public:
     }
 
     const char* name() const override { return "zonos3"; }
-    uint32_t capabilities() const override { return CAP_TTS | CAP_TEMPERATURE; }
+    uint32_t capabilities() const override { return CAP_TTS | CAP_TEMPERATURE | CAP_AUTO_DOWNLOAD; }
     int input_sample_rate() const override { return 16000; }
     int tts_sample_rate() const override { return 44100; }
 
