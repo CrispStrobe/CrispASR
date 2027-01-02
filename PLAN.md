@@ -158,6 +158,14 @@
   and peak memory before evaluating a default change. Streaming carry,
   context bias and EOU are separate follow-up gates for native recognition.
 
+### TinyASR Korean predictor (#837, 2027-01-02)
+
+- The six-token ggml predictor matched the model-free scalar control at
+  ten stages across three histories. Substituting the oldest convolution
+  row for the newest caused the expected failure at `decoder_y`.
+- [Packed and F32 Rust comparisons](docs/validation/tinyasr-ko-predictor.md)
+  remain pending, as do Korean search and full-file recognition.
+
 ### TinyASR full Zapformer encoder (2027-01-01)
 
 - Kaggle CPU version 6 passed all 24 packed Rust comparisons from the
