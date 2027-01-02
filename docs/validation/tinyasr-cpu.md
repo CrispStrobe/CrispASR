@@ -97,8 +97,7 @@ probe did not isolate the cause of the Session mismatch.
 The validator now keeps the two final texts and SSE events when the live
 comparison fails. The Kaggle worker copies the completed CLI files and live
 mismatch record even when the surface subprocess fails. A model-free check
-covers the saved mismatch payload, including a replacement event. A new
-full surface run with this evidence capture is still pending.
+covers the saved mismatch payload, including a replacement event.
 
 ### Provider trace for the English live comparison
 
@@ -132,3 +131,19 @@ The live comparison still fails on differing final text. Run
 `python tools/validation/tinyasr/compare_live_trace.py "$work/trace"` offline
 to locate the first differing call or event, check the exact PCM bytes and
 compare each reconstructed provider final with its surface final.
+
+The [hosted CPU trace](tinyasr-live-trace-20270102.json) built stock CrispASR
+at `05c199925a`. The two streams passed identical 176,000-sample PCM buffers
+to the byte-matched version 14 provider, with 110 pushes of 1,600 samples
+then one finish call. Both used English, beam 4, two threads and the native
+provider clock. The first different event array came on push 15. HTTP had
+committed the second sentence by push 105. Session committed it on push 110.
+Both provider finals and both surface finals retained “Ask.” The CLI matched
+all 22 reference word timings and both subtitle formats, and HTTP rejected
+the unsupported language with status 400.
+
+This run establishes a difference in intermediate provider events under
+matched inputs. The earlier missing-word result did not recur, its cause
+remains open, and the release gate still holds. The receipt pins the raw
+traces, logs and retained Linux replay archive so the next targeted check
+can reuse the build.

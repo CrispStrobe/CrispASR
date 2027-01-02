@@ -1,0 +1,224 @@
+{
+  "worker": {
+    "provider": "Kaggle CPU",
+    "version": 1,
+    "offline": true,
+    "terminal": "COMPLETE",
+    "observed_terminal_utc": "2027-01-02T07:22:20Z",
+    "script_sha256": "621210374bc7f0836b1fadc686a3d040cac5a82c6b90c2f8955eb9547e6ff5bb",
+    "receipt_sha256": "0d5bed100af874c011a832abbe3922467b83599b5376e533e3b75c82c8bb15d5",
+    "surface_exit_status": 0
+  },
+  "source": {
+    "rev": "05c199925a4f01d431c985546af5fed22eb92287",
+    "tree": "ef8907c9fbcbcd10d54cb78de0106ea613179ace",
+    "submodules": {
+      "ggml": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+      "third_party/c2pa-audio": "e40329b83f16f67bb5ddc7bb13ae18de0a9376fc"
+    },
+    "upstream": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "model_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239"
+  },
+  "inputs": {
+    "english": {
+      "source": "samples/jfk.wav",
+      "sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "f32_sha256": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0"
+    },
+    "models": {
+      "silero_vad.onnx.gz": {
+        "gzip_sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        "uncompressed_sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31"
+      },
+      "en-ru-uk.tzf.gz": {
+        "gzip_sha256": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+        "uncompressed_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69"
+      }
+    },
+    "direct_sha256": "82b56d752622b9b4167c3cf48d6e1f57b1d4bc05ee23a304c7f7ad1bc8245504"
+  },
+  "diagnostic": {
+    "commit": "9cb7da8581093174d39836bc21eeda7ee1ce51b0",
+    "overlays_sha256": {
+      "surfaces.py": "2abe2b680062303e675d9bd7469438f1a531e05305746aa6c36c5e1f63c9be71",
+      "live_trace.cpp": "7c80946035540a524cb5e0a185f2e649518ec257021d52216394a954df4305a3"
+    },
+    "comparator_sha256": "a839d338289f6854661161384d77aa2956beadb5c69a093052b809d05cdb04f1"
+  },
+  "build": {
+    "options": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCMAKE_CXX_FLAGS_RELEASE=-O0 -DNDEBUG",
+      "-DCMAKE_C_FLAGS_RELEASE=-O0 -DNDEBUG",
+      "-DCRISPASR_BUILD_TESTS=OFF",
+      "-DGGML_NATIVE=OFF",
+      "-DGGML_CUDA=OFF",
+      "-DGGML_BLAS=OFF",
+      "-DCRISPASR_CURL=OFF",
+      "-DCRISPASR_OPUS=OFF",
+      "-DCRISPASR_AMR=OFF",
+      "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"
+    ],
+    "jobs": 1,
+    "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "elapsed_s": 2307.215,
+    "log_sha256": "95473b121c6de447738946e7b148642369065ac75ff6586dc8a0682245a02dbf",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "provider_sha256": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2",
+    "proxy": {
+      "version": 10,
+      "delegated": [
+        "version",
+        "load_file",
+        "set_para_file",
+        "lang_count",
+        "lang",
+        "file_new",
+        "file_set_context",
+        "file_push",
+        "file_finish",
+        "file_next",
+        "file_free"
+      ],
+      "intercepted": [
+        "set_threads",
+        "free",
+        "session_new",
+        "session_set_context",
+        "session_push",
+        "session_finish",
+        "session_free"
+      ],
+      "proxy": "dd0403964ae45534cb5ba0e40f7039d6a20626da301d8719e09bf5db5fb969ac",
+      "real": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2"
+    },
+    "linked_sha256": {
+      "cli": "946cc637d11fa80077b9089be4f7aa35f639203e827d1b351b89744212a23266",
+      "shared_library": "849b1436f1caa8fe5447152ba54465248d87b38e2ecde7f4e3a75bb1f35a3f26"
+    },
+    "replay_archive": {
+      "sha256": "40a0bed0b0c434c8188bac6e9aa5c4615563cd8b4abb0b39bafa36a3ba0b8210",
+      "bytes": 25812448,
+      "files": 7
+    }
+  },
+  "surfaces": {
+    "cli": true,
+    "session": true,
+    "http": true,
+    "stream": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+    "partials": 19,
+    "http_stream_chunks": 19,
+    "subtitle_cues": 2,
+    "beam_size": 4,
+    "timed_words": 22,
+    "http_invalid_language_status": 400,
+    "cli_words_equal_to_retained_v14_direct": 22
+  },
+  "provider_trace_comparison": {
+    "config": {
+      "session": {
+        "beam": 4,
+        "clock": "default",
+        "lang": "en",
+        "low_cpu": 0,
+        "sample_format": "native-f32",
+        "surface": "session",
+        "threads": 2
+      },
+      "http": {
+        "beam": 4,
+        "clock": "default",
+        "lang": "en",
+        "low_cpu": 0,
+        "sample_format": "native-f32",
+        "surface": "http",
+        "threads": 2
+      }
+    },
+    "config_equal": true,
+    "pcm_sha256": {
+      "session": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0",
+      "http": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0"
+    },
+    "first_pcm_difference_sample": null,
+    "call_counts": {
+      "session": 111,
+      "http": 111
+    },
+    "first_call_shape_difference": null,
+    "first_provider_events_difference": 14,
+    "first_provider_committed_text_difference": 104,
+    "first_provider_partial_text_difference": 7,
+    "provider_final": {
+      "session": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "http": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country."
+    },
+    "surface_final": {
+      "session": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "http": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country."
+    },
+    "surface_matches_provider": {
+      "session": true,
+      "http": true
+    },
+    "indices_zero_based": true,
+    "samples_per_stream": 176000,
+    "samples_per_push": 1600,
+    "pushes_per_stream": 110,
+    "event_counts": {
+      "session": {
+        "partial": 22,
+        "eou": 6,
+        "commit": 3
+      },
+      "http": {
+        "partial": 22,
+        "eou": 6,
+        "commit": 3
+      }
+    }
+  },
+  "artifacts": {
+    "session_events": {
+      "sha256": "37adc8fa1bd28b121276d144de18b16045099d63ae9a01de6e38fc17c0af27a9",
+      "bytes": 29540
+    },
+    "http_events": {
+      "sha256": "04bc5a7356be0e01ab100d2ccacedd65c3d79a42ef0e528ec882e69852254dab",
+      "bytes": 28383
+    },
+    "surface_results": {
+      "sha256": "df263b8bdd56ffea842d22dba03d46ddb58d3e7533be807dfd388929f50c9da3",
+      "bytes": 1909
+    },
+    "cli_json": {
+      "sha256": "4fb1cd341b7248e547d5d12c28037a595030e63f36ef94df178e1720b470fd16",
+      "bytes": 2625
+    },
+    "cli_srt": {
+      "sha256": "877a8d4e6e881e2f9c9ef93a125b93f26694a11c60f30b47929679fd10c6232d",
+      "bytes": 174
+    },
+    "cli_vtt": {
+      "sha256": "c9603278ea60eb23674bba731737a399619d5f809d823f756ae2bfd0af637e91",
+      "bytes": 178
+    }
+  },
+  "prior_failure": {
+    "source": "988f11ce67e33c673b18d8544b554aa839306d16",
+    "receipt_sha256": "3990e58707a8e4669335d677bdc71164b0f2dbc90dd227af9c82c22bf0ffad31",
+    "live_failure": {
+      "http": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "session": "And so my fellow Americans. Ask not what your country can do for you. What you can do for your country."
+    },
+    "reproduced": false,
+    "cause": null
+  },
+  "scope": [
+    "One 11-second English clip, native provider clock, Linux CPU, traced builds.",
+    "Intermediate differences originated in provider events for this pair.",
+    "Tracer CPU overhead can influence adaptive provider timing.",
+    "The v14 missing word remains unexplained. No release, product change, speed claim, or Subtitle Edit qualification."
+  ]
+}
