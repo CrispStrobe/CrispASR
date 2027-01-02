@@ -446,6 +446,27 @@ reference. [Frozen CPU evidence](../../docs/validation/tinyasr-native-search-202
 The receipt covers a single decoder boundary. Full-file WER, CER,
 real-time factor and peak memory are pending.
 
+The encoder probe can build the frontend and encoder in one ggml graph from
+a matching 16 kHz PCM16 WAV. Export its encoder output to feed the native
+decoder while keeping the Rust search capture fixed.
+
+```sh
+cmake --build build/tinyasr-graph --target tinyasr-zipformer-encoder-diff
+build/tinyasr-graph/tinyasr-zipformer-encoder-diff \
+  build/tinyasr/tinyasr-en-ru-uk-diagnostic-f32.gguf \
+  build/tinyasr/en-ru-uk-packed-ref.gguf --wav samples/jfk.wav \
+  --export-output build/tinyasr/en-native-encoder.gguf
+build/tinyasr-graph/tinyasr-tdt-diff --search \
+  build/tinyasr/en-ru-uk-decoder-weights-f32.gguf \
+  build/tinyasr/en-native-encoder.gguf \
+  build/tinyasr/search-f32/beam-4.tsv f32
+```
+
+The WAV probe uses the reference language slot and evaluates one utterance
+on its encoder clock. File-mode VAD,
+segmentation, text assembly and timestamp remapping still require their own
+comparison.
+
 ### Colab CPU result on 2027-01-01
 
 The trace uses TinyASR `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`, the
