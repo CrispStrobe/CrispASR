@@ -95,6 +95,13 @@
   0.1%. Keep SSM as the default and expose the measured CPU alternative.
   [Measurements](tools/validation/tinyasr/CPU_DEPTHWISE.md)
 
+### TinyASR decoder quantization sensitivity (2027-01-02)
+
+- Compare the English decoder's large matrices at F32, F16, Q8_0 and Q4_K
+  using the same teacher-forced contexts, frozen encoder rows, and F32 Rust
+  reference. Retain the intermediate differences and both output rankings.
+  Keep this diagnostic separate from recognition accuracy and defaults.
+
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
 - Capture the grouped convolution and gated LSTM predictor separately from

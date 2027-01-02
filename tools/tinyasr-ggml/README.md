@@ -329,6 +329,23 @@ duration logits. In the F32 arm they were 0.00039577484 and 0.00020599365.
 Streaming, duration-aware search and complete recognition remain separate
 validation boundaries. [Per-stage receipt](cpu-tdt-20270101.json)
 
+### Decoder matrix precision comparison
+
+Pass `f32`, `f16`, `q8_0` or `q4_k` as a third argument to
+`tinyasr-tdt-diff`. Use the same decoded F32 weight archive and the same
+F32 Rust reference for all four runs. The probe packs the three recurrent
+predictor matrices and four joiner matrices with ggml. Embeddings, the
+grouped convolution, biases, the predictor gate and all three frozen
+encoder inputs stay fixed. The probe reports packed matrix bytes,
+all 55 intermediate comparisons, and the IDs and runner-up margins for
+every token and duration ranking.
+
+The four comparisons start from the published TinyASR pack after
+dequantization. They measure decoder sensitivity to an additional
+quantization step. The fixture uses forced histories and frozen frames.
+Full-file accuracy, the best beam path, weight precision of the encoder,
+and inference speed require independent checks.
+
 ## English duration-search replay
 
 Replay full-context greedy search and beam-4 search over the same

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,11 +30,20 @@ struct TestCase {
     std::vector<int32_t> emitted;
 };
 
+ggml_type matrix_type(const std::string& name) {
+    if (name == "f32") return GGML_TYPE_F32;
+    if (name == "f16") return GGML_TYPE_F16;
+    if (name == "q8_0") return GGML_TYPE_Q8_0;
+    if (name == "q4_k") return GGML_TYPE_Q4_K;
+    throw std::invalid_argument("expected f32, f16, q8_0 or q4_k");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 3, "usage: tinyasr-tdt-diff model.gguf reference.gguf");
+        require(argc == 3 || argc == 4, "usage: tinyasr-tdt-diff model.gguf reference.gguf [matrix_type]");
+        const auto type = matrix_type(argc == 4 ? argv[3] : "f32");
         ggml_context* weight_context = nullptr;
         std::unique_ptr<gguf_context, decltype(&gguf_free)> model(
             gguf_init_from_file(argv[1], {false, &weight_context}), gguf_free);
@@ -77,7 +87,7 @@ int main(int argc, char** argv) {
             return tensor;
         };
         const auto allowed = reference.get_f32("decoder_allowed_ids");
-        require(allowed.first && allowed.second > 0 && allowed.second <= 1056, "invalid English vocabulary size");
+        require(allowed.first && allowed.second > 1 && allowed.second <= 1056, "invalid English vocabulary size");
         std::vector<int32_t> ids;
         for (size_t i = 0; i < allowed.second; ++i) {
             const float id = allowed.first[i];
@@ -86,7 +96,35 @@ int main(int argc, char** argv) {
                     "invalid ordered English allowed-ID map");
             ids.push_back(static_cast<int32_t>(id));
         }
-        const auto find = [&](const std::string& name) { return ggml_get_tensor(weights.get(), name.c_str()); };
+        // Change only matrix precision. Keep embeddings, convolution, biases,
+        // the scalar gate and the replayed encoder activations identical.
+        const std::array<const char*, 7> matrices = {
+            "decoder.lstm.weight_ih_l0", "decoder.lstm.weight_hh_l0", "decoder.lstm_proj.weight",
+            "joiner.encoder_proj.weight", "joiner.decoder_proj.weight",
+            "joiner.output_linear.weight", "joiner.duration_linear.weight",
+        };
+        std::unordered_map<std::string, ggml_tensor*> overrides;
+        size_t matrix_bytes = 0;
+        for (const char* name : matrices) {
+            auto* tensor = ggml_get_tensor(weights.get(), name);
+            require(tensor && tensor->type == GGML_TYPE_F32 && ggml_is_contiguous(tensor) &&
+                        ggml_n_dims(tensor) == 2 && tensor->ne[0] == width,
+                    std::string("invalid diagnostic F32 matrix ") + name);
+            if (type != GGML_TYPE_F32) {
+                auto* quantized = ggml_new_tensor_2d(ctx.get(), type, tensor->ne[0], tensor->ne[1]);
+                const auto bytes = ggml_quantize_chunk(type, static_cast<const float*>(tensor->data),
+                                                       quantized->data, 0, tensor->ne[1], tensor->ne[0], nullptr);
+                require(bytes == ggml_nbytes(quantized), std::string("matrix packing failed: ") + name);
+                tensor = quantized;
+                overrides.emplace(name, tensor);
+            }
+            matrix_bytes += ggml_nbytes(tensor);
+        }
+        std::printf("matrix_type %s tensors=%zu bytes=%zu\n", ggml_type_name(type), matrices.size(), matrix_bytes);
+        const auto find = [&](const std::string& name) {
+            const auto iter = overrides.find(name);
+            return iter == overrides.end() ? ggml_get_tensor(weights.get(), name.c_str()) : iter->second;
+        };
         const auto joiner = core_tinyasr::prepare_tdt_joiner(ctx.get(), frames, indices(ids.data(), ids.size()), find);
         const std::array<TestCase, 6> cases = {{{"start", {}},
                                                 {"blank", {0}},
@@ -148,16 +186,27 @@ int main(int argc, char** argv) {
                     "missing logits in teacher-forced reference: " + name);
             const auto columns = stage->ne[0];
             const bool token_logits = name.find("_token_logits") != std::string::npos;
+            const auto id = [&](size_t i) { return token_logits ? ids.at(i) : static_cast<int32_t>(i); };
+            const auto margin = [columns](const float* logits, int64_t best) {
+                float second = logits[best == 0 ? 1 : 0];
+                for (int64_t column = 1; column < columns; ++column) {
+                    if (column != best)
+                        second = std::max(second, logits[column]);
+                }
+                return logits[best] - second;
+            };
             int matches = 0;
             for (int64_t row = 0; row < stage->ne[1]; ++row) {
                 const auto* actual = scores + row * columns;
                 const auto* prior = expected.first + row * columns;
                 const auto best = std::max_element(actual, actual + columns) - actual;
                 const auto expected_best = std::max_element(prior, prior + columns) - prior;
+                std::printf("rank %s %lld %d %d reference_margin=%.8g native_margin=%.8g\n", name.c_str(),
+                            static_cast<long long>(row), id(expected_best), id(best),
+                            margin(prior, expected_best), margin(actual, best));
                 if (best == expected_best) {
                     ++matches;
                 } else {
-                    const auto id = [&](size_t i) { return token_logits ? ids.at(i) : static_cast<int32_t>(i); };
                     std::printf("mismatch %s %lld %d %d reference_gap=%.8g native_gap=%.8g\n", name.c_str(),
                                 static_cast<long long>(row), id(expected_best), id(best),
                                 prior[expected_best] - prior[best], actual[best] - actual[expected_best]);
