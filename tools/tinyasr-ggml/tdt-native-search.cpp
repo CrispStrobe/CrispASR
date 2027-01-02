@@ -1,4 +1,5 @@
 #include "tdt-native-search.h"
+#include "core/tinyasr_tdt_ko.h"
 #include "ggml-cpu.h"
 
 #include <chrono>
@@ -42,8 +43,9 @@ struct PredictorState {
 
 class NativeScorer {
 public:
-    NativeScorer(ggml_context* storage, ggml_tensor* frames, const FindWeight& find, const std::vector<int32_t>& ids)
-        : find_(find), ctx_(ggml_init({8 * 1024 * 1024, nullptr, false}), ggml_free) {
+    NativeScorer(ggml_context* storage, ggml_tensor* frames, const FindWeight& find, const std::vector<int32_t>& ids,
+                 bool korean)
+        : korean_(korean), find_(find), ctx_(ggml_init({8 * 1024 * 1024, nullptr, false}), ggml_free) {
         require(ctx_ != nullptr, "could not allocate native TDT graph arena");
         joiner_ = prepare_tdt_joiner(storage, frames, indices(storage, ids.data(), ids.size()), find);
         compute(storage, {joiner_.encoder, joiner_.tokens, joiner_.token_bias});
@@ -63,7 +65,15 @@ public:
         for (const auto& tok : history)
             prefix.push_back(tok.id);
         auto found = cache_.find(prefix);
-        if (found == cache_.end()) {
+        if (found == cache_.end() && korean_) {
+            const auto context = ko_tdt_context(prefix);
+            const auto predictor = build_ko_tdt_predictor(ctx, indices(ctx, context.data(), context.size()), find_);
+            compute(ctx, {predictor.projected});
+            found = cache_.try_emplace(std::move(prefix)).first;
+            auto& projection = found->second.projected;
+            std::memcpy(projection.data(), predictor.projected->data, sizeof(projection));
+            ggml_reset(ctx);
+        } else if (found == cache_.end()) {
             const int32_t next = prefix.empty() ? 0 : prefix.back();
             const std::array<int32_t, 2> context = {prefix.size() < 2 ? 0 : prefix[prefix.size() - 2], next};
             const PredictorState* previous = &initial_;
@@ -106,6 +116,7 @@ private:
         return result;
     }
 
+    bool korean_;
     FindWeight find_;
     std::unique_ptr<ggml_context, decltype(&ggml_free)> ctx_;
     TdtJoiner joiner_{};
@@ -165,21 +176,25 @@ void print_step(const char* kind, const TdtTransition& step) {
 } // namespace
 
 bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const core_tinyasr::FindWeight& find,
-                           const char* trace) {
+                           const char* trace, bool korean) {
     std::ifstream input(trace);
     require(read<std::string>(input) == "TDT1", "invalid TDT capture format");
     const auto frame_count = read<size_t>(input);
     const auto beam = read<size_t>(input);
     const auto vocabulary = read<size_t>(input);
-    require(frame_count == size_t(frames->ne[1]) && (beam == 1 || beam == 4) && vocabulary > 1 && vocabulary <= 1056 &&
+    require(frame_count == size_t(frames->ne[1]) && (beam == 1 || beam == 4) &&
+                (korean ? vocabulary == tdt_vocabulary : vocabulary > 1 && vocabulary <= 1056) &&
                 read<char>(input) == 'I',
-            "English TDT trace and encoder dimensions differ");
+            "TDT trace and decoder preset dimensions differ");
     std::vector<int32_t> ids(vocabulary);
-    for (auto& id : ids) {
-        id = read<int32_t>(input);
-        require(id >= 0 && id < 1056, "invalid English TDT token ID");
+    for (size_t i = 0; i < ids.size(); ++i) {
+        ids[i] = read<int32_t>(input);
+        if (korean)
+            require(ids[i] == int32_t(i), "invalid ordered Korean TDT token ID");
+        else
+            require(ids[i] >= 0 && ids[i] < 1056, "invalid English TDT token ID");
     }
-    NativeScorer scorer(storage, frames, find, ids);
+    NativeScorer scorer(storage, frames, find, ids, korean);
     LogitStats token_stats, duration_stats;
     std::vector<TdtTransition> expected_steps;
     const auto score_reference = [&](size_t frame, const std::vector<TdtToken>& prefix) {

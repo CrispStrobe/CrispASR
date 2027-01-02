@@ -3,4 +3,4 @@
 #include "core/tinyasr_tdt.h"
 
 bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const core_tinyasr::FindWeight& find,
-                           const char* trace);
+                           const char* trace, bool korean = false);
