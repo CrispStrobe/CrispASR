@@ -233,6 +233,7 @@ inline const entry* table(size_t* n_out) {
         {"omnivoice-tts",             "omnivoice"},
         {"omnivoice_tts",             "omnivoice"},
         {"piper",                     "piper"},
+        {"tinyasr",                    "tinyasr"},
         {"tiny-voca",                 "tiny-voca"},
         {"tiny_voca",                 "tiny-voca"},
         {"tinyvoca",                  "tiny-voca"},

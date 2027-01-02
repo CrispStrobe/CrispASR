@@ -28,6 +28,24 @@ TEST_CASE("registry: lookup unknown backend returns false", "[unit][registry]") 
     REQUIRE_FALSE(found);
 }
 
+TEST_CASE("registry: TinyASR resolves fixed provider bundles", "[unit][registry][tinyasr]") {
+    CrispasrRegistryEntry en, ko, alias;
+    REQUIRE(crispasr_registry_lookup("tinyasr", en));
+    REQUIRE(crispasr_registry_lookup("tinyasr-en-ru-uk", alias));
+    REQUIRE(crispasr_registry_lookup("tinyasr-ko", ko));
+    REQUIRE(en.filename == "tinyasr-en-ru-uk-provider.gguf");
+    REQUIRE(alias.url == en.url);
+    REQUIRE(en.url == "https://huggingface.co/cstr/TinyASR-GGUF/resolve/"
+                      "65b690cb2ff16d1091c9e36e402404828c23421c/tinyasr-en-ru-uk-provider.gguf");
+    REQUIRE(ko.filename == "tinyasr-ko-provider.gguf");
+    REQUIRE(ko.url != en.url);
+    REQUIRE(en.license == "Apache-2.0");
+    REQUIRE(en.companion_filename.empty());
+    REQUIRE(ko.companion_filename.empty());
+    REQUIRE_FALSE(crispasr_registry_lookup("tinyasr", alias, "q8_0"));
+    REQUIRE_FALSE(crispasr_registry_lookup("tinyasr-ko", alias, "q4_k"));
+}
+
 TEST_CASE("registry: Qwen3 Ultra aligner resolves the pinned F16 and keeps the aligner filename", "[unit][registry]") {
     CrispasrRegistryEntry entry;
     REQUIRE(crispasr_registry_lookup("qwen3-forced-aligner-ultra", entry));

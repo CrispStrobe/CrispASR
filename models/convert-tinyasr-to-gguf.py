@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Convert an uncompressed Telegram TinyASR TZF3–7 pack to diagnostic F32 GGUF.
+"""Convert an uncompressed Telegram TinyASR TZF3–7 pack to GGUF.
 
 Follow Tensors::parse_cursor, Ints::code and Data::f32 in dkaraush/tinyasr
 c2e03f26442ab2e4b9e14c3919a85eede2f86d84. Preserve the file's logical
 PyTorch layouts. The Rust kernel's load-time packing is implementation-specific.
 F32 here means dequantized *published* weights, not a pre-quantization checkpoint.
+With --provider-bundle, store the exact TZF and VAD bytes for the Rust provider.
 
 python models/convert-tinyasr-to-gguf.py --model en-ru-uk.tzf --output en.gguf
 """
@@ -120,9 +121,14 @@ def tensor_name(key):
     return name
 
 
-def convert(pack: Path, output: Path, frontend_only=False):
-    if pack.resolve() == output.resolve():
-        raise ValueError("output must differ from the input pack")
+def convert(pack: Path, output: Path, frontend_only=False, bundle_vad: Path | None = None):
+    if output.resolve() == pack.resolve() or (bundle_vad is not None and output.resolve() == bundle_vad.resolve()):
+        raise ValueError("output must differ from the inputs")
+    if frontend_only and bundle_vad is not None:
+        raise ValueError("a provider bundle contains the whole recognizer")
+    vad = bundle_vad.read_bytes() if bundle_vad is not None else None
+    if vad == b"":
+        raise ValueError("empty Silero VAD file")
     with pack.open("rb") as src, mmap.mmap(src.fileno(), 0, access=mmap.ACCESS_READ) as data:
         r = Cursor(data)
         version = r.read(4)
@@ -160,27 +166,44 @@ def convert(pack: Path, output: Path, frontend_only=False):
                 w.add_string(f"tinyasr.{k}", v)
             if not frontend_only:
                 w.add_token_list(pieces)
-            for k, t in tensors.items():
-                w.add_tensor_info(tensor_name(k), t.shape, np.dtype(np.float32), math.prod(t.shape) * 4)
             try:
+                if vad is not None:
+                    # I8 is a byte storage type here and has no numerical meaning.
+                    w.add_uint32("tinyasr.provider_bundle_version", 1)
+                    w.add_string("tinyasr.vad_sha256", hashlib.sha256(vad).hexdigest())
+                    w.add_tensor_info("tinyasr.recognizer", (len(data),), np.dtype(np.int8), len(data))
+                    w.add_tensor_info("tinyasr.vad", (len(vad),), np.dtype(np.int8), len(vad))
+                else:
+                    for k, t in tensors.items():
+                        w.add_tensor_info(tensor_name(k), t.shape, np.dtype(np.float32), math.prod(t.shape) * 4)
                 w.write_header_to_file()
                 w.write_kv_data_to_file()
                 w.write_ti_data_to_file()
-                for k, t in tensors.items():
-                    x = t.f32(data)
-                    if not np.isfinite(x).all():
-                        raise ValueError(f"nonfinite values in {k}")
-                    w.write_tensor_data(x)
+                if vad is not None:
+                    w.write_tensor_data(np.frombuffer(data, np.int8))
+                    w.write_tensor_data(np.frombuffer(vad, np.int8))
+                else:
+                    for k, t in tensors.items():
+                        x = t.f32(data)
+                        if not np.isfinite(x).all():
+                            raise ValueError(f"nonfinite values in {k}")
+                        w.write_tensor_data(x)
             finally:
                 w.close()
             os.replace(target, output)
-        print(f"{encoder}, {n_langs} languages, {len(tensors)} dequantized F32 tensors -> {output}")
+        contents = "provider bundle" if vad is not None else f"{len(tensors)} dequantized F32 tensors"
+        print(f"{encoder}, {n_langs} languages, {contents} -> {output}")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--frontend-only", action="store_true", help="emit encoder_embed.* and lang_embed.weight only")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--frontend-only", action="store_true", help="emit encoder_embed.* and lang_embed.weight only")
+    mode.add_argument("--provider-bundle", action="store_true", help="package the original TZF for the Rust provider")
+    p.add_argument("--vad", type=Path, help="uncompressed Silero VAD ONNX for --provider-bundle")
     args = p.parse_args()
-    convert(args.model, args.output, args.frontend_only)
+    if args.provider_bundle != (args.vad is not None):
+        p.error("--provider-bundle requires --vad and vice versa")
+    convert(args.model, args.output, args.frontend_only, args.vad)

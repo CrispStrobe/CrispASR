@@ -82,6 +82,22 @@ class Conversion(unittest.TestCase):
                 self.module["convert"](self.model, self.output)
             self.assertEqual(self.output.read_bytes(), b"old")
 
+    def test_provider_bundle_keeps_original_bytes(self):
+        import gguf
+
+        payload = fixture()
+        vad = self.model.with_suffix(".onnx")
+        vad_payload = b"\x00\xff\x84VAD"
+        self.model.write_bytes(payload)
+        vad.write_bytes(vad_payload)
+        self.module["convert"](self.model, self.output, bundle_vad=vad)
+        reader = gguf.GGUFReader(self.output)
+        self.assertEqual(reader.get_field("tinyasr.provider_bundle_version").contents(), 1)
+        tensors = {tensor.name: tensor for tensor in reader.tensors}
+        self.assertEqual(set(tensors), {"tinyasr.recognizer", "tinyasr.vad"})
+        self.assertEqual(tensors["tinyasr.recognizer"].data.tobytes(), payload)
+        self.assertEqual(tensors["tinyasr.vad"].data.tobytes(), vad_payload)
+
 
 class Trace(unittest.TestCase):
     def test_layout_and_missing_stage(self):

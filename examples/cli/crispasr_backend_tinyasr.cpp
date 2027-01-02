@@ -43,7 +43,7 @@ public:
     bool honors_explicit_chunk_seconds() const override { return false; }
     uint32_t capabilities() const override {
         return CAP_TIMESTAMPS_NATIVE | CAP_WORD_TIMESTAMPS | CAP_BEAM_SEARCH | CAP_VAD_INTERNAL |
-               CAP_PUNCTUATION_NATIVE | CAP_INTERNAL_CHUNKING | CAP_STREAMING;
+               CAP_PUNCTUATION_NATIVE | CAP_INTERNAL_CHUNKING | CAP_STREAMING | CAP_AUTO_DOWNLOAD;
     }
 
     bool init(const whisper_params& params) override {
