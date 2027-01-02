@@ -10,6 +10,12 @@
   or runtime result.
 - [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
+### TinyASR English live provider trace (#837, 2027-01-02)
+
+- Capture the PCM, call configuration and ordered provider events for the
+  English Session and HTTP outputs in one hosted CPU validation. Keep the
+  exact live-text comparison and the failed Kaggle CPU v14 result.
+
 ### TinyASR subtitle export checks (#837, 2027-01-01)
 
 - The TinyASR validator checks unsplit SRT and WebVTT cues against the same

@@ -99,3 +99,36 @@ comparison fails. The Kaggle worker copies the completed CLI files and live
 mismatch record even when the surface subprocess fails. A model-free check
 covers the saved mismatch payload, including a replacement event. A new
 full surface run with this evidence capture is still pending.
+
+### Provider trace for the English live comparison
+
+The Linux interposer in `tools/validation/tinyasr/live_trace.cpp` uses the
+unmodified CrispASR binary and pinned Rust provider. It records the actual
+provider inputs, exact returned event strings and call timing for each live
+session. It leaves the provider clock argument intact and writes the buffered
+trace when the session is freed. The capture adds work between provider
+calls, so a traced comparison cannot establish that the earlier failure is
+gone.
+
+Build the interposer with the pinned provider's headers and shared library
+on the hosted validation worker. Here `upstream` is the pinned TinyASR
+source tree, `src` is the CrispASR source tree, and `work` is an absolute
+directory containing `libtinyasr.so`.
+
+```sh
+c++ -std=c++17 -O1 -fPIC -shared -pthread \
+  -I"$upstream/include" -I"$src/examples" \
+  "$src/tools/validation/tinyasr/live_trace.cpp" -L"$work" \
+  -Wl,--no-as-needed -ltinyasr '-Wl,-rpath,$ORIGIN' -ldl \
+  -o "$work/libtinyasr_trace.so"
+mkdir "$work/trace"
+export CRISPASR_TINYASR_LIBRARY="$work/libtinyasr_trace.so"
+export CRISPASR_TINYASR_TRACE_DIR="$work/trace"
+```
+
+Run the existing `surfaces.py` validator with the same English WAV, beam and
+thread count. Keep the validator status, both trace pairs and `surfaces.json`.
+The live comparison still fails on differing final text. Run
+`python tools/validation/tinyasr/compare_live_trace.py "$work/trace"` offline
+to locate the first differing call or event, check the exact PCM bytes and
+compare each reconstructed provider final with its surface final.
