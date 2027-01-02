@@ -1,6 +1,5 @@
-#include "core/kaldi_fbank.h"
 #include "core/tinyasr_frontend.h"
-#include "core/wav_reader.h"
+#include "wav-fbank.h"
 #include "crispasr_diff.h"
 #include "ggml-cpu.h"
 #include "gguf.h"
@@ -90,17 +89,7 @@ int main(int argc, char** argv) {
         require(graph != nullptr, "could not allocate frontend graph");
         auto* input = ggml_new_tensor_2d(graph.get(), GGML_TYPE_F32, shape[0], shape[1]);
         if (wav) {
-            std::vector<float> pcm;
-            int sample_rate = 0;
-            require(crispasr::core::read_wav_mono_pcm16(wav, pcm, sample_rate) && sample_rate == 16000 &&
-                        !pcm.empty() && pcm.size() <= static_cast<size_t>(shape[1]) * 160 + 79,
-                    "expected a bounded 16 kHz PCM16 WAV");
-            core_kaldi::FbankParams params;
-            params.high_freq = -400.0f;
-            params.snip_edges = false;
-            int frames = 0;
-            const auto features = core_kaldi::compute_fbank(pcm.data(), static_cast<int>(pcm.size()), params, frames);
-            require(frames == shape[1] && features.size() == mel.second, "WAV does not match reference frame count");
+            const auto features = tinyasr_wav_fbank(wav, shape[1]);
             std::memcpy(input->data, features.data(), ggml_nbytes(input));
         } else {
             std::memcpy(input->data, mel.first, ggml_nbytes(input));

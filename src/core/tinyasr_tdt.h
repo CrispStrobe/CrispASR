@@ -37,19 +37,22 @@ inline ggml_tensor* tdt_projection(ggml_context* graph, ggml_tensor* input, cons
     return ggml_add(graph, ggml_mul_mat(graph, w, input), b);
 }
 
-// The English preset uses two learned context embeddings and a recurrent
-// predictor over the full history. The caller supplies one initial blank
-// in the LSTM history and excludes subsequent blank transitions.
+// The English preset uses two learned context embeddings and an LSTM.
+// Start with a blank and zero state, then reuse the state for a scored prefix
+// when adding new nonblank tokens.
 inline TdtPredictor build_tdt_predictor(ggml_context* graph, ggml_tensor* history, ggml_tensor* context,
-                                        ggml_tensor* zero, const FindWeight& find) {
+                                        ggml_tensor* hidden, ggml_tensor* cell, const FindWeight& find) {
     constexpr int width = tdt_width;
     constexpr int group = 4;
     constexpr int taps = 2;
+    const auto valid_state = [](const ggml_tensor* state) {
+        return state && state->type == GGML_TYPE_F32 && state->ne[0] == width && state->ne[1] == 1 &&
+               state->ne[2] == 1 && state->ne[3] == 1 && ggml_is_contiguous(state);
+    };
     if (!history || history->type != GGML_TYPE_I32 || history->ne[0] < 1 || history->ne[0] > 64 ||
         history->ne[1] != 1 || history->ne[2] != 1 || history->ne[3] != 1 || !context ||
         context->type != GGML_TYPE_I32 || context->ne[0] != taps || context->ne[1] != 1 || context->ne[2] != 1 ||
-        context->ne[3] != 1 || !zero || zero->type != GGML_TYPE_F32 || zero->ne[0] != width || zero->ne[1] != 1 ||
-        zero->ne[2] != 1 || zero->ne[3] != 1)
+        context->ne[3] != 1 || !valid_state(hidden) || !valid_state(cell))
         throw std::invalid_argument("invalid TinyASR hybrid predictor geometry");
     const auto weight = [&](const std::string& key, std::array<int64_t, 4> shape) {
         return frontend_weight(find, "decoder." + key, shape);
@@ -70,8 +73,6 @@ inline TdtPredictor build_tdt_predictor(ggml_context* graph, ggml_tensor* histor
     auto* bias = ggml_add(graph, bih, bhh);
     auto* sequence = ggml_get_rows(graph, emb, history);
     ggml_tensor* gates = nullptr;
-    auto* hidden = zero;
-    auto* cell = zero;
     for (int64_t row = 0; row < history->ne[0]; ++row) {
         auto* token = ggml_view_1d(graph, sequence, width, row * sequence->nb[1]);
         gates =
@@ -118,8 +119,8 @@ inline TdtJoiner prepare_tdt_joiner(ggml_context* graph, ggml_tensor* encoder, g
 }
 
 inline std::array<ggml_tensor*, 3> build_tdt_logits(ggml_context* graph, const TdtJoiner& joiner,
-                                                    const TdtPredictor& predictor) {
-    auto* hidden = ggml_tanh(graph, ggml_add(graph, joiner.encoder, predictor.projected));
+                                                    ggml_tensor* projected) {
+    auto* hidden = ggml_tanh(graph, ggml_add(graph, joiner.encoder, projected));
     auto* tokens = ggml_add(graph, ggml_mul_mat(graph, joiner.tokens, hidden), joiner.token_bias);
     auto* durations = ggml_add(graph, ggml_mul_mat(graph, joiner.durations, hidden), joiner.duration_bias);
     return {hidden, tokens, durations};

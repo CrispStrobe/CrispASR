@@ -1,3 +1,19 @@
+### TinyASR native decoder search (2027-01-02)
+
+- The native English predictor and joiner matched all 71 greedy and 4,540
+  beam-4 transitions against the Rust F32 decoder on 273 frozen frames.
+  The Rust packed beam reference chose a different blank duration at
+  transition six. F32 and Q8_0 matched its final token IDs and frames.
+- Against Rust F32, Q8_0 first diverged at transition 24. The same
+  difference occurred with the duration matrix retained in F32.
+- [Decoder evidence](docs/validation/tinyasr-native-search-20270102.json).
+  Full-file English and Korean parity, timing and memory remain pending.
+- Kaggle CPU compiled the combined native WAV graph and decoder probes.
+  English F32 and Q8_0 and Korean F32 matched the final token IDs and
+  encoder frames on one clip per language. The Korean beam difference
+  followed the encoder inputs when Rust and ggml were scored on the same
+  native frames. [WAV evidence](docs/validation/tinyasr-native-wav-20270102.json).
+
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
 - Verified that artifact 17970780710 at `bf925994` shipped an AVX-512 CPU DLL.
@@ -159,6 +175,23 @@
 - Connect the native predictor/joiner and compare decoded agreement, speed
   and peak memory before evaluating a default change. Streaming carry,
   context bias and EOU are separate follow-up gates for native recognition.
+
+### TinyASR Korean predictor (#837, 2027-01-02)
+
+- The six-token ggml predictor matched the model-free scalar control at
+  ten stages across three histories. Substituting the oldest convolution
+  row for the newest caused the expected failure at `decoder_y`.
+- [Per-stage packed and F32 comparisons](docs/validation/tinyasr-ko-predictor.md)
+  remain pending. The separate search check below compares joiner logits
+  and decisions on a frozen encoder output.
+
+### TinyASR Korean frozen decoder search (#837, 2027-01-02)
+
+- [Native F32 versus Rust F32](docs/validation/tinyasr-ko-native-search-20270102.json)
+  matched 21 greedy and 1,188 beam-four transitions on the same 80 frozen
+  frames. All 12 final token IDs and frames matched in each search.
+- [Reproduction commands](tools/tinyasr-ggml/README.md#korean-search-on-frozen-encoder-frames).
+  File segmentation, packed decoder behavior and word times remain separate.
 
 ### TinyASR full Zapformer encoder (2027-01-01)
 

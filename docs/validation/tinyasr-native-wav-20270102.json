@@ -1,0 +1,710 @@
+{
+  "schema_version": 1,
+  "date": "2027-01-02",
+  "source_commit": "ca576a465559ba17d81d36fc07d7abb76209b72e",
+  "ggml_commit": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "provider": {
+    "service": "Kaggle CPU",
+    "qualification_run": "crispasr-tinyasr-wav-cpu-20270102",
+    "version": 3,
+    "terminal_status": "COMPLETE",
+    "script_sha256": "182dc713aed7c08b8e28a88eb8a8452726b1f24f3201c3dc069519cfe0ba2002",
+    "script_readback_match": true,
+    "input_manifest_sha256": "eadc61ce8e3402f8edb557b4cfa6c3a22ca27e098cab02a4050463e34f4f4f5e",
+    "compiler": "GCC 13.3.0",
+    "ggml_cpu_backend": "AVX2 and FMA",
+    "delivery_history": [
+      {
+        "version": 1,
+        "stage": "worker launch",
+        "cause": "GNU time utility was missing before configuration"
+      },
+      {
+        "version": 2,
+        "stage": "standalone build",
+        "cause": "Three CLI headers were absent from the source bundle"
+      }
+    ],
+    "compile_seconds": 127.53949531500001,
+    "compiled_source_overlay_sha256": {
+      "examples/cli/crispasr_backend.h": "031c92d54687fd11b8fe2ab537d703ef9b19bd500bee571650fe32e28653181f",
+      "examples/cli/crispasr_speaker_identity.h": "68d6a12cd06725ffa9debbd23aa5aa59a618392c816bf99bbb6c31a2df7bc734",
+      "examples/cli/crispasr_speaker_identity_models.h": "8a1b3fb2ca275423d0c9f003093816dae2c0877677d439c8d28f2f08cc848a0b"
+    },
+    "executables": {
+      "tinyasr-zipformer-encoder-diff": "1edf44fe90b99cb0e4a5263f01b602b4484d2061f27efee4ed081db7d6cdbdf5",
+      "tinyasr-zapformer-encoder-diff": "1edf44fe90b99cb0e4a5263f01b602b4484d2061f27efee4ed081db7d6cdbdf5",
+      "tinyasr-tdt-diff": "5019e1be92d3c67b3aed52b76cd6f9b0002dba51da828c8428637994e6006c4a"
+    }
+  },
+  "inputs": {
+    "en-fixture.wav": {
+      "sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "bytes": 352078
+    },
+    "en-model.bin": {
+      "sha256": "1faa69de8772b9773e521a350699849c56a7054c6abbb4bca992a38e26e2667e",
+      "bytes": 253150400
+    },
+    "en-reference.bin": {
+      "sha256": "ae3f95bf7aea90df4edbe81f95d6cbbd02dade4f08f9fe0729a9a45fddce92e0",
+      "bytes": 32525504
+    },
+    "ggml.bin": {
+      "sha256": "930ae1fbfb72904ce7ab9ebf988bd650f7b1e250fba326c08bf1c9fb8ecf0a60",
+      "bytes": 4973698
+    },
+    "ko-fixture.wav": {
+      "sha256": "9e6438f0a18a1d723653a93fe04f588e702866e8a573ce2bbf43033012ee90da",
+      "bytes": 104206
+    },
+    "ko-model.bin": {
+      "sha256": "4b0948fb95512d2f3e7b85edf70f07d3468d01e60aa901e4d1cb39797c833a8a",
+      "bytes": 261872928
+    },
+    "ko-reference.bin": {
+      "sha256": "0e7594c996bf77b4563f1315b1dc33c01a01221e72a557a18f70216f0afc9ddd",
+      "bytes": 12273440
+    },
+    "rust-traces.bin": {
+      "sha256": "1050572d1c5d3d2b9eacc7c881d0f99f66ef774b357f60d8be88debe10cdd207",
+      "bytes": 16321742
+    },
+    "source.bin": {
+      "sha256": "999799eef55b8efa23f4993cfb2594478d877317d449b21aab7a9e9b6c39b460",
+      "bytes": 1393445
+    }
+  },
+  "encoder_exports": {
+    "en": {
+      "sha256": "43ed395e20133810a2c518504637f28d9ad210a20c45fa266bd7463bbdf76fe0",
+      "bytes": 559520
+    },
+    "ko": {
+      "sha256": "bcbd327159fefbdbeb6a7cb23f24d9f37d815d96d71491e697f78ed84ad9bc7a",
+      "bytes": 164256
+    }
+  },
+  "encoder_graphs": {
+    "en": {
+      "cold_ms": 1370.416804,
+      "hot_median_ms": 1236.883722,
+      "repeat_metrics_equal": true,
+      "worst_comparison": [
+        "encoder_layer_1",
+        0.99965256
+      ],
+      "first_stage_below_0_999": null,
+      "output": {
+        "max_abs": 0.011526652,
+        "rms": 0.0012953733,
+        "cos_min": 0.99984711,
+        "cos_mean": 0.99992937,
+        "norm_ratio": 0.99982458
+      },
+      "maxrss_kib": 309028
+    },
+    "ko": {
+      "cold_ms": 490.986324,
+      "hot_median_ms": 429.230887,
+      "repeat_metrics_equal": true,
+      "worst_comparison": [
+        "encoder_layer_22",
+        0.99910343
+      ],
+      "first_stage_below_0_999": null,
+      "output": {
+        "max_abs": 0.011240244,
+        "rms": 0.00068116502,
+        "cos_min": 0.99927932,
+        "cos_mean": 0.99985522,
+        "norm_ratio": 1.0000435
+      },
+      "maxrss_kib": 282748
+    }
+  },
+  "transition_columns": [
+    "frame",
+    "round",
+    "parent",
+    "token_id",
+    "duration_class",
+    "destination"
+  ],
+  "decoder_cases": {
+    "en-frozen-f32": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 1135,
+          "rows": 1135,
+          "max_abs": 0.000419378,
+          "printed_min_cosine": 1.0
+        },
+        "duration": {
+          "argmax_matches": 1135,
+          "rows": 1135,
+          "max_abs": 0.000332832,
+          "printed_min_cosine": 1.0
+        }
+      },
+      "search": {
+        "beam": 4,
+        "frames": 273,
+        "prefixes": 209,
+        "reference_steps": 4540,
+        "native_steps": 4540,
+        "common_steps": 4540,
+        "max_token_logp_delta": 0.000254631,
+        "max_score_delta": 0.00050354,
+        "final_common": 34,
+        "reference_tokens": 34,
+        "native_tokens": 34,
+        "final_match": true,
+        "decisions_match": true,
+        "native_search_ms": 401.003
+      },
+      "exit_code": 0,
+      "maxrss_kib": 263832,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 22,
+        "character_edits": 0,
+        "reference_characters": 83
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 34
+      }
+    },
+    "en-wav-f32-greedy-packed": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.321127,
+          "printed_min_cosine": 0.999957
+        },
+        "duration": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.143641,
+          "printed_min_cosine": 0.999909
+        }
+      },
+      "search": {
+        "beam": 1,
+        "frames": 273,
+        "prefixes": 34,
+        "reference_steps": 71,
+        "native_steps": 71,
+        "common_steps": 71,
+        "max_token_logp_delta": 0.0438366,
+        "max_score_delta": 0.0438366,
+        "final_common": 33,
+        "reference_tokens": 33,
+        "native_tokens": 33,
+        "final_match": true,
+        "decisions_match": true,
+        "native_search_ms": 42.2515
+      },
+      "exit_code": 0,
+      "maxrss_kib": 262396,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 22,
+        "character_edits": 0,
+        "reference_characters": 83
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 33
+      }
+    },
+    "en-wav-f32-beam4-packed": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 1131,
+          "rows": 1134,
+          "max_abs": 0.438704,
+          "printed_min_cosine": 0.999941
+        },
+        "duration": {
+          "argmax_matches": 1132,
+          "rows": 1134,
+          "max_abs": 0.235052,
+          "printed_min_cosine": 0.999623
+        }
+      },
+      "first_transition_difference": {
+        "row": 6,
+        "reference": [
+          1,
+          0,
+          0,
+          0,
+          3,
+          4
+        ],
+        "native": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          3
+        ]
+      },
+      "search": {
+        "beam": 4,
+        "frames": 273,
+        "prefixes": 209,
+        "reference_steps": 4536,
+        "native_steps": 4540,
+        "common_steps": 5,
+        "max_token_logp_delta": 3.91006e-05,
+        "max_score_delta": 0.0401416,
+        "final_common": 34,
+        "reference_tokens": 34,
+        "native_tokens": 34,
+        "final_match": true,
+        "decisions_match": false,
+        "native_search_ms": 419.455
+      },
+      "exit_code": 2,
+      "maxrss_kib": 263872,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 22,
+        "character_edits": 0,
+        "reference_characters": 83
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 34
+      }
+    },
+    "en-wav-q8-greedy-packed": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.380293,
+          "printed_min_cosine": 0.999946
+        },
+        "duration": {
+          "argmax_matches": 71,
+          "rows": 71,
+          "max_abs": 0.204279,
+          "printed_min_cosine": 0.999905
+        }
+      },
+      "search": {
+        "beam": 1,
+        "frames": 273,
+        "prefixes": 34,
+        "reference_steps": 71,
+        "native_steps": 71,
+        "common_steps": 71,
+        "max_token_logp_delta": 0.0465431,
+        "max_score_delta": 0.0465431,
+        "final_common": 33,
+        "reference_tokens": 33,
+        "native_tokens": 33,
+        "final_match": true,
+        "decisions_match": true,
+        "native_search_ms": 26.8119
+      },
+      "exit_code": 0,
+      "maxrss_kib": 267356,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 22,
+        "character_edits": 0,
+        "reference_characters": 83
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 33
+      }
+    },
+    "en-wav-q8-beam4-packed": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 1128,
+          "rows": 1134,
+          "max_abs": 0.485056,
+          "printed_min_cosine": 0.999906
+        },
+        "duration": {
+          "argmax_matches": 1131,
+          "rows": 1134,
+          "max_abs": 0.300415,
+          "printed_min_cosine": 0.999263
+        }
+      },
+      "first_transition_difference": {
+        "row": 6,
+        "reference": [
+          1,
+          0,
+          0,
+          0,
+          3,
+          4
+        ],
+        "native": [
+          1,
+          0,
+          0,
+          0,
+          2,
+          3
+        ]
+      },
+      "search": {
+        "beam": 4,
+        "frames": 273,
+        "prefixes": 190,
+        "reference_steps": 4536,
+        "native_steps": 4480,
+        "common_steps": 5,
+        "max_token_logp_delta": 3.43323e-05,
+        "max_score_delta": 0.0766201,
+        "final_common": 34,
+        "reference_tokens": 34,
+        "native_tokens": 34,
+        "final_match": true,
+        "decisions_match": false,
+        "native_search_ms": 273.896
+      },
+      "exit_code": 2,
+      "maxrss_kib": 268764,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 22,
+        "character_edits": 0,
+        "reference_characters": 83
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 34
+      }
+    },
+    "ko-frozen-f32": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 297,
+          "rows": 297,
+          "max_abs": 0.000291824,
+          "printed_min_cosine": 1.0
+        },
+        "duration": {
+          "argmax_matches": 297,
+          "rows": 297,
+          "max_abs": 0.000157356,
+          "printed_min_cosine": 1.0
+        }
+      },
+      "search": {
+        "beam": 4,
+        "frames": 80,
+        "prefixes": 90,
+        "reference_steps": 1188,
+        "native_steps": 1188,
+        "common_steps": 1188,
+        "max_token_logp_delta": 0.000137329,
+        "max_score_delta": 0.000192642,
+        "final_common": 12,
+        "reference_tokens": 12,
+        "native_tokens": 12,
+        "final_match": true,
+        "decisions_match": true,
+        "native_search_ms": 218.831
+      },
+      "exit_code": 0,
+      "maxrss_kib": 277456,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 5,
+        "character_edits": 0,
+        "reference_characters": 15
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 12
+      }
+    },
+    "ko-wav-f32-greedy-expanded": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 21,
+          "rows": 21,
+          "max_abs": 0.282912,
+          "printed_min_cosine": 0.999957
+        },
+        "duration": {
+          "argmax_matches": 21,
+          "rows": 21,
+          "max_abs": 0.183301,
+          "printed_min_cosine": 0.999886
+        }
+      },
+      "search": {
+        "beam": 1,
+        "frames": 80,
+        "prefixes": 13,
+        "reference_steps": 21,
+        "native_steps": 21,
+        "common_steps": 21,
+        "max_token_logp_delta": 0.0215988,
+        "max_score_delta": 0.0215988,
+        "final_common": 12,
+        "reference_tokens": 12,
+        "native_tokens": 12,
+        "final_match": true,
+        "decisions_match": true,
+        "native_search_ms": 15.26
+      },
+      "exit_code": 0,
+      "maxrss_kib": 276700,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 5,
+        "character_edits": 0,
+        "reference_characters": 15
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 12
+      }
+    },
+    "ko-wav-f32-beam4-expanded": {
+      "fixed_prefix_logits": {
+        "token": {
+          "argmax_matches": 296,
+          "rows": 297,
+          "max_abs": 0.375765,
+          "printed_min_cosine": 0.999906
+        },
+        "duration": {
+          "argmax_matches": 297,
+          "rows": 297,
+          "max_abs": 0.229155,
+          "printed_min_cosine": 0.999464
+        }
+      },
+      "first_transition_difference": {
+        "row": 138,
+        "reference": [
+          16,
+          0,
+          0,
+          1598,
+          2,
+          18
+        ],
+        "native": [
+          16,
+          0,
+          0,
+          1598,
+          1,
+          17
+        ]
+      },
+      "search": {
+        "beam": 4,
+        "frames": 80,
+        "prefixes": 90,
+        "reference_steps": 1188,
+        "native_steps": 1188,
+        "common_steps": 137,
+        "max_token_logp_delta": 0.115451,
+        "max_score_delta": 0.14402,
+        "final_common": 12,
+        "reference_tokens": 12,
+        "native_tokens": 12,
+        "final_match": true,
+        "decisions_match": false,
+        "native_search_ms": 169.5
+      },
+      "exit_code": 2,
+      "maxrss_kib": 277268,
+      "lexical_distance_vs_retained_file_provider": {
+        "word_edits": 0,
+        "reference_words": 5,
+        "character_edits": 0,
+        "reference_characters": 15
+      },
+      "token_id_edits_vs_raw_rust": 0,
+      "final_id_frame_comparison": {
+        "max_abs_frames": 0,
+        "exact_frames": 12
+      }
+    }
+  },
+  "korean_same_wav_encoder_inputs": {
+    "reference_capture": {
+      "rust_revision": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+      "pack_sha256": "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b",
+      "frames": 80,
+      "decoder_precision": "f32",
+      "language": "ko",
+      "native_encoder_output_sha256": "bcbd327159fefbdbeb6a7cb23f24d9f37d815d96d71491e697f78ed84ad9bc7a",
+      "beam-1.tsv": "771c6cb70dcb0b6529d04ac20e3d899425226b309353cb0626c1873e26a8ee28",
+      "beam-4.tsv": "bff5f5f7c0e18ee424bd8494e34d535acd68f0fa43a6868e15f481c81c90519d"
+    },
+    "capture_driver_sha256": "c2ec37a89eb74e3a6af26488bd4703af230f4318fd881cc97b3244aa8ed0260b",
+    "capture_peak_rss_kib": 392372,
+    "native_decoder_sha256": "c94f481e188f81bbaf7c7c9d7317933aa1820fb76efde1f39d429d91565abd65",
+    "cases": {
+      "1": {
+        "fixed_prefix_logits": {
+          "token": {
+            "argmax_matches": 21,
+            "rows": 21,
+            "max_abs": 0.000265121,
+            "printed_min_cosine": 1.0
+          },
+          "duration": {
+            "argmax_matches": 21,
+            "rows": 21,
+            "max_abs": 7.31945e-05,
+            "printed_min_cosine": 1.0
+          }
+        },
+        "search": {
+          "beam": 1,
+          "frames": 80,
+          "prefixes": 13,
+          "reference_steps": 21,
+          "native_steps": 21,
+          "common_steps": 21,
+          "max_token_logp_delta": 5.72205e-06,
+          "max_score_delta": 5.72205e-06,
+          "final_common": 12,
+          "reference_tokens": 12,
+          "native_tokens": 12,
+          "final_match": true,
+          "decisions_match": true,
+          "native_search_ms": 72.5402
+        },
+        "maxrss_kib": 277840,
+        "exit_code": 0
+      },
+      "4": {
+        "fixed_prefix_logits": {
+          "token": {
+            "argmax_matches": 297,
+            "rows": 297,
+            "max_abs": 0.000299454,
+            "printed_min_cosine": 1.0
+          },
+          "duration": {
+            "argmax_matches": 297,
+            "rows": 297,
+            "max_abs": 0.000136375,
+            "printed_min_cosine": 1.0
+          }
+        },
+        "search": {
+          "beam": 4,
+          "frames": 80,
+          "prefixes": 90,
+          "reference_steps": 1188,
+          "native_steps": 1188,
+          "common_steps": 1188,
+          "max_token_logp_delta": 0.000110626,
+          "max_score_delta": 0.000190735,
+          "final_common": 12,
+          "reference_tokens": 12,
+          "native_tokens": 12,
+          "final_match": true,
+          "decisions_match": true,
+          "native_search_ms": 949.549
+        },
+        "maxrss_kib": 278352,
+        "exit_code": 0
+      }
+    },
+    "first_wav_vs_frozen_duration_difference": {
+      "rust_frozen": {
+        "score_row": 35,
+        "frame": 16,
+        "prefix_ids": [
+          74
+        ],
+        "transition": [
+          16,
+          0,
+          0,
+          1598,
+          2,
+          18
+        ],
+        "duration_logits": [
+          -5.827439,
+          -0.3225608,
+          -0.31612426,
+          -2.8982544,
+          1.6322675
+        ],
+        "class_2_minus_class_1": 0.006436539999999991,
+        "token_1598_logit": 21.837809
+      },
+      "rust_native_wav": {
+        "score_row": 35,
+        "frame": 16,
+        "prefix_ids": [
+          74
+        ],
+        "transition": [
+          16,
+          0,
+          0,
+          1598,
+          1,
+          17
+        ],
+        "duration_logits": [
+          -5.8388314,
+          -0.29271385,
+          -0.30674192,
+          -2.9124568,
+          1.6343286
+        ],
+        "class_2_minus_class_1": -0.014028070000000004,
+        "token_1598_logit": 21.888672
+      },
+      "encoder_frame_delta": {
+        "frame": 16,
+        "max_abs": 0.0021686144173145294,
+        "rms": 0.00059473134937657,
+        "cosine": 0.9999023547940457
+      }
+    }
+  },
+  "scope": {
+    "audio": "One fixed 16 kHz WAV per language, decoded as a single utterance.",
+    "encoder_ms": "Two threads. Cold graph once and three warm runs, excluding fbank extraction and model loading.",
+    "search_ms": "One single-thread search after encoder projection.",
+    "peak_rss": "Separate diagnostic processes. The Q8_0 decoder stores both loaded F32 weights and quantized matrices.",
+    "lexical_distance": "Case and punctuation normalized against the retained file provider text, per clip.",
+    "decision_exit_2": "Completed comparisons with an observed divergent decision.",
+    "pending": [
+      "native VAD",
+      "native file segmentation and timestamp mapping",
+      "aligned corpus WER/CER",
+      "paired full-file speed and peak memory",
+      "Korean native quants",
+      "CUDA runtime"
+    ]
+  }
+}

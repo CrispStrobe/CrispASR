@@ -1,4 +1,4 @@
-"""Capture the pinned TinyASR search over the retained English encoder frames."""
+"""Capture the pinned TinyASR search over frozen English or Korean encoder frames."""
 
 import argparse
 import json
@@ -12,7 +12,7 @@ from gguf import GGUFReader, GGMLQuantizationType
 import numpy as np
 
 from .tinyasr import copy_pinned_source
-from .tinyasr_decoder import FIXTURE, REVISION, WIDTH, replace_once, sha256
+from .tinyasr_decoder import FIXTURE, REVISION, WIDTH, expand_decoder_weights, replace_once, sha256
 
 
 def insert_trace_hooks(code):
@@ -41,18 +41,37 @@ def insert_trace_hooks(code):
     return code[:beam_start] + beam + greedy + code[greedy_end:]
 
 
-def encoder_frames(path, fixture):
-    if sha256(path) != fixture['v2_packed_encoder_reference_sha256']:
-        raise ValueError('expected the exact packed English v2 encoder reference')
+def search_fixture(language):
+    if language == 'en':
+        return json.loads(FIXTURE.read_text(encoding='utf-8'))
+    if language == 'ko':
+        return {
+            'pack_sha256': 'e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b',
+            'v2_packed_encoder_reference_sha256': '0e7594c996bf77b4563f1315b1dc33c01a01221e72a557a18f70216f0afc9ddd',
+            'language': {'code': 'ko'},
+        }
+    raise ValueError('unsupported TinyASR search language')
+
+
+def encoder_frames(path, fixture, native_sha256=None):
+    language = fixture['language']['code']
+    count = {'en': 273, 'ko': 80}[language]
+    expected = native_sha256 if native_sha256 is not None else fixture['v2_packed_encoder_reference_sha256']
+    if sha256(path) != expected:
+        message = ('native encoder output SHA-256 mismatch' if native_sha256 is not None
+                   else f'expected the exact packed {language} v2 encoder reference')
+        raise ValueError(message)
     archive = GGUFReader(path)
-    for name, value in (('tinyasr_revision', REVISION), ('tinyasr_source_sha256', fixture['pack_sha256']),
-                        ('tinyasr_language', 'en')):
+    fields = {'tinyasr_revision': REVISION, 'tinyasr_source_sha256': fixture['pack_sha256'], 'tinyasr_language': language}
+    if native_sha256 is not None:
+        fields['tinyasr_encoder_input'] = 'wav'
+    for name, value in fields.items():
         field = archive.get_field('crispasr.ref.' + name)
         if field is None or field.contents() != value:
             raise ValueError(f'unexpected encoder metadata: {name}')
     encoded = next(t for t in archive.tensors if t.name == 'encoder_output')
-    if tuple(encoded.shape) != (WIDTH, 273) or encoded.tensor_type != GGMLQuantizationType.F32:
-        raise ValueError('invalid English encoder output shape or type')
+    if tuple(encoded.shape) != (WIDTH, count) or encoded.tensor_type != GGMLQuantizationType.F32:
+        raise ValueError('invalid encoder output shape or type')
     frames = np.asarray(encoded.data, dtype='<f4', order='C')
     if not np.isfinite(frames).all():
         raise ValueError('nonfinite encoder output')
@@ -63,20 +82,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--model', type=Path, required=True)
-    parser.add_argument('--encoder-reference', type=Path, required=True)
+    encoder_input = parser.add_mutually_exclusive_group(required=True)
+    encoder_input.add_argument('--encoder-reference', type=Path)
+    encoder_input.add_argument('--native-encoder-output', type=Path)
+    parser.add_argument('--native-encoder-sha256')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--language', choices=('en', 'ko'), default='en')
+    parser.add_argument('--decoder-precision', choices=('packed', 'f32'), default='packed')
     args = parser.parse_args()
+    if (args.native_encoder_output is None) != (args.native_encoder_sha256 is None):
+        parser.error('--native-encoder-output and --native-encoder-sha256 must be used together')
     model = args.model.resolve(strict=True)
-    fixture = json.loads(FIXTURE.read_text(encoding='utf-8'))
+    fixture = search_fixture(args.language)
     if sha256(model) != fixture['pack_sha256']:
-        raise ValueError('expected the exact uncompressed English TinyASR pack')
-    frames = encoder_frames(args.encoder_reference, fixture)
+        raise ValueError(f'expected the exact uncompressed {args.language} TinyASR pack')
+    frames = encoder_frames(args.encoder_reference or args.native_encoder_output, fixture, args.native_encoder_sha256)
     with tempfile.TemporaryDirectory(prefix='tinyasr-search-', dir=args.output.parent) as tmp:
         work = Path(tmp)
         copy_pinned_source(args.source, work)
         source = work / 'src/model.rs'
         overlay = Path(__file__).with_name('tinyasr_search_trace.rs')
-        source.write_text(insert_trace_hooks(source.read_text()) + '\n' + overlay.read_text())
+        code = insert_trace_hooks(source.read_text())
+        if args.decoder_precision == 'f32':
+            code = expand_decoder_weights(code)
+        source.write_text(code + '\n' + overlay.read_text())
         entry = work / 'src/lib.rs'
         with entry.open('a') as file:
             file.write('''
@@ -90,8 +119,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         *shlex.split(os.environ.get('RUSTFLAGS', '')), str(entry), '-o', str(binary)], check=True)
         frames.tofile(work / 'frozen_encoder.f32')
         subprocess.run([str(binary), str(model)], check=True, cwd=work)
-        report = {'rust_revision': REVISION, 'encoder_reference_sha256': sha256(args.encoder_reference),
-                  'pack_sha256': fixture['pack_sha256'], 'frames': len(frames)}
+        report = {'rust_revision': REVISION, 'pack_sha256': fixture['pack_sha256'], 'frames': len(frames),
+                  'decoder_precision': args.decoder_precision, 'language': args.language}
+        if args.native_encoder_output is None:
+            report['encoder_reference_sha256'] = fixture['v2_packed_encoder_reference_sha256']
+        else:
+            report['native_encoder_output_sha256'] = args.native_encoder_sha256
         args.output.mkdir()
         for name in ('beam-1.tsv', 'beam-4.tsv'):
             report[name] = sha256(work / name)

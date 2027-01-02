@@ -36,6 +36,13 @@ def replace_once(code, anchor, replacement):
     return code.replace(anchor, replacement, 1)
 
 
+def expand_decoder_weights(code):
+    return replace_once(code, "Ok((dims, data))", """let data = if k.starts_with("decoder.") || k.starts_with("joiner.") {
+            Data::F32(data.f32(&dims))
+        } else { data };
+        Ok((dims, data))""")
+
+
 def prepare_decoder_source(source, work, precision):
     if precision not in ("packed", "f32"):
         raise ValueError("decoder precision must be packed or f32")
@@ -49,10 +56,7 @@ def prepare_decoder_source(source, work, precision):
     code = replace_once(code, DECODER_PROJ,
                         "decoder_trace_record(DecoderTraceSlot::Mixed, &y);\n        " + DECODER_PROJ)
     if precision == "f32":
-        code = replace_once(code, "Ok((dims, data))", """let data = if k.starts_with("decoder.") || k.starts_with("joiner.") {
-            Data::F32(data.f32(&dims))
-        } else { data };
-        Ok((dims, data))""")
+        code = expand_decoder_weights(code)
     overlay = Path(__file__).with_name("tinyasr_decoder_trace.rs")
     model.write_text(code + "\n" + overlay.read_text(encoding="utf-8"), encoding="utf-8")
     main = work / "src/lib.rs"
