@@ -75,3 +75,33 @@ mel deviation below 0.000007 against the reference runtime at
 clipping exceeded 0.99999. The modern Greek Parakeet TDT v3 round trip
 failed for both implementations. It returned no transcript for χαῖρε.
 Historical pronunciation requires a separate evaluation.
+
+## Repeat the transcription check
+
+Use a local OmniASR model and the built-in four Greek phrases. Run from
+the repository root with the backend enabled.
+
+```sh
+python3 tools/tts_asr_roundtrip.py --lang grc --backend mms-grc \
+  --model voices/grc.cfvoice --asr-backend omniasr --asr-model "$OMNI_GGUF" \
+  --threads 2 --json grc-roundtrip.json
+```
+
+The word score preserves accents. Case folding treats iota subscript and
+adscript alike. The additional letter count ignores combining marks and
+spaces and leaves the pass threshold unchanged.
+
+CPU measurements using the C APIs at `e59f702fc`, two threads, beam size
+one and the same recognizer settings for each pair gave these edit counts
+over 14 words and 64 letters. The reference column uses the original
+runtime above. The port column uses the independent CPU implementation.
+
+| Recognizer | Reference words | Port words | Reference letters | Port letters |
+| --- | ---: | ---: | ---: | ---: |
+| OmniASR LLM 300M v2 Q8_0 | 16 | 15 | 25 | 26 |
+| OmniASR CTC 1B v2 Q4_K | 14 | 13 | 49 | 49 |
+
+Both pairs failed the 10% word error limit. Insertions can drive the
+count above 14. CTC returned Latin script for three of the four prompts.
+These checks measure the combined synthesis and recognition path. A Greek
+reader still needs to assess the audio.

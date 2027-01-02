@@ -33,6 +33,12 @@ import wave
 from pathlib import Path
 
 SENTENCES = {
+    "grc": [
+        "Ἐν ἀρχῇ ἦν ὁ λόγος.",
+        "χαῖρε",
+        "ἄνθρωπος καὶ θεός",
+        "Μῆνιν ἄειδε θεὰ Πηληϊάδεω Ἀχιλῆος",
+    ],
     "en": [
         "The morning train finally pulled into the old station, and the passengers gathered their bags.",
         "Please close the window before you leave, because the forecast promises heavy rain tonight.",
@@ -82,6 +88,9 @@ def normalize(text, lang):
     """Units to compare: lower-case words, or characters, without punctuation."""
     text = re.sub(r"\([^)]*\)|\[[^\]]*\]|<[^>]*>", " ", text)
     text = unicodedata.normalize("NFKC", text).lower().replace("'", "").replace("\u2019", "")
+    if lang == "grc":
+        # Uppercasing expands iota subscript to Ι and can leave detached accents.
+        text = unicodedata.normalize("NFC", text.casefold())
     text = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text)
     return list(text.replace(" ", "")) if lang in BY_CHARACTER else text.split()
 
@@ -111,6 +120,12 @@ def errors(want, got, lang):
         e = 0 if "".join(a) == "".join(b) else distance(a, b)
         best = e if best is None else min(best, e)
     return min(best, n) if not b else best, n
+
+
+def greek_letters(text):
+    """Diagnostic only. Ignore word boundaries, combining marks and final sigma."""
+    words = "".join(normalize(text, "grc"))
+    return "".join(c for c in unicodedata.normalize("NFD", words) if c.isalpha())
 
 
 def seconds(path):
@@ -210,7 +225,7 @@ def main():
         for backend in args.backend:
             baseline = None
             for name, env in variants:
-                edits = units = 0
+                edits = units = letter_edits = letters = 0
                 audio = spent = 0.0
                 failed, wrong = 0, []
                 for seed in seeds:
@@ -238,6 +253,10 @@ def main():
                                 print(f"{asr}: recognition failed\n{log[-1500:]}", file=sys.stderr)
                             heard = " ".join((out or "").split())
                         e, n = errors(text, heard, args.lang)
+                        if args.lang == "grc":
+                            target = greek_letters(text)
+                            letter_edits += distance(target, greek_letters(heard))
+                            letters += len(target)
                         edits, units, audio, spent = edits + e, units + n, audio + length, spent + took
                         if e:
                             wrong.append((e, n, text, heard))
@@ -256,6 +275,8 @@ def main():
                     + (f"{failed} FAILED" if failed else "FAIL" if bad else "ok"),
                     flush=True,
                 )
+                if letters:
+                    print(f"    Greek letter edits without diacritics or spaces: {letter_edits}/{letters}")
                 for e, n, text, heard in wrong:
                     print(f"    {e}/{n}  wanted: {text}\n         heard:  {heard or '(nothing)'}", flush=True)
     if args.json:
