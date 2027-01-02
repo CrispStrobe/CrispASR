@@ -413,10 +413,38 @@ build/tinyasr-graph/tinyasr-tdt-search-diff \
   build/tinyasr/search-trace/beam-1.tsv build/tinyasr/search-trace/beam-4.tsv
 ```
 
-This replay qualifies search using the recorded Rust score inputs. Wiring
-it to a native ggml predictor/joiner, context bias, streaming carry and EOU
-remain separate stages. The TinyASR transcription path still uses the upstream
-provider while native decoded quality and speed are being qualified.
+This replay qualifies the search algorithm using recorded Rust score inputs.
+The native search probe below supplies scores from ggml. Context bias,
+streaming carry and EOU still use the upstream provider in transcription.
+
+### Native English predictor and joiner
+
+The native probe scores each recorded Rust prefix on the same encoder frame.
+It then runs search independently with native logits and reports the first
+different transition and the final token IDs, frames and log probabilities.
+The LSTM state is cached by token prefix, and the joiner projects the encoder
+frames once. Exit 2 reports a decision mismatch even if the final tokens
+match. Logit deltas and normalized score deltas are reported separately.
+
+```sh
+python -m tools.reference_backends.tinyasr_search \
+  --source "$TINYASR_SOURCE" --model build/tinyasr/en-ru-uk.tzf \
+  --encoder-reference build/tinyasr/en-ru-uk-packed-ref.gguf \
+  --decoder-precision f32 --output build/tinyasr/search-f32
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+build/tinyasr-graph/tinyasr-tdt-diff --search \
+  build/tinyasr/en-ru-uk-decoder-weights-f32.gguf \
+  build/tinyasr/en-ru-uk-packed-ref.gguf \
+  build/tinyasr/search-f32/beam-4.tsv f32
+```
+
+The F32 capture expands the published decoder and joiner values while keeping
+the packed reference encoder frames fixed. Both F32 paths matched 4,540
+beam-4 transitions and all 34 selected token IDs and frames on this fixture.
+Q8_0 matched the final tokens but differed at transition 24 against that
+reference. [Frozen CPU evidence](../../docs/validation/tinyasr-native-search-20270102.json).
+The receipt covers a single decoder boundary. Full-file WER, CER,
+real-time factor and peak memory are pending.
 
 ### Colab CPU result on 2027-01-01
 

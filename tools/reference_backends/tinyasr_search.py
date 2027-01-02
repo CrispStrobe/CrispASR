@@ -12,7 +12,7 @@ from gguf import GGUFReader, GGMLQuantizationType
 import numpy as np
 
 from .tinyasr import copy_pinned_source
-from .tinyasr_decoder import FIXTURE, REVISION, WIDTH, replace_once, sha256
+from .tinyasr_decoder import FIXTURE, REVISION, WIDTH, expand_decoder_weights, replace_once, sha256
 
 
 def insert_trace_hooks(code):
@@ -65,6 +65,7 @@ def main():
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--encoder-reference', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--decoder-precision', choices=('packed', 'f32'), default='packed')
     args = parser.parse_args()
     model = args.model.resolve(strict=True)
     fixture = json.loads(FIXTURE.read_text(encoding='utf-8'))
@@ -76,7 +77,10 @@ def main():
         copy_pinned_source(args.source, work)
         source = work / 'src/model.rs'
         overlay = Path(__file__).with_name('tinyasr_search_trace.rs')
-        source.write_text(insert_trace_hooks(source.read_text()) + '\n' + overlay.read_text())
+        code = insert_trace_hooks(source.read_text())
+        if args.decoder_precision == 'f32':
+            code = expand_decoder_weights(code)
+        source.write_text(code + '\n' + overlay.read_text())
         entry = work / 'src/lib.rs'
         with entry.open('a') as file:
             file.write('''
@@ -91,7 +95,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         frames.tofile(work / 'frozen_encoder.f32')
         subprocess.run([str(binary), str(model)], check=True, cwd=work)
         report = {'rust_revision': REVISION, 'encoder_reference_sha256': sha256(args.encoder_reference),
-                  'pack_sha256': fixture['pack_sha256'], 'frames': len(frames)}
+                  'pack_sha256': fixture['pack_sha256'], 'frames': len(frames),
+                  'decoder_precision': args.decoder_precision}
         args.output.mkdir()
         for name in ('beam-1.tsv', 'beam-4.tsv'):
             report[name] = sha256(work / name)

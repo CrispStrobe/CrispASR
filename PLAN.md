@@ -1,3 +1,14 @@
+### TinyASR native decoder search (2027-01-02)
+
+- The native English predictor and joiner matched all 71 greedy and 4,540
+  beam-4 transitions against the Rust F32 decoder on 273 frozen frames.
+  The Rust packed beam reference chose a different blank duration at
+  transition six. F32 and Q8_0 matched its final token IDs and frames.
+- Against Rust F32, Q8_0 first diverged at transition 24. The same
+  difference occurred with the duration matrix retained in F32.
+- [Decoder evidence](docs/validation/tinyasr-native-search-20270102.json).
+  Full-file English and Korean parity, timing and memory remain pending.
+
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
 - Verified that artifact 17970780710 at `bf925994` shipped an AVX-512 CPU DLL.
