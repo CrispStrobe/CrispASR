@@ -1,4 +1,4 @@
-"""Model-free checks for TinyASR's unsplit CLI subtitle validation."""
+"""Model-free checks for TinyASR subtitle and live trace validation."""
 import json
 from pathlib import Path
 import struct
@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/validation/tinyasr'))
 from compare_live_trace import compare
-from surfaces import check_cli, check_cli_words, check_http_stream, check_subtitles, request, session_word_timings
+from surfaces import (check_cli, check_cli_words, check_http_stream, check_subtitles, request,
+                      reserve_trace, session_word_timings)
 
 
 class SubtitleChecks(unittest.TestCase):
@@ -102,14 +103,84 @@ class SubtitleChecks(unittest.TestCase):
         self.assertEqual(check_http_stream(response, 'Ask what', 17, evidence, trace), 2)
         self.assertFalse(evidence.exists())
         self.assertEqual(json.loads(trace.read_text(encoding='utf-8'))['http']['text'], 'Ask what')
+        trace = reserve_trace(self.path.parent)
         with self.assertRaisesRegex(ValueError, 'differs from Session'):
             check_http_stream(response, 'What', 17, evidence, trace)
+        with self.assertRaises(FileExistsError):
+            reserve_trace(self.path.parent)
         captured = json.loads(evidence.read_text(encoding='utf-8'))
         self.assertEqual(json.loads(trace.read_text(encoding='utf-8')), captured)
         self.assertEqual(captured['session'], {'text': 'What', 'partials': 17})
         self.assertEqual(captured['http']['text'], 'Ask what')
         self.assertTrue(captured['http']['events'][1]['replace'])
         self.assertEqual(captured['http']['done'], 1)
+
+    def test_trace_directory_preserves_first_pair_and_partial_capture(self):
+        directory = self.path.parent
+        target = reserve_trace(directory)
+        with self.assertRaises(FileExistsError):
+            reserve_trace(directory)
+        self.assertEqual(json.loads(target.read_text(encoding='utf-8')), {'status': 'incomplete'})
+        target.unlink()
+        for filename in ('session-17-1.f32', 'http-26-1.json'):
+            with self.subTest(filename=filename):
+                prior = directory / filename
+                prior.write_bytes(b'partial')
+                with self.assertRaises(FileExistsError):
+                    reserve_trace(directory)
+                self.assertEqual(prior.read_bytes(), b'partial')
+                self.assertFalse(target.exists())
+                prior.unlink()
+
+    def test_final_difference_is_independent_of_commit_cadence(self):
+        directory = self.path.parent
+        start = {'type': 'commit', 'words': [{'text': 'Go.'}]}
+        end = {'type': 'commit', 'words': [{'text': 'Ask', 'start': 8.32}, {'text': 'what'}]}
+
+        def write(surface, pushes, finish, final):
+            config = {'surface': surface, 'sample_format': 'native-f32'}
+            calls = [
+                {'kind': 'push', 'offset': 0, 'samples': 2, 'begin_us': 0, 'end_us': 1,
+                 'context': None, 'raw_events': json.dumps(pushes)},
+                {'kind': 'finish', 'offset': 2, 'samples': 0, 'begin_us': 2, 'end_us': 3,
+                 'context': None, 'raw_events': json.dumps(finish)},
+            ]
+            path = directory / f'{surface}-1-1.json'
+            path.write_text(json.dumps({'config': config, 'calls': calls}), encoding='utf-8')
+            path.with_suffix('.f32').write_bytes(struct.pack('=ff', 0., 0.125))
+            surfaces[surface] = {'text': final}
+            (directory / 'surfaces.json').write_text(json.dumps(surfaces), encoding='utf-8')
+
+        surfaces = {}
+        write('http', [start, end], [], 'Go. Ask what')
+        write('session', [], [start, end], 'Go. Ask what')
+        result = compare(directory)
+        self.assertEqual(result['first_provider_committed_text_difference'], 0)
+        self.assertIsNone(result['first_provider_final_difference'])
+        self.assertIsNone(result['first_surface_final_difference'])
+
+        write('session', [], [start, end], 'Go. What')
+        result = compare(directory)
+        self.assertIsNone(result['first_provider_final_difference'])
+        self.assertEqual(result['first_surface_provider_difference'], {'session': 4, 'http': None})
+        self.assertEqual(result['first_surface_final_difference'], 4)
+
+        write('session', [], [start, {'type': 'commit', 'words': [{'text': 'What'}]}], 'Go. What')
+        result = compare(directory)
+        self.assertEqual(result['first_surface_final_difference'], 4)
+        diff = result['first_provider_final_difference']
+        self.assertEqual(diff['character'], 4)
+        self.assertEqual(diff['session']['call'], 1)
+        self.assertEqual(diff['session']['event'], 1)
+        self.assertEqual(diff['session']['word']['text'], 'What')
+        self.assertEqual(diff['http']['call'], 0)
+        self.assertEqual(diff['http']['word'], {'text': 'Ask', 'start': 8.32})
+
+        write('session', [start], [], 'Go.')
+        self.assertIsNone(compare(directory)['first_provider_final_difference']['session'])
+        (directory / 'surfaces.json').write_text('{"status":"incomplete"}', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'lacks completed'):
+            compare(directory)
 
     def test_trace_distinguishes_provider_and_surface_differences(self):
         folder = self.path.parent
@@ -135,6 +206,11 @@ class SubtitleChecks(unittest.TestCase):
         self.assertEqual(observed['first_provider_events_difference'], 1)
         self.assertEqual(observed['first_provider_committed_text_difference'], 1)
         self.assertEqual(observed['provider_final'], {'session': 'Test!', 'http': 'Check!'})
+        diff = observed['first_provider_final_difference']
+        self.assertEqual(diff['session']['type'], 'replace')
+        self.assertEqual(diff['session']['word']['text'], 'Test')
+        self.assertEqual(diff['http']['word']['text'], 'Check')
+        self.assertEqual(observed['first_surface_provider_difference'], {'session': None, 'http': 0})
         self.assertEqual(observed['surface_matches_provider'], {'session': True, 'http': False})
         (folder / 'http-1-1.f32').write_bytes(struct.pack('=ff', 0., 0.250))
         self.assertEqual(compare(folder)['first_pcm_difference_sample'], 1)

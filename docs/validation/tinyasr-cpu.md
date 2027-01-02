@@ -150,11 +150,23 @@ export CRISPASR_TINYASR_TRACE_DIR="$work/trace"
 ```
 
 Run the existing `surfaces.py` validator with the same English WAV, beam and
-thread count. Keep the validator status, both trace pairs and `surfaces.json`.
+thread count. Use a fresh trace directory per invocation. The validator
+reserves `surfaces.json` as incomplete before live capture and refuses to reuse
+existing provider or surface files. Keep the validator status, both JSON and
+PCM pairs and the completed `surfaces.json`, especially on the first failure.
 The live comparison still fails on differing final text. Run
 `python tools/validation/tinyasr/compare_live_trace.py "$work/trace"` offline
 to locate the first differing call or event, check the exact PCM bytes and
 compare each reconstructed provider final with its surface final.
+
+A difference in commit timing can disappear by the final call. Check
+`first_surface_final_difference` for the first differing Unicode character
+between Session and HTTP. `first_surface_provider_difference` checks each
+surface against its own provider. When the two provider finals differ,
+`first_provider_final_difference` identifies the character offset and the
+surviving commit or replace call, event and word on each side. All indices
+start at zero. Equal texts yield `null`, as does a word past the shorter
+text's end.
 
 The [hosted CPU trace](tinyasr-live-trace-20270102.json) built stock CrispASR
 at `05c199925a`. The two streams passed identical 176,000-sample PCM buffers
