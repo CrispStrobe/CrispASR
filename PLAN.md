@@ -56,6 +56,19 @@
   TDT logits on matched inputs. Decoder invocation times differed and both
   final paths retained “Ask.” [Decoder receipt](docs/validation/tinyasr-live-decode-20270102.json).
 
+### TinyASR empty stream revisions (#837, 2027-01-02)
+
+- [Replaying four recorded event streams](docs/validation/tinyasr-live-replay-20270102.json)
+  through the archived Session and HTTP server gave the same nonempty final
+  text on both paths. A synthetic correction also reached both paths. The
+  separate version 14 mismatch remains open without a failing provider trace.
+- A synthetic withdrawal exposed stale Session text when TinyASR cleared its
+  last partial. Session now publishes that revision as HTTP already does.
+  The model-free callback test failed before the change and passed afterward.
+  A separate check of the patched callback matched all 666 snapshots from
+  four recordings and two synthetic cases. Other backends retain their
+  empty-output behavior.
+
 ### TinyASR subtitle export checks (#837, 2027-01-01)
 
 - The TinyASR validator checks unsplit SRT and WebVTT cues against the same
