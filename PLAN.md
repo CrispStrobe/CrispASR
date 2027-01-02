@@ -16,6 +16,16 @@
   or runtime result.
 - [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
+### TinyASR English live provider trace (#837, 2027-01-02)
+
+- Kaggle CPU captured both English paths with identical PCM and settings.
+  Their provider events arrived at different pushes. Both final texts kept
+  the word missing in version 14, and the CLI matched all 22 timed words.
+  [Trace receipt](docs/validation/tinyasr-live-trace-20270102.json).
+- The version 14 final-text failure and release gate remain open. Retain
+  the reusable binaries and capture the first divergent provider or surface
+  output on a failing pair before changing runtime behavior.
+
 ### TinyASR subtitle export checks (#837, 2027-01-01)
 
 - The TinyASR validator checks unsplit SRT and WebVTT cues against the same

@@ -1,6 +1,7 @@
 """Model-free checks for TinyASR's unsplit CLI subtitle validation."""
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/validation/tinyasr'))
+from compare_live_trace import compare
 from surfaces import check_cli, check_cli_words, check_http_stream, check_subtitles, request, session_word_timings
 
 
@@ -96,13 +98,49 @@ class SubtitleChecks(unittest.TestCase):
         response = Response([b'data: {"text":"See"}',
                              b'data: {"text":"Ask what", "replace":true}', b'data: [DONE]'])
         evidence = self.path.with_suffix('.json')
+        trace = self.path.with_suffix('.trace.json')
+        self.assertEqual(check_http_stream(response, 'Ask what', 17, evidence, trace), 2)
+        self.assertFalse(evidence.exists())
+        self.assertEqual(json.loads(trace.read_text(encoding='utf-8'))['http']['text'], 'Ask what')
         with self.assertRaisesRegex(ValueError, 'differs from Session'):
-            check_http_stream(response, 'What', 17, evidence)
+            check_http_stream(response, 'What', 17, evidence, trace)
         captured = json.loads(evidence.read_text(encoding='utf-8'))
+        self.assertEqual(json.loads(trace.read_text(encoding='utf-8')), captured)
         self.assertEqual(captured['session'], {'text': 'What', 'partials': 17})
         self.assertEqual(captured['http']['text'], 'Ask what')
         self.assertTrue(captured['http']['events'][1]['replace'])
         self.assertEqual(captured['http']['done'], 1)
+
+    def test_trace_distinguishes_provider_and_surface_differences(self):
+        folder = self.path.parent
+        trace = folder / 'surfaces.json'
+        trace.write_text(json.dumps({'session': {'text': 'Test!'}, 'http': {'text': 'Different'}}),
+                         encoding='utf-8')
+        for surface, final in [('session', 'Test'), ('http', 'Check')]:
+            config = {'surface': surface, 'sample_format': 'native-f32', 'beam': 4}
+            calls = [
+                {'kind': 'push', 'offset': 0, 'samples': 2, 'begin_us': 10, 'end_us': 20, 'context': None,
+                 'raw_events': '[{"type":"commit","words":[{"text":"Temporary"}]}]'},
+                {'kind': 'finish', 'offset': 2, 'samples': 0, 'begin_us': 30, 'end_us': 40, 'context': None,
+                 'raw_events': json.dumps([{'type': 'replace', 'words': [
+                     {'text': final}, {'text': '!', 'join': True}]}])},
+            ]
+            (folder / f'{surface}-1-1.json').write_text(json.dumps({'config': config, 'calls': calls}),
+                                                        encoding='utf-8')
+            (folder / f'{surface}-1-1.f32').write_bytes(struct.pack('=ff', 0., 0.125))
+        observed = compare(folder)
+        self.assertTrue(observed['config_equal'])
+        self.assertIsNone(observed['first_pcm_difference_sample'])
+        self.assertIsNone(observed['first_call_shape_difference'])
+        self.assertEqual(observed['first_provider_events_difference'], 1)
+        self.assertEqual(observed['first_provider_committed_text_difference'], 1)
+        self.assertEqual(observed['provider_final'], {'session': 'Test!', 'http': 'Check!'})
+        self.assertEqual(observed['surface_matches_provider'], {'session': True, 'http': False})
+        (folder / 'http-1-1.f32').write_bytes(struct.pack('=ff', 0., 0.250))
+        self.assertEqual(compare(folder)['first_pcm_difference_sample'], 1)
+        (folder / 'http-1-1.f32').write_bytes(struct.pack('=f', 0.))
+        with self.assertRaisesRegex(ValueError, 'PCM length'):
+            compare(folder)
 
     def test_bad_json_offsets(self):
         for start, end in [(-10, 950), (120, 110), (121, 950)]:
