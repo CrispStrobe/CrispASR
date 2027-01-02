@@ -1,3 +1,22 @@
+## 2027-01-02 — Greek speech checks
+
+Verified CLI, shared API and headless reader output on a short phrase.
+Added four polytonic Greek phrases to the [round-trip tests](examples/grc-voice/README.md#repeat-the-transcription-check).
+Both OmniASR models exceeded the error limit for both voices.
+
+Fixed sentence boundaries and extended multi-word phrases to 512 IDs.
+A 92-word reading of John 1:1–8 matched the reference duration in all
+three layouts. Verse lines and punctuated prose produced identical audio
+at 806,912 samples. A single paragraph without full stops produced
+635,392 samples. Waveform correlation was 0.992 for each comparison.
+
+## 2027-01-01 — Experimental Ancient Greek speech
+
+Added the opt-in CPU backend [mms-grc](examples/grc-voice/README.md),
+a local converter and regression probes. No voice data is bundled.
+Duration and waveform comparisons matched the reference closely. The modern
+Greek recognition round trip failed for both the reference and the port.
+
 ## 2026-12-31 — Tiny-Voca on Hugging Face and in the registry: the F16 is the default
 
 `cstr/tiny-voca-GGUF` (revision `07a864d19b3adbe2b486c9d8602e40e2803f6510`,

@@ -82,6 +82,8 @@ TEST_CASE("best_path: the language decides unless the audio contradicts", "[unit
 }
 
 TEST_CASE("script_of_language", "[unit][ctc-script]") {
+    REQUIRE(script_of_language("grc") == script_of(u8"Ἐν"));
+    REQUIRE(script_of_language("grc") == script_of_language("grc_Grek"));
     REQUIRE(script_of_language("en") == LATIN);
     REQUIRE(script_of_language("en-US") == LATIN);
     REQUIRE(script_of_language("eng_Latn") == LATIN);
@@ -120,6 +122,8 @@ TEST_CASE("OmniASR LLM finds the row of a language", "[unit][omniasr]") {
     CHECK(codes[row("ku_Cyrl") - 1] == "kmr_Cyrl");
     CHECK(codes[row("uz") - 1] == "uzn_Latn");
     CHECK(codes[row("tk") - 1] == "tuk_Latn");
+    REQUIRE(row("grc") > 0);
+    CHECK(codes[row("grc") - 1] == "grc_Grek");
     CHECK(codes[row("el") - 1] == "ell_Grek");
     CHECK(codes[row("ell_Grek_cypr1249") - 1] == "ell_Grek_cypr1249");
     for (const char* none : {"", "auto", "xx", "e", "English", "lang_0", "_"})

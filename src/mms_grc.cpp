@@ -1,0 +1,296 @@
+#include "mms_grc.h"
+#include "core/unicode_categ.h"
+#include "synthesis.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+using voice::require;
+using Vocabulary = std::unordered_map<uint32_t, int>;
+using Tokens = std::vector<int>;
+
+struct Stage {
+    using Clock = std::chrono::steady_clock;
+    const char* name;
+    Clock::time_point start;
+
+    static bool enabled() {
+        static const char* flag = std::getenv("MMS_GRC_BENCH");
+        return flag && *flag && *flag != '0';
+    }
+
+    explicit Stage(const char* label) : name(label), start(enabled() ? Clock::now() : Clock::time_point{}) {}
+    ~Stage() {
+        if (enabled()) {
+            std::chrono::duration<double, std::milli> elapsed = Clock::now() - start;
+            std::fprintf(stderr, "mms-grc %s %.2f ms\n", name, elapsed.count());
+        }
+    }
+};
+
+// Greek and Greek Extended lowercase NFC mappings. The composition table
+// lists canonical two-codepoint decompositions of lowercase Greek letters.
+// Generated from Python unicodedata 14.0.0
+// clang-format off
+constexpr struct { uint32_t from, to; } lowercase[] = {
+    {0x0370, 0x0371}, {0x0372, 0x0373}, {0x0374, 0x02b9}, {0x0376, 0x0377}, {0x037e, 0x003b},
+    {0x037f, 0x03f3}, {0x0386, 0x03ac}, {0x0387, 0x00b7}, {0x0388, 0x03ad}, {0x0389, 0x03ae},
+    {0x038a, 0x03af}, {0x038c, 0x03cc}, {0x038e, 0x03cd}, {0x038f, 0x03ce}, {0x0391, 0x03b1},
+    {0x0392, 0x03b2}, {0x0393, 0x03b3}, {0x0394, 0x03b4}, {0x0395, 0x03b5}, {0x0396, 0x03b6},
+    {0x0397, 0x03b7}, {0x0398, 0x03b8}, {0x0399, 0x03b9}, {0x039a, 0x03ba}, {0x039b, 0x03bb},
+    {0x039c, 0x03bc}, {0x039d, 0x03bd}, {0x039e, 0x03be}, {0x039f, 0x03bf}, {0x03a0, 0x03c0},
+    {0x03a1, 0x03c1}, {0x03a3, 0x03c3}, {0x03a4, 0x03c4}, {0x03a5, 0x03c5}, {0x03a6, 0x03c6},
+    {0x03a7, 0x03c7}, {0x03a8, 0x03c8}, {0x03a9, 0x03c9}, {0x03aa, 0x03ca}, {0x03ab, 0x03cb},
+    {0x03cf, 0x03d7}, {0x03d8, 0x03d9}, {0x03da, 0x03db}, {0x03dc, 0x03dd}, {0x03de, 0x03df},
+    {0x03e0, 0x03e1}, {0x03e2, 0x03e3}, {0x03e4, 0x03e5}, {0x03e6, 0x03e7}, {0x03e8, 0x03e9},
+    {0x03ea, 0x03eb}, {0x03ec, 0x03ed}, {0x03ee, 0x03ef}, {0x03f4, 0x03b8}, {0x03f7, 0x03f8},
+    {0x03f9, 0x03f2}, {0x03fa, 0x03fb}, {0x03fd, 0x037b}, {0x03fe, 0x037c}, {0x03ff, 0x037d},
+    {0x1f08, 0x1f00}, {0x1f09, 0x1f01}, {0x1f0a, 0x1f02}, {0x1f0b, 0x1f03}, {0x1f0c, 0x1f04},
+    {0x1f0d, 0x1f05}, {0x1f0e, 0x1f06}, {0x1f0f, 0x1f07}, {0x1f18, 0x1f10}, {0x1f19, 0x1f11},
+    {0x1f1a, 0x1f12}, {0x1f1b, 0x1f13}, {0x1f1c, 0x1f14}, {0x1f1d, 0x1f15}, {0x1f28, 0x1f20},
+    {0x1f29, 0x1f21}, {0x1f2a, 0x1f22}, {0x1f2b, 0x1f23}, {0x1f2c, 0x1f24}, {0x1f2d, 0x1f25},
+    {0x1f2e, 0x1f26}, {0x1f2f, 0x1f27}, {0x1f38, 0x1f30}, {0x1f39, 0x1f31}, {0x1f3a, 0x1f32},
+    {0x1f3b, 0x1f33}, {0x1f3c, 0x1f34}, {0x1f3d, 0x1f35}, {0x1f3e, 0x1f36}, {0x1f3f, 0x1f37},
+    {0x1f48, 0x1f40}, {0x1f49, 0x1f41}, {0x1f4a, 0x1f42}, {0x1f4b, 0x1f43}, {0x1f4c, 0x1f44},
+    {0x1f4d, 0x1f45}, {0x1f59, 0x1f51}, {0x1f5b, 0x1f53}, {0x1f5d, 0x1f55}, {0x1f5f, 0x1f57},
+    {0x1f68, 0x1f60}, {0x1f69, 0x1f61}, {0x1f6a, 0x1f62}, {0x1f6b, 0x1f63}, {0x1f6c, 0x1f64},
+    {0x1f6d, 0x1f65}, {0x1f6e, 0x1f66}, {0x1f6f, 0x1f67}, {0x1f71, 0x03ac}, {0x1f73, 0x03ad},
+    {0x1f75, 0x03ae}, {0x1f77, 0x03af}, {0x1f79, 0x03cc}, {0x1f7b, 0x03cd}, {0x1f7d, 0x03ce},
+    {0x1f88, 0x1f80}, {0x1f89, 0x1f81}, {0x1f8a, 0x1f82}, {0x1f8b, 0x1f83}, {0x1f8c, 0x1f84},
+    {0x1f8d, 0x1f85}, {0x1f8e, 0x1f86}, {0x1f8f, 0x1f87}, {0x1f98, 0x1f90}, {0x1f99, 0x1f91},
+    {0x1f9a, 0x1f92}, {0x1f9b, 0x1f93}, {0x1f9c, 0x1f94}, {0x1f9d, 0x1f95}, {0x1f9e, 0x1f96},
+    {0x1f9f, 0x1f97}, {0x1fa8, 0x1fa0}, {0x1fa9, 0x1fa1}, {0x1faa, 0x1fa2}, {0x1fab, 0x1fa3},
+    {0x1fac, 0x1fa4}, {0x1fad, 0x1fa5}, {0x1fae, 0x1fa6}, {0x1faf, 0x1fa7}, {0x1fb8, 0x1fb0},
+    {0x1fb9, 0x1fb1}, {0x1fba, 0x1f70}, {0x1fbb, 0x03ac}, {0x1fbc, 0x1fb3}, {0x1fbe, 0x03b9},
+    {0x1fc8, 0x1f72}, {0x1fc9, 0x03ad}, {0x1fca, 0x1f74}, {0x1fcb, 0x03ae}, {0x1fcc, 0x1fc3},
+    {0x1fd3, 0x0390}, {0x1fd8, 0x1fd0}, {0x1fd9, 0x1fd1}, {0x1fda, 0x1f76}, {0x1fdb, 0x03af},
+    {0x1fe3, 0x03b0}, {0x1fe8, 0x1fe0}, {0x1fe9, 0x1fe1}, {0x1fea, 0x1f7a}, {0x1feb, 0x03cd},
+    {0x1fec, 0x1fe5}, {0x1fee, 0x0385}, {0x1fef, 0x0060}, {0x1ff8, 0x1f78}, {0x1ff9, 0x03cc},
+    {0x1ffa, 0x1f7c}, {0x1ffb, 0x03ce}, {0x1ffc, 0x1ff3}, {0x1ffd, 0x00b4},
+};
+constexpr struct { uint32_t base, mark, composed; } composition[] = {
+    {0x03ca, 0x0301, 0x0390}, {0x03b1, 0x0301, 0x03ac}, {0x03b5, 0x0301, 0x03ad}, {0x03b7, 0x0301, 0x03ae},
+    {0x03b9, 0x0301, 0x03af}, {0x03cb, 0x0301, 0x03b0}, {0x03b9, 0x0308, 0x03ca}, {0x03c5, 0x0308, 0x03cb},
+    {0x03bf, 0x0301, 0x03cc}, {0x03c5, 0x0301, 0x03cd}, {0x03c9, 0x0301, 0x03ce}, {0x03b1, 0x0313, 0x1f00},
+    {0x03b1, 0x0314, 0x1f01}, {0x1f00, 0x0300, 0x1f02}, {0x1f01, 0x0300, 0x1f03}, {0x1f00, 0x0301, 0x1f04},
+    {0x1f01, 0x0301, 0x1f05}, {0x1f00, 0x0342, 0x1f06}, {0x1f01, 0x0342, 0x1f07}, {0x03b5, 0x0313, 0x1f10},
+    {0x03b5, 0x0314, 0x1f11}, {0x1f10, 0x0300, 0x1f12}, {0x1f11, 0x0300, 0x1f13}, {0x1f10, 0x0301, 0x1f14},
+    {0x1f11, 0x0301, 0x1f15}, {0x03b7, 0x0313, 0x1f20}, {0x03b7, 0x0314, 0x1f21}, {0x1f20, 0x0300, 0x1f22},
+    {0x1f21, 0x0300, 0x1f23}, {0x1f20, 0x0301, 0x1f24}, {0x1f21, 0x0301, 0x1f25}, {0x1f20, 0x0342, 0x1f26},
+    {0x1f21, 0x0342, 0x1f27}, {0x03b9, 0x0313, 0x1f30}, {0x03b9, 0x0314, 0x1f31}, {0x1f30, 0x0300, 0x1f32},
+    {0x1f31, 0x0300, 0x1f33}, {0x1f30, 0x0301, 0x1f34}, {0x1f31, 0x0301, 0x1f35}, {0x1f30, 0x0342, 0x1f36},
+    {0x1f31, 0x0342, 0x1f37}, {0x03bf, 0x0313, 0x1f40}, {0x03bf, 0x0314, 0x1f41}, {0x1f40, 0x0300, 0x1f42},
+    {0x1f41, 0x0300, 0x1f43}, {0x1f40, 0x0301, 0x1f44}, {0x1f41, 0x0301, 0x1f45}, {0x03c5, 0x0313, 0x1f50},
+    {0x03c5, 0x0314, 0x1f51}, {0x1f50, 0x0300, 0x1f52}, {0x1f51, 0x0300, 0x1f53}, {0x1f50, 0x0301, 0x1f54},
+    {0x1f51, 0x0301, 0x1f55}, {0x1f50, 0x0342, 0x1f56}, {0x1f51, 0x0342, 0x1f57}, {0x03c9, 0x0313, 0x1f60},
+    {0x03c9, 0x0314, 0x1f61}, {0x1f60, 0x0300, 0x1f62}, {0x1f61, 0x0300, 0x1f63}, {0x1f60, 0x0301, 0x1f64},
+    {0x1f61, 0x0301, 0x1f65}, {0x1f60, 0x0342, 0x1f66}, {0x1f61, 0x0342, 0x1f67}, {0x03b1, 0x0300, 0x1f70},
+    {0x03b5, 0x0300, 0x1f72}, {0x03b7, 0x0300, 0x1f74}, {0x03b9, 0x0300, 0x1f76}, {0x03bf, 0x0300, 0x1f78},
+    {0x03c5, 0x0300, 0x1f7a}, {0x03c9, 0x0300, 0x1f7c}, {0x1f00, 0x0345, 0x1f80}, {0x1f01, 0x0345, 0x1f81},
+    {0x1f02, 0x0345, 0x1f82}, {0x1f03, 0x0345, 0x1f83}, {0x1f04, 0x0345, 0x1f84}, {0x1f05, 0x0345, 0x1f85},
+    {0x1f06, 0x0345, 0x1f86}, {0x1f07, 0x0345, 0x1f87}, {0x1f20, 0x0345, 0x1f90}, {0x1f21, 0x0345, 0x1f91},
+    {0x1f22, 0x0345, 0x1f92}, {0x1f23, 0x0345, 0x1f93}, {0x1f24, 0x0345, 0x1f94}, {0x1f25, 0x0345, 0x1f95},
+    {0x1f26, 0x0345, 0x1f96}, {0x1f27, 0x0345, 0x1f97}, {0x1f60, 0x0345, 0x1fa0}, {0x1f61, 0x0345, 0x1fa1},
+    {0x1f62, 0x0345, 0x1fa2}, {0x1f63, 0x0345, 0x1fa3}, {0x1f64, 0x0345, 0x1fa4}, {0x1f65, 0x0345, 0x1fa5},
+    {0x1f66, 0x0345, 0x1fa6}, {0x1f67, 0x0345, 0x1fa7}, {0x03b1, 0x0306, 0x1fb0}, {0x03b1, 0x0304, 0x1fb1},
+    {0x1f70, 0x0345, 0x1fb2}, {0x03b1, 0x0345, 0x1fb3}, {0x03ac, 0x0345, 0x1fb4}, {0x03b1, 0x0342, 0x1fb6},
+    {0x1fb6, 0x0345, 0x1fb7}, {0x1f74, 0x0345, 0x1fc2}, {0x03b7, 0x0345, 0x1fc3}, {0x03ae, 0x0345, 0x1fc4},
+    {0x03b7, 0x0342, 0x1fc6}, {0x1fc6, 0x0345, 0x1fc7}, {0x03b9, 0x0306, 0x1fd0}, {0x03b9, 0x0304, 0x1fd1},
+    {0x03ca, 0x0300, 0x1fd2}, {0x03b9, 0x0342, 0x1fd6}, {0x03ca, 0x0342, 0x1fd7}, {0x03c5, 0x0306, 0x1fe0},
+    {0x03c5, 0x0304, 0x1fe1}, {0x03cb, 0x0300, 0x1fe2}, {0x03c1, 0x0313, 0x1fe4}, {0x03c1, 0x0314, 0x1fe5},
+    {0x03c5, 0x0342, 0x1fe6}, {0x03cb, 0x0342, 0x1fe7}, {0x1f7c, 0x0345, 0x1ff2}, {0x03c9, 0x0345, 0x1ff3},
+    {0x03ce, 0x0345, 0x1ff4}, {0x03c9, 0x0342, 0x1ff6}, {0x1ff6, 0x0345, 0x1ff7},
+};
+// clang-format on
+
+std::vector<uint32_t> normalize(const std::string& text) {
+    std::vector<uint32_t> chars;
+    for (size_t i = 0; i < text.size();) {
+        auto first = static_cast<unsigned char>(text[i++]);
+        uint32_t cp = first;
+        if (first >= 128) {
+            require(first >= 0xc2 && first <= 0xf4, "Invalid UTF-8 lead byte");
+            int count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+            cp &= 0x7f >> (count + 1);
+            for (int j = 0; j < count; ++j) {
+                require(i < text.size() && (text[i] & 0xc0) == 0x80, "Invalid UTF-8 continuation");
+                cp = (cp << 6) | (text[i++] & 63);
+            }
+            require((count < 2 || cp >= 0x800) && (count < 3 || cp >= 0x10000) &&
+                        (cp < 0xd800 || cp > 0xdfff) && cp <= 0x10ffff,
+                    "Invalid UTF-8 code point");
+        }
+
+        // Preserve capital sigma until we know whether another letter follows.
+        if (cp != 0x3a3) {
+            for (auto entry : lowercase) {
+                if (entry.from == cp) {
+                    cp = entry.to;
+                    break;
+                }
+            }
+        }
+        if (cp >= 0x300 && cp <= 0x36f && !chars.empty()) {
+            for (auto entry : composition) {
+                if (entry.base == chars.back() && entry.mark == cp) {
+                    chars.pop_back();
+                    cp = entry.composed;
+                    break;
+                }
+            }
+        }
+        chars.push_back(cp);
+    }
+    auto letter = [&](size_t i) {
+        return i < chars.size() && core_unicode::is_letter(core_unicode::category(chars[i]));
+    };
+    for (size_t i = 0; i < chars.size(); ++i) {
+        if (chars[i] == 0x3a3)
+            chars[i] = i && letter(i - 1) && !letter(i + 1) ? 0x3c2 : 0x3c3;
+    }
+    return chars;
+}
+
+std::vector<Tokens> tokenize(const Vocabulary& vocab, const std::string& text) {
+    auto space = vocab.find(' ');
+    if (space == vocab.end())
+        space = vocab.find('|');
+    std::vector<Tokens> chunks;
+    Tokens chunk{121}, word;
+    size_t spaces = 0;
+    auto finish_chunk = [&] {
+        if (chunk.size() > 1) {
+            chunk.push_back(122);
+            chunks.push_back(std::move(chunk));
+            chunk = {121};
+        }
+    };
+    auto finish_word = [&] {
+        if (word.empty())
+            return;
+        if (chunk.size() + spaces + word.size() + 1 > voice::max_ids)
+            finish_chunk();
+        if (chunk.size() > 1 && space != vocab.end())
+            chunk.insert(chunk.end(), spaces, space->second);
+        chunk.insert(chunk.end(), word.begin(), word.end());
+        spaces = 0;
+        word.clear();
+    };
+    bool after_stop = false;
+    for (auto cp : normalize(text)) {
+        auto category = core_unicode::category(cp);
+        if (core_unicode::is_space(category)) {
+            finish_word();
+            // Only a stop immediately before whitespace or an LF ends a sentence.
+            if (after_stop || cp == '\n') {
+                finish_chunk();
+                spaces = 0;
+            } else if (space != vocab.end() && chunk.size() > 1) {
+                ++spaces;
+            }
+            after_stop = false;
+            continue;
+        }
+        after_stop = cp == '.' || cp == '!' || cp == '?';
+        if (after_stop)
+            continue;
+        auto it = vocab.find(cp);
+        if (it == vocab.end() && category == core_unicode::CAT_P)
+            continue;
+        require(it != vocab.end(), "Character outside Greek voice vocabulary");
+        require(word.size() < 254, "Single word exceeds 254 tokens");
+        word.push_back(it->second);
+    }
+    finish_word();
+    finish_chunk();
+    require(!chunks.empty(), "No pronounceable text");
+    return chunks;
+}
+
+voice::Values speak(const voice::Model& model, const Tokens& ids) {
+    auto duration = [&] {
+        Stage timer("duration");
+        return voice::durations(model, ids);
+    }();
+    auto mel = [&] {
+        Stage timer("acoustic");
+        return voice::acoustic(model, ids, duration);
+    }();
+    auto controls = [&] {
+        Stage timer("controls");
+        return voice::predict_controls(model, mel);
+    }();
+    Stage timer("waveform");
+    return voice::render(model, controls);
+}
+} // namespace
+
+struct mms_grc_context {
+    voice::Model model;
+    Vocabulary vocab;
+
+    explicit mms_grc_context(const char* path) : model(path) {
+        auto& table = model("VOCAB", {120});
+        for (size_t i = 0; i < table.size(); ++i) {
+            float v = table[i];
+            if (v == 0) // Unmapped token.
+                continue;
+            require(v > 0 && v <= 0x10ffff && v == std::floor(v) && (v < 0xd800 || v > 0xdfff),
+                    "Invalid vocabulary code point");
+            require(vocab.emplace(uint32_t(v), int(i + 1)).second, "Duplicate vocabulary code point");
+        }
+        require(vocab.size() >= 119, "Incomplete vocabulary");
+        model("DUR_EMB", {123, 26});
+        model("AC_EMB", {123, 48});
+        model("head_w", {66, 128});
+        model("theta", {80});
+    }
+};
+
+mms_grc_context* mms_grc_init_from_file(const char* path) {
+    if (!path || !*path)
+        return nullptr;
+    try {
+        return new mms_grc_context(path);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "mms-grc model: %s\n", e.what());
+        return nullptr;
+    }
+}
+
+void mms_grc_free(mms_grc_context* ctx) {
+    delete ctx;
+}
+
+float* mms_grc_synthesize(const mms_grc_context* ctx, const char* text, int* out_n_samples) {
+    if (out_n_samples)
+        *out_n_samples = 0;
+    if (!ctx || !text)
+        return nullptr;
+    try {
+        voice::Values samples;
+        for (const auto& ids : tokenize(ctx->vocab, text)) {
+            auto part = speak(ctx->model, ids);
+            require(part.size() <= std::numeric_limits<int>::max() - samples.size(), "Audio too long");
+            for (float value : part) {
+                require(std::isfinite(value), "Non-finite audio sample");
+                samples.push_back(std::clamp(value, -1.0f, 1.0f));
+            }
+        }
+        if (samples.empty())
+            return nullptr;
+        auto bytes = samples.size() * sizeof(float);
+        auto* pcm = static_cast<float*>(std::malloc(bytes));
+        if (!pcm)
+            return nullptr;
+        std::memcpy(pcm, samples.data(), bytes);
+        if (out_n_samples)
+            *out_n_samples = static_cast<int>(samples.size());
+        return pcm;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "mms-grc synthesis: %s\n", e.what());
+        return nullptr;
+    }
+}

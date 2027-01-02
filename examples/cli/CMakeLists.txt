@@ -401,6 +401,11 @@ if (TARGET moss_tts_local)
     )
 endif()
 
+if (TARGET mms-grc)
+    target_sources(${TARGET} PRIVATE crispasr_backend_mms_grc.cpp)
+    target_link_libraries(${TARGET} PRIVATE mms-grc)
+endif()
+
 set_target_properties(${TARGET} PROPERTIES OUTPUT_NAME crispasr)
 
 # #651: UTF-8 as the process ANSI code page on Windows, so the UTF-8 argv paths open through

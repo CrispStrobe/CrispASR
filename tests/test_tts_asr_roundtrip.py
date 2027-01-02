@@ -16,6 +16,9 @@ a = sys.argv
 mode = os.environ.get("MODE", "")
 if "--tts" in a:
     text = a[a.index("--tts") + 1]
+    if mode == "plain":
+        import unicodedata
+        text = "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
     if mode == "crash":
         sys.exit(3)
     if mode == "silent":
@@ -58,6 +61,8 @@ def main():
         for want, args in [
             (0, []),
             (0, ["--lang", "ja"]),
+            (0, ["--lang", "grc"]),
+            (1, ["--lang", "grc", "--variant", "stripped:MODE=plain"]),
             (0, ["--variant", "good:MODE=disclosed"]),
             (0, ["--max-error", "0", "--variant", "good:MODE=announced"]),
             (1, ["--variant", "bad:MODE=silent"]),
@@ -70,6 +75,8 @@ def main():
             (2, ["--variant", "bad:MODE=crash"]),
         ]:
             got, log = tool(fake, *args)
+            if "grc" in args:
+                assert "Greek letter edits without diacritics or spaces: 0/" in log, log
             assert got == want, f"{args}: exit {got}, expected {want}\n{log}"
     print("ok")
 

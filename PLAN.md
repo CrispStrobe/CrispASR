@@ -4,6 +4,10 @@
 - Colab CPU, two short prompts, exact duration counts. Minimum PCM cosine 0.9999678 VITS and 0.9999998 nano. Preserve the VITS embedding and the nano output head. Use F16 for nano pointwise decoder projections.
 - Keep both CC BY-NC 4.0 voices external. Ancient Greek ASR readback, listening and browser performance remain open.
 
+### Ancient Greek speech (grc-clean-voice)
+
+- Review Greek samples with a reader and retest pronunciation with an independent recognizer before promotion.
+
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
 - Verified that artifact 17970780710 at `bf925994` shipped an AVX-512 CPU DLL.
