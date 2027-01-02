@@ -20,7 +20,7 @@ Set `CRISPASR_TINYASR_LIBRARY` to the absolute path of the resulting shared libr
 
 ```sh
 crispasr --backend tinyasr -m auto --auto-download -l en -f speech.wav -ojf
-crispasr -m tinyasr-ko --auto-download -l ko -f korean.wav -ojf
+crispasr --backend tinyasr -m tinyasr-ko --auto-download -l ko -f korean.wav -ojf
 ```
 
 `tinyasr-en-ru-uk` is an explicit alias for the default pack. Python
@@ -28,6 +28,13 @@ crispasr -m tinyasr-ko --auto-download -l ko -f korean.wav -ojf
 The registry bundles have fixed precision. Use the same provider shared
 library with either GGUF or TZF. The [model card](https://huggingface.co/cstr/TinyASR-GGUF)
 lists the hashes and scope of each export.
+
+The [publication receipt](tinyasr-gguf-20270102.json) records public artifact
+hashes and the recorded parity check against the original TZFs. The focused
+Linux CPU smoke linked the updated loader, architecture table and registry
+into the archived CLI and C ABI for testing. Both packs matched on
+transcripts, segment boundaries and every timed word. A fresh stock build
+was interrupted before runtime tests.
 
 To load an upstream TZF directly:
 

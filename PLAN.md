@@ -12,10 +12,13 @@
 
 ### TinyASR GGUF publication and registry (2027-01-02)
 
-- Publish English and Korean provider bundles after checking exact payload
-  bytes and both public model entry points. Publish the native tensor exports
-  for per-stage validation and document the distinct downloadable artifacts.
-- Audit registry omissions against published, runtime-compatible files.
+- Published two provider bundles and two diagnostic F32 exports at
+  `cstr/TinyASR-GGUF` revision `65b690cb`. Both bundles matched the source TZFs
+  on 22 English and 15 Korean timed words through the focused Linux CPU CLI
+  and Session smoke. [Publication and validation](docs/validation/tinyasr-gguf-20270102.json).
+- The catalog review found published candidates for Cohere Transcribe 2 and
+  Nano and the official Zonos3 Mini backbone and codec. CSM's `csm-tts`
+  alias lacks a default lookup. Those catalog entries remain open.
 
 ### TinyASR English live provider trace (#837, 2027-01-02)
 

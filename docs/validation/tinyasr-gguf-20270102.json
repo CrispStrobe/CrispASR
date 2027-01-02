@@ -1,0 +1,189 @@
+{
+  "issue": 837,
+  "date": "2027-01-02",
+  "scope": "Focused Linux x86_64 CPU bundle smoke. Test-only dynamic interposition into archived CLI and C ABI with current Python bindings.",
+  "result": "PASS for explicit CLI, automatic C ABI detection and Session opens, explicit Session transcription and negative controls",
+  "limits": [
+    "Fresh full stock build unverified. Hosted assignment lost after the last observed 400 of 760 build steps.",
+    "Archived CLI without --backend tinyasr failed on bare -m tinyasr-ko before decoding (Whisper fallback, exit 3). The archived executable predates the new alias test in examples/cli/crispasr_backend.cpp.",
+    "Offline cache only. No HTTP, public download, streaming, native graph, benchmark or general accuracy claim."
+  ],
+  "source": {
+    "rev": "ea007590d34b3bdccb7bfc7e39635f6c7d0dc074",
+    "ggml": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+    "upstream": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "model_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "converter_sha256": "562d9f02bac395d7013eefb2ad13f7f00a358df304583500d9a43bca3fca58f6",
+    "licenses_sha256": {
+      "LICENSE": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "LICENSE-Silero": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "model-card.md": "2ba039c77321cbb67d99383ad79917cdf24b21b6ced1c2d3e207a427764d90aa"
+    },
+    "silero_license_rev": "446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4",
+    "git_blobs": {
+      "src/core/arch_backend_map.h": "e90b1142c49d709c19abc7512d4df990daf86c41",
+      "src/crispasr_cache.cpp": "cc8d20bb4c22b0dff7a0762939bb20bb60bdbfe8",
+      "src/crispasr_model_registry.cpp": "e9641a2e026d431739fc0e9f79a2ad44c7103601",
+      "src/tinyasr_runtime.cpp": "73488ccbc4a63c904818d265a83ad61a659b93ab"
+    }
+  },
+  "archives": {
+    "rev": "05c199925a4f01d431c985546af5fed22eb92287",
+    "replay_tar_gz_sha256": "40a0bed0b0c434c8188bac6e9aa5c4615563cd8b4abb0b39bafa36a3ba0b8210",
+    "runtime_files_sha256": {
+      "build/bin/crispasr": "946cc637d11fa80077b9089be4f7aa35f639203e827d1b351b89744212a23266",
+      "build/ggml/src/libggml-base.so.1.0.0": "107f7b7dd95eb0bf86c596c124c04faf0788eebb0a7f12fb4fa394dbbd46d2ae",
+      "build/ggml/src/libggml-cpu.so.1.0.0": "a0cd613ba8d9e51b61344420b33c63ae7c40222866c0bb252feec286607dac9c",
+      "build/ggml/src/libggml.so.1.0.0": "8655cdd415d65879b001fe94d2bc98c62c7f455580391bc0ec56d7a12650c9b2",
+      "build/src/libcrispasr.so.0.8.61": "849b1436f1caa8fe5447152ba54465248d87b38e2ecde7f4e3a75bb1f35a3f26",
+      "libtinyasr.so": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2"
+    }
+  },
+  "interposition": {
+    "overlays_sha256": {
+      "libea837.so": "a483bdd55a621d76cad4b840f02ec58cdd2bcffce048b91b35add5a775377b69",
+      "libea837reg.so": "3be181e38073aa7e70e22672953c5f45294a839318d9e4ca93d15ba519b9e475"
+    },
+    "flags": "g++ -std=c++17 -O0 -DNDEBUG -fPIC -pthread -shared -Wl,-z,defs -Wl,-Bsymbolic",
+    "binding_evidence": "LD_PRELOAD with LD_DEBUG=bindings checked for both languages. Model::load and Model::transcribe resolve to libea837.so and registry/cache symbols to libea837reg.so in each caller. The shared C ABI also resolves core_arch::backend_for_arch to libea837reg.so.",
+    "driver_sha256": {
+      "build.sh": "34545884176315d07ee5ab2921c1848389cdbdea2cbc75690eb1a7340ff05c05",
+      "check.cpp": "6f38844481c2fe161090ba8f9597c077e1b769a4eb5772ed2748eb6e58e8238f",
+      "registry.cpp": "718f6a654fdcfff8acc5277a6e796813d136f18777bcf8b125a5685e867147e7",
+      "session_check.py": "bf16d86abe288c9f0f58f2a1faa0cb9fa751428aba49f1e4d1be8936ddc8d486",
+      "steps.sh": "d238a1559d18c49ffd0c014a1900288a205d6fd73424729b7afff9f0dfb84bb2",
+      "cli-explicit.sh": "22e99f5673b5590851e2d6db0f351123b5aeaca275a2e725b241c639248e997c",
+      "vad-open.sh": "2555d07e668e354d2cda9140389e7b3e9937aecf8027b13ddc6b06ba7e413680",
+      "guard.py": "c4f5ccf216a2e2afbe37bce7acfb69ff4cfbb04231608f07d53a447ec3a8d86a"
+    }
+  },
+  "settings": {
+    "threads": 1,
+    "affinity_cores": 1,
+    "beam": 4,
+    "cli": "--cache-dir <cache> --backend tinyasr -m <model_arg> -ng -t 1 -bs 4 -l <lang> -f <wav> -ojf",
+    "session": "Session(model, backend=\"tinyasr\", n_threads=1) with set_beam_size(4) for each original TZF and each provider GGUF. Separate automatic opens omit backend.",
+    "timed_words": "SHA-256 of compact UTF-8 JSON rows [text,start_cs,end_cs] in order. Segment texts and boundaries also compared.",
+    "memory_limit_bytes": 1073741824,
+    "per_command_timeout_seconds": 45,
+    "peak_process_rss_kib": 284200,
+    "peak_decode_rss_kib": 159348
+  },
+  "exports": {
+    "tinyasr-en-ru-uk-provider.gguf": {
+      "sha256": "49729b03cc13614714fcce529605e293b580175a57af04888ba6789ccc24c207",
+      "bytes": 40510240,
+      "tensors": 2,
+      "encoder": "zipformer",
+      "payloads": {
+        "tinyasr.recognizer": {
+          "sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+          "bytes": 38257705
+        },
+        "tinyasr.vad": {
+          "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+          "bytes": 2204103
+        }
+      }
+    },
+    "tinyasr-en-ru-uk-diagnostic-f32.gguf": {
+      "sha256": "1faa69de8772b9773e521a350699849c56a7054c6abbb4bca992a38e26e2667e",
+      "bytes": 253150400,
+      "tensors": 805,
+      "encoder": "zipformer"
+    },
+    "tinyasr-ko-provider.gguf": {
+      "sha256": "7080389a603025a2f01c5c1fe821033a7877edccd5122aecff90aeb741677cb0",
+      "bytes": 44489504,
+      "tensors": 2,
+      "encoder": "zapformer",
+      "payloads": {
+        "tinyasr.recognizer": {
+          "sha256": "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b",
+          "bytes": 42241406
+        },
+        "tinyasr.vad": {
+          "sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+          "bytes": 2204103
+        }
+      }
+    },
+    "tinyasr-ko-diagnostic-f32.gguf": {
+      "sha256": "4b0948fb95512d2f3e7b85edf70f07d3468d01e60aa901e4d1cb39797c833a8a",
+      "bytes": 261872928,
+      "tensors": 570,
+      "encoder": "zapformer"
+    }
+  },
+  "registry_cache": {
+    "tinyasr": {
+      "backend": "tinyasr",
+      "filename": "tinyasr-en-ru-uk-provider.gguf",
+      "resolved": "tinyasr-en-ru-uk-provider.gguf",
+      "url": "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-en-ru-uk-provider.gguf"
+    },
+    "tinyasr-en-ru-uk": {
+      "backend": "tinyasr",
+      "filename": "tinyasr-en-ru-uk-provider.gguf",
+      "resolved": "tinyasr-en-ru-uk-provider.gguf",
+      "url": "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-en-ru-uk-provider.gguf"
+    },
+    "tinyasr-ko": {
+      "backend": "tinyasr-ko",
+      "filename": "tinyasr-ko-provider.gguf",
+      "resolved": "tinyasr-ko-provider.gguf",
+      "url": "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-ko-provider.gguf"
+    }
+  },
+  "cases": {
+    "en-ru-uk": {
+      "language": "en",
+      "fixture": "jfk.wav",
+      "wav_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+      "samples_16khz": 176000,
+      "cached_cli_model_arg": "auto",
+      "cached_file": "tinyasr-en-ru-uk-provider.gguf",
+      "automatic_c_api_detect_and_session_open": "tinyasr",
+      "session_tzf_words": 22,
+      "session_provider_words": 22,
+      "cli_provider_words": 22,
+      "segments": 2,
+      "transcript_segments_timed_words_equal": true,
+      "words_sha256": "43c09be3bd7cc0d67419f5633763f470320adfa777215c1a18e4657635e2884b",
+      "diagnostic_and_missing_vad_tensor_rejected": true,
+      "external_vad_opened_and_missing_override_rejected": true
+    },
+    "ko": {
+      "language": "ko",
+      "fixture": "ko.wav",
+      "wav_sha256": "9e6438f0a18a1d723653a93fe04f588e702866e8a573ce2bbf43033012ee90da",
+      "samples_16khz": 52080,
+      "cached_cli_model_arg": "tinyasr-ko",
+      "cached_file": "tinyasr-ko-provider.gguf",
+      "automatic_c_api_detect_and_session_open": "tinyasr",
+      "session_tzf_words": 15,
+      "session_provider_words": 15,
+      "cli_provider_words": 15,
+      "segments": 1,
+      "transcript_segments_timed_words_equal": true,
+      "words_sha256": "fe290c671a875bceec37fe6d2afbd5a8c9591cc88ff60a3da0ebc4876491b6c8",
+      "diagnostic_and_missing_vad_tensor_rejected": true,
+      "external_vad_opened_and_missing_override_rejected": true
+    }
+  },
+  "publication": {
+    "repository": "cstr/TinyASR-GGUF",
+    "revision": "65b690cb2ff16d1091c9e36e402404828c23421c",
+    "public_ungated": true,
+    "focused_smoke_sha256": "86de31d9088aa4f911b83df580bba9dcb865c3fb42358559b7f335d1334ea4d6"
+  },
+  "registry_release": {
+    "revision": "65b690cb2ff16d1091c9e36e402404828c23421c",
+    "keys": {
+      "tinyasr": "tinyasr-en-ru-uk-provider.gguf",
+      "tinyasr-en-ru-uk": "tinyasr-en-ru-uk-provider.gguf",
+      "tinyasr-ko": "tinyasr-ko-provider.gguf"
+    },
+    "korean_cli": "--backend tinyasr -m tinyasr-ko"
+  }
+}

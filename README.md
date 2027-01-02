@@ -852,7 +852,7 @@ On macOS use `libtinyasr.dylib` and on Windows use `tinyasr.dll`.
 ```sh
 export CRISPASR_TINYASR_LIBRARY=/absolute/path/to/libtinyasr.so
 crispasr --backend tinyasr -m auto --auto-download -l en -f samples/jfk.wav -ojf
-crispasr -m tinyasr-ko --auto-download -l ko -f samples/ko-369.wav -ojf
+crispasr --backend tinyasr -m tinyasr-ko --auto-download -l ko -f samples/ko-369.wav -ojf
 ```
 
 Choose one language from a multilingual pack with `-l`. A single-language

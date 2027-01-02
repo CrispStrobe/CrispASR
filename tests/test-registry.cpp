@@ -35,6 +35,8 @@ TEST_CASE("registry: TinyASR resolves fixed provider bundles", "[unit][registry]
     REQUIRE(crispasr_registry_lookup("tinyasr-ko", ko));
     REQUIRE(en.filename == "tinyasr-en-ru-uk-provider.gguf");
     REQUIRE(alias.url == en.url);
+    REQUIRE(en.url == "https://huggingface.co/cstr/TinyASR-GGUF/resolve/"
+                      "65b690cb2ff16d1091c9e36e402404828c23421c/tinyasr-en-ru-uk-provider.gguf");
     REQUIRE(ko.filename == "tinyasr-ko-provider.gguf");
     REQUIRE(ko.url != en.url);
     REQUIRE(en.license == "Apache-2.0");

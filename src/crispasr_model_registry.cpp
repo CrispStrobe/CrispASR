@@ -763,10 +763,12 @@ constexpr Entry k_registry[] = {
     // Original TinyASR pack and Silero VAD, bundled for the external provider.
     // The F32 tensor exports are diagnostic and have no auto-download profile.
     {"tinyasr", "tinyasr-en-ru-uk-provider.gguf",
-     "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-en-ru-uk-provider.gguf",
+     "https://huggingface.co/cstr/TinyASR-GGUF/resolve/65b690cb2ff16d1091c9e36e402404828c23421c/"
+     "tinyasr-en-ru-uk-provider.gguf",
      "~40 MB", nullptr, nullptr, nullptr, "Apache-2.0", ""},
     {"tinyasr-ko", "tinyasr-ko-provider.gguf",
-     "https://huggingface.co/cstr/TinyASR-GGUF/resolve/main/tinyasr-ko-provider.gguf",
+     "https://huggingface.co/cstr/TinyASR-GGUF/resolve/65b690cb2ff16d1091c9e36e402404828c23421c/"
+     "tinyasr-ko-provider.gguf",
      "~44 MB", nullptr, nullptr, nullptr, "Apache-2.0", ""},
     // moonshine-de: fidoriel/moonshine-base-de fine-tune (61.5M, 6.9% WER
     // on CV22-de). Best quality German moonshine. CC-BY-NC-SA-4.0.
