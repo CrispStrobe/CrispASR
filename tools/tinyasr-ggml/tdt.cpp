@@ -42,8 +42,8 @@ ggml_type matrix_type(const std::string& name) {
 
 int main(int argc, char** argv) {
     try {
-        require(argc == 3 || argc == 4, "usage: tinyasr-tdt-diff model.gguf reference.gguf [matrix_type]");
-        const auto type = matrix_type(argc == 4 ? argv[3] : "f32");
+        require(argc >= 3, "usage: tinyasr-tdt-diff model.gguf reference.gguf [matrix_type [matrix=type ...]]");
+        const auto type = matrix_type(argc >= 4 ? argv[3] : "f32");
         ggml_context* weight_context = nullptr;
         std::unique_ptr<gguf_context, decltype(&gguf_free)> model(
             gguf_init_from_file(argv[1], {false, &weight_context}), gguf_free);
@@ -103,6 +103,17 @@ int main(int argc, char** argv) {
             "joiner.encoder_proj.weight", "joiner.decoder_proj.weight",
             "joiner.output_linear.weight", "joiner.duration_linear.weight",
         };
+        std::unordered_map<std::string, ggml_type> precision;
+        for (int i = 4; i < argc; ++i) {
+            const std::string option = argv[i];
+            const auto eq = option.find('=');
+            require(eq != std::string::npos, "expected matrix=type, got " + option);
+            const auto name = option.substr(0, eq);
+            require(std::find(matrices.begin(), matrices.end(), name) != matrices.end(),
+                    "unknown diagnostic matrix " + name);
+            require(precision.emplace(name, matrix_type(option.substr(eq + 1))).second,
+                    "duplicate precision for " + name);
+        }
         std::unordered_map<std::string, ggml_tensor*> overrides;
         size_t matrix_bytes = 0;
         for (const char* name : matrices) {
@@ -110,15 +121,18 @@ int main(int argc, char** argv) {
             require(tensor && tensor->type == GGML_TYPE_F32 && ggml_is_contiguous(tensor) &&
                         ggml_n_dims(tensor) == 2 && tensor->ne[0] == width,
                     std::string("invalid diagnostic F32 matrix ") + name);
-            if (type != GGML_TYPE_F32) {
-                auto* quantized = ggml_new_tensor_2d(ctx.get(), type, tensor->ne[0], tensor->ne[1]);
-                const auto bytes = ggml_quantize_chunk(type, static_cast<const float*>(tensor->data),
+            const auto override_type = precision.find(name);
+            const auto selected = override_type == precision.end() ? type : override_type->second;
+            if (selected != GGML_TYPE_F32) {
+                auto* quantized = ggml_new_tensor_2d(ctx.get(), selected, tensor->ne[0], tensor->ne[1]);
+                const auto bytes = ggml_quantize_chunk(selected, static_cast<const float*>(tensor->data),
                                                        quantized->data, 0, tensor->ne[1], tensor->ne[0], nullptr);
                 require(bytes == ggml_nbytes(quantized), std::string("matrix packing failed: ") + name);
                 tensor = quantized;
                 overrides.emplace(name, tensor);
             }
             matrix_bytes += ggml_nbytes(tensor);
+            std::printf("matrix %s %s bytes=%zu\n", name, ggml_type_name(selected), ggml_nbytes(tensor));
         }
         std::printf("matrix_type %s tensors=%zu bytes=%zu\n", ggml_type_name(type), matrices.size(), matrix_bytes);
         const auto find = [&](const std::string& name) {

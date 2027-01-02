@@ -340,6 +340,11 @@ encoder inputs stay fixed. The probe reports packed matrix bytes,
 all 55 intermediate comparisons, and the IDs and runner-up margins for
 every token and duration ranking.
 
+To isolate a single matrix, append an exact tensor name and precision after
+the default. For example, `q8_0 joiner.duration_linear.weight=q4_k` changes the
+duration head alone. The probe prints the actual precision and byte count of
+each of the seven matrices.
+
 The four comparisons start from the published TinyASR pack after
 dequantization. They measure decoder sensitivity to an additional
 quantization step. The fixture uses forced histories and frozen frames.
