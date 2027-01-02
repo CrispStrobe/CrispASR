@@ -1,0 +1,155 @@
+{
+  "schema_version": 1,
+  "date": "2027-01-02",
+  "source_commit": "dddbdcedbd97151d4cbaa6fd01e7a92951969d82",
+  "ggml_commit": "fa1daac09eb206e3d92a34c4c5711f28cd33951c",
+  "c2pa_commit": "e40329b83f16f67bb5ddc7bb13ae18de0a9376fc",
+  "qualification": {
+    "service": "Kaggle CPU",
+    "run_alias": "crispasr-stock-registry-cpu-20270102",
+    "version": 2,
+    "terminal_status": "COMPLETE",
+    "script_sha256": "8a411e18bcf07e77804ccb0b0dc1851b1120ec2a558d17ff86db9088117a386f",
+    "pinned_inputs_sha256": "66a4018657902483d6ec6b1424aa49820dc96d558784f3534d9c29e60bc9a9a1",
+    "worker_result_sha256": "38a3d9bd284426149e4711931183ca91b706ea2ee442abfb2882cfc1e45a5213",
+    "terminal_archive_sha256": "9f6eee06cb5782e968a52d6c14c650743ec64834e6bb22d666ea3c1d387f7b0d",
+    "independent_audit": "PASS",
+    "v1_configure_failure": "Offline worker could not fetch optional Catch2 test dependency.",
+    "download_route": "The standard registry downloader fetched official pinned asset bytes through local HTTP using HF_ENDPOINT."
+  },
+  "build": {
+    "status": "PASS",
+    "flags": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DCRISPASR_BUILD_TESTS=OFF"
+    ],
+    "jobs": 2,
+    "cli_sha256": "071468a8c0e0139cb2cb6f919dfb03d275d607691c1d9a51196de507fbe0f0bf",
+    "library_sha256": "af0a17cfebd2aa438a286ad15a70b096f3a7b2f3d75a5ce906c3644cc5d21be5"
+  },
+  "configure_options_verified": {
+    "CRISPASR_NO_C2PA_NATIVE": "OFF",
+    "CRISPASR_BUILD_TESTS": "OFF",
+    "CRISPASR_OPUS_FETCH": "OFF",
+    "CRISPASR_AMR_FETCH": "OFF",
+    "CRISPASR_C2PA_FETCH": "OFF",
+    "GGML_CUDA": "OFF"
+  },
+  "native_c2pa_compiled_and_linked": true,
+  "checks": {
+    "nano-cli": {
+      "status": "PASS",
+      "cache_initially_empty": true,
+      "downloads": [
+        {
+          "path": "/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/cohere-transcribe-2-nano-q8_0.gguf",
+          "bytes": 504498240,
+          "sha256": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+          "status": 200
+        }
+      ],
+      "cache_files_sha256": {
+        "cohere-transcribe-2-nano-q8_0.gguf": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037"
+      },
+      "fixture": "samples/jfk.wav",
+      "normalized_wer": 0.0
+    },
+    "nano-python": {
+      "status": "PASS",
+      "cache_initially_empty": true,
+      "downloads": [
+        {
+          "path": "/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/cohere-transcribe-2-nano-q8_0.gguf",
+          "bytes": 504498240,
+          "sha256": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+          "status": 200
+        }
+      ],
+      "cache_files_sha256": {
+        "cohere-transcribe-2-nano-q8_0.gguf": "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037"
+      },
+      "fixture": "samples/jfk.wav",
+      "normalized_wer": 0.0
+    },
+    "zonos3-cli": {
+      "status": "PASS",
+      "cache_initially_empty": true,
+      "downloads": [
+        {
+          "path": "/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/backbone-ptq.gguf",
+          "bytes": 663150624,
+          "sha256": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
+          "status": 200
+        },
+        {
+          "path": "/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/zac-keep2.gguf",
+          "bytes": 452325440,
+          "sha256": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+          "status": 200
+        }
+      ],
+      "cache_files_sha256": {
+        "zac-keep2.gguf": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+        "zonos3-mini-backbone-ptq.gguf": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec"
+      },
+      "phrase": "The quick brown fox jumps over the lazy dog.",
+      "audio": {
+        "frames": 138180,
+        "sample_rate": 44100,
+        "sha256": "c7d5f09ef53217fd9112b79f5885f16969b839ec1bea3bfe851cd3fa58921e87"
+      }
+    },
+    "zonos3-python": {
+      "status": "PASS",
+      "cache_initially_empty": true,
+      "downloads": [
+        {
+          "path": "/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/backbone-ptq.gguf",
+          "bytes": 663150624,
+          "sha256": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec",
+          "status": 200
+        },
+        {
+          "path": "/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/gguf/zac-keep2.gguf",
+          "bytes": 452325440,
+          "sha256": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+          "status": 200
+        }
+      ],
+      "cache_files_sha256": {
+        "zac-keep2.gguf": "834e5b70b88294afc3c702a478487e0664dcc6b574c16fc6167d72444aabeafd",
+        "zonos3-mini-backbone-ptq.gguf": "66fceb6d73a8c30bde80249e4112bb308380ab7f3384fa11c8e4048115e4ceec"
+      },
+      "phrase": "The quick brown fox jumps over the lazy dog.",
+      "audio": {
+        "frames": 138180,
+        "sample_rate": 44100,
+        "sha256": "0788d2d349a77426f38b3c17202fe348eec42759768c89efbb7df4aa50656d66"
+      }
+    },
+    "zonos3-cli-roundtrip": {
+      "status": "PASS",
+      "normalized_wer": 0.0,
+      "transcript": "The quick brown fox jumps over the lazy dog."
+    },
+    "zonos3-python-roundtrip": {
+      "status": "PASS",
+      "normalized_wer": 0.0,
+      "transcript": "The quick brown fox jumps over the lazy dog."
+    }
+  },
+  "scope": {
+    "production_runtime_options": "Release runtime with production defaults; optional test target generation disabled.",
+    "nano_default": "Cohere Transcribe 2 Nano Q8_0",
+    "zonos3_default": "Zonos3 Mini PTQ backbone with adjacent ZAC codec",
+    "roundtrip_asr": "Cohere Transcribe 2 Nano Q8_0",
+    "unrun": [
+      "Catch2 suite",
+      "public Hugging Face connectivity on the runtime worker",
+      "CUDA",
+      "Metal",
+      "multilingual accuracy panel",
+      "paired runtime benchmark"
+    ]
+  }
+}
