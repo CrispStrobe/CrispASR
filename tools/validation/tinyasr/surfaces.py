@@ -1,6 +1,7 @@
 """Exercise the TinyASR backend through the stock CLI, HTTP and Python Session."""
 import contextlib
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -105,7 +106,7 @@ def check_cli(cli, model, wave_path, lang, expected, expected_words):
         return subtitle_cues
 
 
-def check_http_stream(response, live, partials, evidence):
+def check_http_stream(response, live, partials, evidence, trace=None):
     check(response.headers.get_content_type() == 'text/event-stream', 'HTTP did not stream')
     done = 0
     streamed = ''
@@ -122,10 +123,12 @@ def check_http_stream(response, live, partials, evidence):
         streamed = event['text'] if event.get('replace') else streamed + event['text']
         events.append(event)
     check(done == 1 and len(events) > 1, 'HTTP did not produce live updates and one completion')
+    result = {'session': {'text': live, 'partials': partials},
+              'http': {'text': streamed, 'events': events, 'done': done}}
+    if trace is not None:
+        trace.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     if streamed != live:
-        evidence.write_text(json.dumps({'session': {'text': live, 'partials': partials},
-                                        'http': {'text': streamed, 'events': events, 'done': done}},
-                                       ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        evidence.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         raise ValueError(f'HTTP streaming final text {streamed!r} differs from Session {live!r}')
     return len(events)
 
@@ -139,6 +142,13 @@ def main():
     expected = sys.argv[6]
     evidence = wave_path.parent / 'tinyasr-live-mismatch.json'
     evidence.unlink(missing_ok=True)
+    trace_dir = os.environ.get('CRISPASR_TINYASR_TRACE_DIR')
+    trace = None
+    server_env = None
+    if trace_dir:
+        trace = Path(trace_dir) / 'surfaces.json'
+        os.environ['CRISPASR_TINYASR_TRACE_SURFACE'] = 'session'
+        server_env = dict(os.environ, CRISPASR_TINYASR_TRACE_SURFACE='http')
     with wave.open(str(wave_path)) as stream:
         pcm = np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float32)/32768
     with Session(str(model), lib_path=str(lib), n_threads=2, use_gpu=False) as session:
@@ -163,7 +173,7 @@ def main():
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     command = [cli, '--server', '--no-warmup', '--port', str(port), '-ng', '-t', '2', '-m', model]
-    server = subprocess.Popen(command, stdout=subprocess.DEVNULL)
+    server = subprocess.Popen(command, stdout=subprocess.DEVNULL, env=server_env)
     base = f'http://127.0.0.1:{port}'
     try:
         for _ in range(90):
@@ -181,7 +191,7 @@ def main():
         except urllib.error.HTTPError as error:
             check(error.code == 400, f'Expected HTTP 400, got {error.code}')
         with request(base, wave_path.read_bytes(), lang, streaming=True) as response:
-            chunks = check_http_stream(response, live, partials, evidence)
+            chunks = check_http_stream(response, live, partials, evidence, trace)
     finally:
         server.terminate()
         server.wait(timeout=10)
