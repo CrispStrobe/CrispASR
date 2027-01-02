@@ -66,6 +66,27 @@ def first_difference(left, right):
     return min(len(left), len(right)) if len(left) != len(right) else None
 
 
+def final_word(timeline, character):
+    """Identify the surviving event that supplied a final text character."""
+    text = ''
+    source = None
+    for call, (events, _) in enumerate(timeline):
+        for index, event in enumerate(events):
+            if event['type'] == 'replace':
+                text = ''
+                source = None
+            elif event['type'] != 'commit':
+                continue
+            for position, word in enumerate(event['words']):
+                start = len(text)
+                text = add_words(text, (word,))
+                # A space inserted by decode_words belongs to the following word.
+                if start <= character < len(text):
+                    source = {'call': call, 'event': index, 'type': event['type'],
+                              'word_index': position, 'word': word}
+    return source
+
+
 def compare(directory):
     session, session_pcm, session_timeline, session_partials = load_trace(directory, 'session')
     http, http_pcm, http_timeline, http_partials = load_trace(directory, 'http')
@@ -76,7 +97,12 @@ def compare(directory):
         return [(call['kind'], call['offset'], call['samples'], call['context']) for call in trace['calls']]
 
     surface = json.loads((directory / 'surfaces.json').read_text(encoding='utf-8'))
+    if surface.get('status') == 'incomplete':
+        raise ValueError('TinyASR trace lacks completed surface finals')
     sfinal, hfinal = session_timeline[-1][1], http_timeline[-1][1]
+    provider_final = {'session': sfinal, 'http': hfinal}
+    surface_final = {key: surface[key]['text'] for key in provider_final}
+    character = first_difference(sfinal, hfinal)
     first_byte = first_difference(session_pcm, http_pcm)
     return {
         'config': {key: trace['config'] for key, trace in [('session', session), ('http', http)]},
@@ -91,10 +117,18 @@ def compare(directory):
         'first_provider_committed_text_difference': first_difference([text for _, text in session_timeline],
                                                                      [text for _, text in http_timeline]),
         'first_provider_partial_text_difference': first_difference(session_partials, http_partials),
-        'provider_final': {'session': sfinal, 'http': hfinal},
-        'surface_final': {key: surface[key]['text'] for key in ('session', 'http')},
-        'surface_matches_provider': {'session': sfinal == surface['session']['text'],
-                                     'http': hfinal == surface['http']['text']},
+        'provider_final': provider_final,
+        'surface_final': surface_final,
+        'surface_matches_provider': {key: surface_final[key] == text for key, text in provider_final.items()},
+        'first_surface_provider_difference': {
+            key: first_difference(surface_final[key], text) for key, text in provider_final.items()
+        },
+        'first_surface_final_difference': first_difference(surface_final['session'], surface_final['http']),
+        'first_provider_final_difference': None if character is None else {
+            'character': character,
+            'session': final_word(session_timeline, character),
+            'http': final_word(http_timeline, character),
+        },
     }
 
 

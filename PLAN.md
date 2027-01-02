@@ -68,6 +68,14 @@
   TDT logits on matched inputs. Decoder invocation times differed and both
   final paths retained “Ask.” [Decoder receipt](docs/validation/tinyasr-live-decode-20270102.json).
 
+### TinyASR live trace retention (#837, 2027-01-02)
+
+- The validator now protects trace directories against reuse. Offline comparison
+  locates the first final-text difference separately from commit timing. Both
+  archived pairs still agree. Synthetic omissions distinguish a changed Session
+  output from a changed provider event. The original missing “Ask” remains
+  unresolved because that failure has no provider trace.
+
 ### TinyASR empty stream revisions (#837, 2027-01-02)
 
 - [Replaying four recorded event streams](docs/validation/tinyasr-live-replay-20270102.json)
