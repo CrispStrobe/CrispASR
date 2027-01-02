@@ -35,6 +35,11 @@
 - Zonos3 resolves the qualified upstream backbone with its adjacent codec.
   CSM aliases select the existing canonical entry. Registry unit tests,
   C ABI bundle tests and model-free CLI resolution passed.
+- Kaggle CPU built the Release runtime and exercised Nano Q8_0 and Zonos3
+  Mini through fresh CLI and Python Session caches. All six loopback
+  downloads matched the pinned hashes. The JFK transcription and both
+  synthesized speech roundtrips had zero normalized word errors.
+  [Stock runtime smoke](docs/validation/stock-registry-smoke-20270102.json).
 
 ### TinyASR GGUF publication and registry (2027-01-02)
 
