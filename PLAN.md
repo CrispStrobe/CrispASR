@@ -6,7 +6,7 @@
 
 ### Ancient Greek speech (grc-clean-voice)
 
-- Review Greek samples with a reader and retest pronunciation with an independent recognizer before promotion.
+- Compare CFVOICE1 and upstream nano with [independent Whisper readback and matching human controls](examples/grc-voice/quality.md) on `integration/greek-mms-jan2`. Review samples with a Greek reader before promotion.
 
 ### Windows development artifact portability (#767, merged #814, 2027-01-01)
 
