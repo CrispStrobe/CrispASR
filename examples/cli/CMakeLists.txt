@@ -253,6 +253,9 @@ set_target_properties(crispasr-diff-lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # users who don't care about differential testing don't pay the extra
 # link time.
 # ---------------------------------------------------------------------------
+add_executable(crispasr-diff-piper EXCLUDE_FROM_ALL crispasr_diff_piper.cpp)
+target_link_libraries(crispasr-diff-piper PRIVATE crispasr-diff-lib piper-tts)
+
 add_executable(crispasr-diff
     crispasr_diff_main.cpp
 )

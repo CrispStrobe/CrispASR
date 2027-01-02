@@ -16,6 +16,7 @@
 // control flow (duration predictor splines) into one monolithic graph.
 
 #include "piper_tts.h"
+#include "sano_mms.h"
 
 #include "ggml.h"
 #include "ggml-alloc.h"
@@ -203,19 +204,21 @@ static std::string decomposed(const std::string& ipa) {
     return out;
 }
 
-static std::vector<int64_t> encode_phonemes(const std::string& ipa, const std::vector<phoneme_map_entry>& pmap) {
-    const std::string ipa_text = decomposed(ipa);
+static std::vector<int64_t> encode_phonemes(const std::string& ipa, const std::vector<phoneme_map_entry>& pmap,
+                                            bool mms, bool nano) {
+    const std::string ipa_text = mms ? ipa : decomposed(ipa);
     // Build a lookup from phoneme string to id list
     // Try longest match first (some phonemes are multi-byte UTF-8)
     std::vector<int64_t> ids;
-    ids.push_back(1); // BOS = ^
-    ids.push_back(0); // PAD, also after the start
+    if (!mms)
+        ids.push_back(1);          // BOS = ^
+    ids.push_back(nano ? 121 : 0); // Nano BOS or Piper PAD
 
     size_t pos = 0;
     while (pos < ipa_text.size()) {
         // Try to find the longest matching phoneme
         bool found = false;
-        for (int len = 4; len >= 1; len--) {
+        for (int len = mms ? 8 : 4; len >= 1; len--) {
             if (pos + len > ipa_text.size())
                 continue;
             std::string candidate = ipa_text.substr(pos, len);
@@ -224,7 +227,8 @@ static std::vector<int64_t> encode_phonemes(const std::string& ipa, const std::v
                     for (int id : entry.ids) {
                         ids.push_back(id);
                     }
-                    ids.push_back(0); // PAD between phonemes (intersperse)
+                    if (!nano)
+                        ids.push_back(0); // PAD between phonemes (intersperse)
                     pos += len;
                     found = true;
                     break;
@@ -249,7 +253,10 @@ static std::vector<int64_t> encode_phonemes(const std::string& ipa, const std::v
                 pos = ipa_text.size();
         }
     }
-    ids.push_back(2); // EOS = $
+    if (!mms)
+        ids.push_back(2); // EOS = $
+    if (nano)
+        ids.push_back(122);
     return ids;
 }
 
@@ -496,6 +503,8 @@ static bool phonemize_espeak(const std::string& voice, const std::string& input,
 // ── Hparams ────────────────────────────────────────────────────────
 
 struct piper_hparams {
+    bool mms = false;
+    bool nano = false;
     uint32_t hidden_channels = 192;
     uint32_t inter_channels = 192;
     uint32_t filter_channels = 768;
@@ -1914,6 +1923,9 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
     hp.noise_scale = core_gguf::kv_f32(meta, "piper.noise_scale", hp.noise_scale);
     hp.length_scale = core_gguf::kv_f32(meta, "piper.length_scale", hp.length_scale);
     hp.noise_w = core_gguf::kv_f32(meta, "piper.noise_w", hp.noise_w);
+    auto frontend = core_gguf::kv_str(meta, "piper.frontend", "");
+    hp.nano = frontend == "sano-mms";
+    hp.mms = hp.nano || frontend == "mms";
     hp.espeak_voice = core_gguf::kv_str(meta, "piper.espeak_voice", "en-us");
     hp.phoneme_id_map_json = core_gguf::kv_str(meta, "piper.phoneme_id_map", "{}");
 
@@ -1938,12 +1950,14 @@ static bool load_weights(piper_tts_context* ctx, const char* path) {
 
     // Pass 2: load weights
     core_gguf::WeightLoad wl;
-    if (!core_gguf::load_weights(path, ctx->backend, "piper", wl)) {
+    if (!core_gguf::load_weights(path, hp.nano ? ctx->backend_cpu : ctx->backend, "piper", wl)) {
         return false;
     }
     ctx->w_ctx = wl.ctx;
     ctx->w_buf = wl.buf;
 
+    if (hp.nano)
+        return hp.sample_rate == 24000 && hp.n_upsample_stages == 0;
     auto& tensors = wl.tensors;
 
     // ── Text encoder ──
@@ -2160,7 +2174,7 @@ struct piper_tts_context* piper_tts_init_from_file(const char* path_model, struc
     }
 
     // Permute ConvTranspose1d weights for decomposed path
-    {
+    if (!ctx->hp.nano) {
         const int n = (int)ctx->hp.n_upsample_stages;
         std::vector<ggml_tensor*> srcs(n);
         std::vector<ggml_tensor**> dsts(n);
@@ -2198,7 +2212,7 @@ struct piper_tts_context* piper_tts_init_from_file(const char* path_model, struc
     // (default ON). Cost: ~2× model RAM (30 MB F16 → +60 MB F32 cache).
     {
         const char* env = std::getenv("CRISPASR_PIPER_WEIGHT_CACHE");
-        ctx->weight_cache_enabled = (!env || *env != '0');
+        ctx->weight_cache_enabled = !ctx->hp.nano && (!env || *env != '0');
     }
     if (ctx->weight_cache_enabled && ctx->w_ctx) {
         int n_cached = 0;
@@ -2226,7 +2240,9 @@ struct piper_tts_context* piper_tts_init_from_file(const char* path_model, struc
                     (double)bytes_cached / (1024.0 * 1024.0));
     }
 
-    if (ctx->verbosity >= 1) {
+    if (ctx->verbosity >= 1 && ctx->hp.nano) {
+        fprintf(stderr, "piper_tts: loaded %s (sano MMS, 24000 Hz)\n", path_model);
+    } else if (ctx->verbosity >= 1) {
         fprintf(stderr,
                 "piper_tts: loaded %s (hidden=%u, enc=%u layers, "
                 "flow=%u blocks, sr=%u, speakers=%u)\n",
@@ -2261,6 +2277,9 @@ int piper_tts_synthesize(struct piper_tts_context* ctx, const char* text, float*
     if (!ctx || !text || !pcm_out)
         return 0;
 
+    if (ctx->hp.mms)
+        return piper_tts_synthesize_phonemes(ctx, text, pcm_out, sample_rate_out);
+
     // 1. Phonemize
     std::string ipa;
     if (!phonemize_espeak(ctx->espeak_voice, text, ipa)) {
@@ -2284,13 +2303,12 @@ int piper_tts_synthesize_phonemes(struct piper_tts_context* ctx, const char* ipa
         return 0;
     }
 
-    // Set module-level context for read_tensor_f32 cache lookup.
-    g_piper_ctx = ctx;
-
     piper_tts_bench_stage _bs_synth("synthesize");
 
     // 1. Encode phonemes to IDs
-    std::vector<int64_t> phoneme_ids = encode_phonemes(ipa_phonemes, ctx->pmap);
+    std::vector<int64_t> phoneme_ids = encode_phonemes(ipa_phonemes, ctx->pmap, ctx->hp.mms, ctx->hp.nano);
+    if (ctx->hp.mms && phoneme_ids.size() <= 1)
+        return 0;
     int T = (int)phoneme_ids.size();
     dump_stage_i64(ctx, "phoneme_ids", phoneme_ids.data(), phoneme_ids.size());
 
@@ -2298,6 +2316,28 @@ int piper_tts_synthesize_phonemes(struct piper_tts_context* ctx, const char* ipa
         fprintf(stderr, "piper_tts: %d phoneme IDs\n", T);
     }
 
+    if (ctx->hp.nano) {
+        try {
+            sano_mms::Network net(ctx->w_ctx, ctx->backend_cpu);
+            auto dump = [ctx](const char* name, const sano_mms::Vec& x) { dump_stage(ctx, name, x.data(), x.size()); };
+            auto audio = net.synth(phoneme_ids, ctx->length_scale, ctx->seed ? ctx->seed : 7, dump);
+            if (audio.empty())
+                return 0;
+            dump("audio", audio);
+            *pcm_out = static_cast<float*>(malloc(audio.size() * sizeof(float)));
+            if (!*pcm_out)
+                return 0;
+            memcpy(*pcm_out, audio.data(), audio.size() * sizeof(float));
+            if (sample_rate_out)
+                *sample_rate_out = ctx->hp.sample_rate;
+            return int(audio.size());
+        } catch (const std::exception& e) {
+            fprintf(stderr, "piper_tts: %s\n", e.what());
+            return 0;
+        }
+    }
+
+    g_piper_ctx = ctx;
     // 2. Text encoder
     std::vector<float> enc_out, enc_mean, enc_logvar;
     {

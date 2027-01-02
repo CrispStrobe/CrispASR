@@ -258,6 +258,12 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
         if (key >= 0 && gguf_get_kv_type(ctx_in, key) == GGUF_TYPE_STRING)
             arch = gguf_get_val_str(ctx_in, key);
     }
+    std::string piper_frontend;
+    if (arch == "piper") {
+        int key = gguf_find_key(ctx_in, "piper.frontend");
+        if (key >= 0 && gguf_get_kv_type(ctx_in, key) == GGUF_TYPE_STRING)
+            piper_frontend = gguf_get_val_str(ctx_in, key);
+    }
     // The pinned Nemotron FA reference recipe is deliberately stricter than
     // the generic rules: only the 128 encoder matrices change, no overrides
     // or re-quantization, no unsupported row fallback or precision floors.
@@ -1655,6 +1661,17 @@ static bool crispasr_model_quantize(const std::string& fname_inp, const std::str
             ggml_is_quantized(target_types[i]) && target_types[i] != GGML_TYPE_Q8_0 &&
             (ends_with("conv.pw1.weight") || ends_with("conv.pw2.weight"))) {
             target_types[i] = GGML_TYPE_Q8_0;
+        }
+
+        // Greek MMS. The VITS embedding is the only Q8 candidate and loses
+        // waveform parity. Nano's pointwise decoder projections tolerate F16,
+        // but Q8 changes pitch enough to corrupt phase. See docs/mms-grc.md.
+        if (piper_frontend == "mms" && sname == "enc_p.emb.weight") {
+            target_types[i] = t->type;
+        } else if (piper_frontend == "sano-mms") {
+            const bool pointwise = sname.size() == 7 && sname[0] == 'b' && sname[1] >= '0' && sname[1] <= '4' &&
+                                   (ends_with("_p1_w") || ends_with("_p2_w"));
+            target_types[i] = pointwise && t->type == GGML_TYPE_F32 ? GGML_TYPE_F16 : t->type;
         }
 
         // User per-tensor override (--tensor-type <regex>=<type>). First match

@@ -26,6 +26,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import unicodedata
 import json
 import os
 import sys
@@ -68,11 +69,11 @@ def name_anonymous_convs(model: onnx.ModelProto, tensors: dict[str, np.ndarray])
     """
     renamed = dict(tensors)
     for node in model.graph.node:
-        if node.op_type == "Conv" and len(node.input) == 3 and node.input[1].startswith("onnx::Conv_"):
+        if node.op_type in ("Conv", "ConvTranspose") and len(node.input) == 3 and node.input[1].startswith(f"onnx::{node.op_type}_"):
             weight, bias = node.input[1], node.input[2]
             if weight in renamed and bias.endswith(".bias"):
                 renamed[bias[: -len("bias")] + "weight"] = renamed.pop(weight)
-    left = [k for k in renamed if k.startswith("onnx::Conv_")]
+    left = [k for k in renamed if k.startswith(("onnx::Conv_", "onnx::ConvTranspose_"))]
     if left:
         sys.exit(f"Convolution weights without a name: {left}")
     return renamed
@@ -112,6 +113,13 @@ def main():
 
     tensors = name_anonymous_convs(model, tensors)
 
+    mms = config.get("phoneme_type") == "graphemes" and config.get("lang_code") == "grc"
+    if mms:
+        if (config["phoneme_id_map"].get(config.get("blank")) != 0 or config.get("use_eos_bos")
+                or not all(config.get(k) for k in ("add_blank_char", "blank_at_start", "blank_at_end"))):
+            sys.exit("Unsupported Greek MMS blank layout")
+        tensors = {name.removeprefix("model."): value for name, value in tensors.items()}
+
     # Rename the phoneme embedding (ONNX names it 'sid' due to export quirk)
     if "sid" in tensors:
         tensors["enc_p.emb.weight"] = tensors.pop("sid")
@@ -131,6 +139,12 @@ def main():
 
     # Architecture hparams (derived from tensor shapes)
     emb_weight = tensors.get("enc_p.emb.weight")
+    if mms:
+        num_symbols = len(emb_weight)
+        writer.add_string("piper.frontend", "mms")
+        writer.add_string("piper.language_code", "grc")
+        writer.add_string("general.license", "cc-by-nc-4.0")
+        espeak_voice = "grc"
     hidden_channels = int(emb_weight.shape[1]) if emb_weight is not None else 192
     proj_weight = tensors.get("enc_p.proj.weight")
     inter_channels = int(proj_weight.shape[0]) // 2 if proj_weight is not None else 192
@@ -255,11 +269,20 @@ def main():
 
     # Write phoneme_id_map as JSON string (runtime parses it)
     phoneme_id_map = config.get("phoneme_id_map", {})
+    if mms:
+        if not all(len(k) == 1 and isinstance(v, int) and 0 <= v < num_symbols for k, v in phoneme_id_map.items()):
+            sys.exit("Invalid MMS grapheme vocabulary")
+        phoneme_id_map = {k: [v] for k, v in phoneme_id_map.items()}
+        for k, ids in list(phoneme_id_map.items()):
+            if len(k.title()) == 1 and k != "ς":
+                phoneme_id_map.setdefault(k.title(), ids)
+        for k, ids in list(phoneme_id_map.items()):
+            phoneme_id_map.setdefault(unicodedata.normalize("NFD", k), ids)
     writer.add_string("piper.phoneme_id_map", json.dumps(phoneme_id_map, ensure_ascii=False))
 
     # Language info
     lang_info = config.get("language", {})
-    if lang_info:
+    if lang_info and not mms:
         writer.add_string("piper.language_code", lang_info.get("code", ""))
         writer.add_string("piper.language_family", lang_info.get("family", ""))
 
@@ -269,14 +292,21 @@ def main():
 
     # The export keeps the last affine step of the duration predictor as (z - m) * exp(-logs), with exp(-logs) as a
     # constant whose name depends on the version of torch. Without it the voice speaks too fast or too slowly.
-    after_m = {node.output[0] for node in model.graph.node if node.op_type == "Sub" and "dp.flows.0.m" in node.input}
-    scales = [i for node in model.graph.node if node.op_type == "Mul" and after_m & set(node.input)
-              for i in node.input if i in tensors]
+    mean_name = "model.dp.flows.0.m" if mms else "dp.flows.0.m"
+    after_m = {node.output[0] for node in model.graph.node if node.op_type == "Sub" and mean_name in node.input}
+    candidates = [i for node in model.graph.node if node.op_type == "Mul" and after_m & set(node.input)
+                  for i in node.input if i not in after_m]
+    # Some torch exports retain the Exp op with the negated log-scale
+    # initializer instead of folding it into a positive multiplier.
+    exps = {node.output[0]: node.input[0] for node in model.graph.node if node.op_type == "Exp"}
+    scales = [i for i in candidates if i in tensors or exps.get(i) in tensors]
     if len(scales) != 1:
         sys.exit(f"dp.flows.0: expected one constant after the mean, found {scales}")
-    logs = -np.log(tensors[scales[0]].astype(np.float32))
+    scale = scales[0]
+    logs = (-tensors[exps[scale]].astype(np.float32) if scale in exps
+            else -np.log(tensors[scale].astype(np.float32)))
     tensors["dp.flows.0.logs"] = logs
-    print(f"Recovered dp.flows.0.logs from {scales[0]}: {logs.flatten()}")
+    print(f"Recovered dp.flows.0.logs from {scale}: {logs.flatten()}")
 
     for name, arr in sorted(tensors.items()):
         # Skip ONNX graph constants (not model weights)
