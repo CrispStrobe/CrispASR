@@ -1,3 +1,10 @@
+### TinyASR file boundary replay (2027-01-02)
+
+- Capture the upstream file API's VAD flags, actual decoder windows, frame
+  maps and final timed units. Replay native tokens through the same file
+  formatter and compare the emitted text and timestamps.
+- Measure native and Rust on matched file inputs after the replay passes.
+
 ### TinyASR native decoder search (2027-01-02)
 
 - The native English predictor and joiner matched all 71 greedy and 4,540

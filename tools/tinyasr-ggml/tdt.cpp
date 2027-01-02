@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
         require(encoder_shape && encoder_shape->ne[0] == width && encoder_shape->ne[1] > 0 &&
                     encoder_shape->ne[1] <= 4096 && encoder_shape->ne[2] == 1 && encoder_shape->ne[3] == 1 &&
                     (search || encoder_shape->ne[1] == rows) &&
-                    (!korean || (encoder_shape->ne[1] == 80 && encoder_shape->type == GGML_TYPE_F32)),
+                    (!korean || encoder_shape->type == GGML_TYPE_F32),
                 "invalid encoder frame shape");
         const auto encoder = reference.get_f32(input_name);
         require(encoder.first && encoder.second == size_t(ggml_nelements(encoder_shape)),

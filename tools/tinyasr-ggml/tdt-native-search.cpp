@@ -224,7 +224,7 @@ bool compare_native_search(ggml_context* storage, ggml_tensor* frames, const cor
         expected_steps.push_back(expected);
     };
     const auto expected = tdt_search(frame_count, ids, beam, score_reference, observe_reference);
-    require(read<char>(input) == 'W' && read<size_t>(input) == expected.size() && !expected.empty(),
+    require(read<char>(input) == 'W' && read<size_t>(input) == expected.size(),
             "missing or different Rust final token count");
     for (const auto& tok : expected)
         require(read<char>(input) == 'W' && read<int32_t>(input) == tok.id && read<size_t>(input) == tok.frame &&

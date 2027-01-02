@@ -86,7 +86,7 @@ def pinned(affinity):
         os.sched_setaffinity(0, previous)
 
 
-def run(command, affinity, env=None):
+def run(command, affinity, env=None, allowed_exit_codes=(0,)):
     """Measure peak RSS of this child only. A timeout invalidates the run."""
     before = load()
     start = time.monotonic()
@@ -106,7 +106,7 @@ def run(command, affinity, env=None):
         stderr.seek(0)
         output = stdout.read().decode()
         diagnostics = stderr.read().decode(errors="replace")
-    if process.returncode != 0:
+    if process.returncode not in allowed_exit_codes:
         raise RuntimeError(f"probe exited {process.returncode}\n{output[-1200:]}\n{diagnostics[-1600:]}")
     return output, dict(
         exit_code=process.returncode,
