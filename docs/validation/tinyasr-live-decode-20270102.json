@@ -1,0 +1,420 @@
+{
+  "scope": "English live recognition, one 11-second fixture, one Session and one HTTP stream. The original v14 live mismatch remains open.",
+  "limitations": [
+    "v14 retained differing final strings but no raw per-call capture for the failing pair. Its missing word cannot be localized from this replay.",
+    "The diagnostic Rust provider buffers stage data and writes at finish. Recording adds work inside timed decodes and can change adaptive scheduling. Clock policy and model logic are unchanged.",
+    "Only equal full decode PCM inputs count toward cross-surface numerical comparisons. No parity claim for other inputs, clips or timing conditions."
+  ],
+  "earlier_v14": {
+    "terminal": "ERROR",
+    "crispasr_commit": "988f11ce67e33c673b18d8544b554aa839306d16",
+    "script_sha256": "778e1acdaf4b9441207871af63f5b28c04a140df6ab897a88f15a35ddc38f81c",
+    "receipt_sha256": "3990e58707a8e4669335d677bdc71164b0f2dbc90dd227af9c82c22bf0ffad31",
+    "english_log_sha256": "ffcdd26c35f69af84435d6ae309492a0c2825f8d3a6baec785ee6aa246ab53a1",
+    "final_text": {
+      "http": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+      "session": "And so my fellow Americans. Ask not what your country can do for you. What you can do for your country."
+    }
+  },
+  "worker": {
+    "date_utc": "2027-01-02",
+    "terminal": "COMPLETE",
+    "raw_surface_exit": 0,
+    "offline_cpu": true,
+    "script_sha256": "a1931b59fbef50d2e1fc4f9ea46810bd561313681422f447c790f6f7b974642a",
+    "raw_acceptance_sha256": "54d51f0f64a14d7ef80c1d3752ecc2adaafed2028cbbe4e11d4a268872a45a1b",
+    "crispasr_commit": "05c199925a4f01d431c985546af5fed22eb92287",
+    "validation_commit": "9cb7da8581093174d39836bc21eeda7ee1ce51b0",
+    "replay_archive_sha256": "40a0bed0b0c434c8188bac6e9aa5c4615563cd8b4abb0b39bafa36a3ba0b8210",
+    "stock_cli_sha256": "946cc637d11fa80077b9089be4f7aa35f639203e827d1b351b89744212a23266",
+    "stock_shared_sha256": "849b1436f1caa8fe5447152ba54465248d87b38e2ecde7f4e3a75bb1f35a3f26",
+    "proxy_sha256": "dd0403964ae45534cb5ba0e40f7039d6a20626da301d8719e09bf5db5fb969ac",
+    "upstream_commit": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+    "stock_provider_sha256": "2b4547eb8549583bb6c8c413b6dcfdf81153477159e6815ff604d07c90fcd4f2",
+    "instrumented_provider_sha256": "2dfee57a5177ed1c04033f888847a62fc9d9c42fe297fac9f2234af71bb73793",
+    "rust": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "diagnostic_overlay_sha256": "cf405db09b1f8f45666734061fff9d38e38bc975eb8eb83fcc85061d7f797a89",
+    "diagnostic_source_sha256": {
+      "lib.rs": "86c9d730d49e2eb206e9da65702d27c8923710b5f41127b45a14f2c906b34261",
+      "ffi.rs": "46c83e0c2d9d0c3920c8e0804e3c8b16aaa283554eddba361bf363c06296fd09",
+      "model.rs": "815581eb09d4339ae5ae3becf945df69eceadca08df03b157e39b310c617c221",
+      "session.rs": "e74a357693b81a72717a57b01f7ba1192c0ed64fa11ae22edf198bbfd4eac21c",
+      "live_probe.rs": "4b80156c6d92b4549d2b4099eafc6fa9ba29e561b1eca80b59347f058c85835b"
+    }
+  },
+  "input": {
+    "model_revision": "0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239",
+    "pack_sha256": "78ab8bfdf294829dcc804ec9403283bb9ce4e69483ea59812c49ea5934b7ee69",
+    "vad_sha256": "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31",
+    "audio": "samples/jfk.wav",
+    "wav_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+    "f32_sha256_each": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0",
+    "sample_rate_hz": 16000,
+    "samples": 176000,
+    "pushes_each": 110,
+    "samples_per_push": 1600,
+    "finish_calls_each": 1,
+    "language": "en",
+    "context_calls": 0,
+    "threads": 2,
+    "beam": 4,
+    "low_cpu": 0,
+    "clock": "upstream default"
+  },
+  "surface": {
+    "same_final_text": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+    "provider_commits_reconstruct_both_surface_finals": true,
+    "provider_events": {
+      "session": {
+        "commit": 2,
+        "partial": 22,
+        "eou": 6
+      },
+      "http": {
+        "commit": 2,
+        "partial": 19,
+        "eou": 6
+      }
+    },
+    "first_different_event_push_one_based": 18,
+    "session_feeds_with_output": 17,
+    "http_updates": 17,
+    "recorded_cli_words_matching_v14_direct": 22,
+    "srt_vtt_cues_each": 2
+  },
+  "speech_boundaries": {
+    "vad_chunks_each": 343,
+    "equal_vad_records": 343,
+    "max_abs_vad_probability_delta": 0.0,
+    "frame_voiced_decisions_equal": 275,
+    "eou_checks_each": 6,
+    "equal_eou_records": 6,
+    "max_abs_eou_probability_delta": 0.0,
+    "eou_each": [
+      {
+        "at_ms": 2440,
+        "from_ms": 0,
+        "p": 0.8855928182601929
+      },
+      {
+        "at_ms": 4600,
+        "from_ms": 2680,
+        "p": 0.16028845310211182
+      },
+      {
+        "at_ms": 4840,
+        "from_ms": 2680,
+        "p": 0.25840073823928833
+      },
+      {
+        "at_ms": 7840,
+        "from_ms": 2680,
+        "p": 0.04115757346153259
+      },
+      {
+        "at_ms": 8080,
+        "from_ms": 2680,
+        "p": 0.05567818507552147
+      },
+      {
+        "at_ms": 10760,
+        "from_ms": 2680,
+        "p": 0.7423616647720337
+      }
+    ],
+    "identical_freezes_each": [
+      {
+        "pos_ms": 2680,
+        "cut_ms": 2640,
+        "left_context_ms": 0,
+        "word_count": 5
+      },
+      {
+        "pos_ms": 11000,
+        "cut_ms": 10960,
+        "left_context_ms": 0,
+        "word_count": 17
+      }
+    ]
+  },
+  "full_context": {
+    "session": {
+      "calls": 23,
+      "ends_ms": [
+        520,
+        840,
+        1160,
+        1480,
+        1840,
+        2200,
+        2600,
+        2680,
+        3160,
+        3520,
+        3840,
+        4200,
+        4560,
+        5000,
+        5600,
+        6160,
+        6720,
+        7360,
+        8040,
+        8840,
+        9760,
+        10800,
+        11000
+      ],
+      "selected_logits_rows": 1425,
+      "stream_skipped": false,
+      "late_decode_includes_ask_ms": [
+        8840,
+        9760,
+        10800,
+        11000
+      ]
+    },
+    "http": {
+      "calls": 22,
+      "ends_ms": [
+        520,
+        840,
+        1160,
+        1480,
+        1800,
+        2160,
+        2560,
+        2680,
+        3120,
+        3520,
+        3920,
+        4240,
+        4600,
+        5040,
+        5600,
+        6160,
+        6760,
+        7360,
+        8040,
+        8920,
+        9880,
+        11000
+      ],
+      "selected_logits_rows": 1161,
+      "stream_skipped": false,
+      "late_decode_includes_ask_ms": [
+        8920,
+        9880,
+        11000
+      ]
+    },
+    "schedule": "In the captured default-clock arm, streaming stays enabled. The next live refresh checks elapsed audio against a 320 ms refresh interval and twice the measured decode time. Pauses and final passes have separate gates.",
+    "first_different_invocation_one_based": 5,
+    "timing_boundaries": [
+      {
+        "shared_decode_end_ms": 1480,
+        "session": {
+          "measured_decode_ms": 160.249578,
+          "gap_ms": 320.499156,
+          "next_decode_at_ms": 1840
+        },
+        "http": {
+          "measured_decode_ms": 155.455567,
+          "gap_ms": 310.911134,
+          "next_decode_at_ms": 1800
+        }
+      },
+      {
+        "shared_decode_end_ms": 8040,
+        "session": {
+          "measured_decode_ms": 378.562417,
+          "gap_ms": 757.124834,
+          "next_decode_at_ms": 8840
+        },
+        "http": {
+          "measured_decode_ms": 429.813981,
+          "gap_ms": 859.627962,
+          "next_decode_at_ms": 8920
+        }
+      }
+    ],
+    "match_rule": "One-to-one SHA-256 equality of the compressed, tail-padded F32 input. Each digest occurs once per surface. Source frame maps, span, final-pass flag and left context are also equal in all matched pairs.",
+    "matched_pairs": 11,
+    "matched_ends_ms": [
+      520,
+      840,
+      1160,
+      1480,
+      2680,
+      3520,
+      5600,
+      6160,
+      7360,
+      8040,
+      11000
+    ],
+    "session_only_ends_ms": [
+      1840,
+      2200,
+      2600,
+      3160,
+      3840,
+      4200,
+      4560,
+      5000,
+      6720,
+      8840,
+      9760,
+      10800
+    ],
+    "http_only_ends_ms": [
+      1800,
+      2160,
+      2560,
+      3120,
+      3920,
+      4240,
+      4600,
+      5040,
+      6760,
+      8920,
+      9880
+    ],
+    "identical_encoder_output_pairs": 11,
+    "identical_token_ids_frames_log_probability_bits_pairs": 11,
+    "identical_decoded_filtered_retained_word_pairs": 11
+  },
+  "tdt": {
+    "selection": "All surviving hypotheses for mapped source frames 180 to 249 inclusive at 40 ms per frame (7.2 to 10 seconds, end exclusive). The provider clamps padded frames to the last original frame in its map.",
+    "row_key": "Compressed F32 input SHA-256, local decoder frame, symbol round and surviving hypothesis index. Prefix IDs and score bits checked after matching.",
+    "unique_session_rows": 1425,
+    "unique_http_rows": 1161,
+    "common_rows": 538,
+    "only_session_rows": 887,
+    "only_http_rows": 623,
+    "common_rows_identical": 538,
+    "rows_by_matched_decode_end_ms": {
+      "7360": 97,
+      "8040": 161,
+      "11000": 280
+    },
+    "token_logits_per_row": 1056,
+    "duration_logits_per_row": 5,
+    "token_logit_values_compared": 568128,
+    "duration_logit_values_compared": 2690,
+    "identical_ranked_token_duration_choices": true,
+    "fingerprints": "SHA-256 of concatenated binary SHA-256 digests of raw little-endian F32 row slices, matched decode order then execution order.",
+    "common_token_logits_sha256": "9668b4b469edb88db7164699a5ee1f55a770b6305e5ebb7cddc017faf8a1a3ac",
+    "common_duration_logits_sha256": "0f757d9fcdbb037a7e2e100311f4089edeea0fffa6aeca8cd74bf2af1baaf9d1"
+  },
+  "last_decode": {
+    "at_ms": 11000,
+    "input_sha256": "efd623e0ff07c30c97ad6a23c097559ed550391b747e1c47f8709ff00110eb22",
+    "encoder_sha256": "290ff220992d2c72da30e28018c7650d82c6afc2adde463cb651e6a0f9395de8",
+    "encoder_frames": 227,
+    "encoder_width": 512,
+    "row_selection": "Single surviving row at the returned token frame with the exact preceding ID prefix. Indices and frames are zero-based.",
+    "token_ids": [
+      784,
+      1013,
+      160,
+      174,
+      208,
+      907,
+      392,
+      162,
+      136,
+      121,
+      76,
+      5,
+      784,
+      1013,
+      174,
+      76,
+      162,
+      136,
+      121,
+      208,
+      907,
+      392,
+      5,
+      12
+    ],
+    "ask_what_each": [
+      {
+        "piece": "▁As",
+        "global_id": 784,
+        "decoder_frame": 151,
+        "source_frame": 217,
+        "round": 0,
+        "hypothesis_index": 0,
+        "log_probability": -0.0021305084228515625,
+        "top_logit": 23.728870391845703,
+        "runner_up_id": 845,
+        "runner_up_logit": 17.01875877380371,
+        "duration_logits": [
+          -14.49040699005127,
+          -3.0998611450195312,
+          2.7517924308776855,
+          4.819930076599121,
+          7.115043640136719
+        ],
+        "token_logits_sha256": "e964fd3af9edc16a5c8767f34174c0ff750aa1dcbebad5fded88bcc29d9b8de9",
+        "duration_logits_sha256": "84bf516ff21175697ef3cbfc6ed382da10c16c3b35c511156c17e2e750d58699"
+      },
+      {
+        "piece": "k",
+        "global_id": 1013,
+        "decoder_frame": 155,
+        "source_frame": 221,
+        "round": 0,
+        "hypothesis_index": 0,
+        "log_probability": -0.10334968566894531,
+        "top_logit": 18.698322296142578,
+        "runner_up_id": 0,
+        "runner_up_logit": 16.479684829711914,
+        "duration_logits": [
+          -13.117141723632812,
+          -6.383544921875,
+          2.196396827697754,
+          7.442846298217773,
+          10.796749114990234
+        ],
+        "token_logits_sha256": "6c47b13309be07e44fd8bfddf7e44650f3601dc545de45e1fcc538a2d598420d",
+        "duration_logits_sha256": "764a5ad5b9bd90d9ab8f3a677b5ed37bdb013ca83bfb13f2323925e04b527a77"
+      },
+      {
+        "piece": "▁what",
+        "global_id": 174,
+        "decoder_frame": 163,
+        "source_frame": 229,
+        "round": 0,
+        "hypothesis_index": 0,
+        "log_probability": -3.4332275390625e-05,
+        "top_logit": 24.145782470703125,
+        "runner_up_id": 413,
+        "runner_up_logit": 13.219121932983398,
+        "duration_logits": [
+          -13.255167007446289,
+          -9.331819534301758,
+          0.20267686247825623,
+          6.086148262023926,
+          13.323274612426758
+        ],
+        "token_logits_sha256": "d2aa5e3b507072c83704fa32afde551288b4878123139e9be9f3511edde70e93",
+        "duration_logits_sha256": "2d711381c3a872702982a671f252f3685d7f1c88d78675e35fa054dbb002e908"
+      }
+    ]
+  },
+  "trace_sha256": {
+    "http-50-1.f32": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0",
+    "http-50-1.json": "ea12d679b75fc61522ec44eaa57f4ba2632524f3fa43455ba79ccac08f1afa08",
+    "session-46-1.f32": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0",
+    "session-46-1.json": "8c34a86a7999c9eee6d0cbc1349f3606d6546e6e4474e2675e21ce00a1befb95",
+    "stages-http.f32": "7177904262af3eb49a2f99bfe8f7fa227434fa4742282146b07745ad1fefb3e2",
+    "stages-http.jsonl": "4ac831f1dc5f2facc5d65222d4a2f752c4486dfe42272feb481bae22591fe20a",
+    "stages-session.f32": "c9a5fe3ca98bd45bcc5eb6ccfbd18f12be19721d4b65a9bf02ed6ad81ad63494",
+    "stages-session.jsonl": "2abbbccea75e53c411beb17d87f78cbfcb9625e060ee55480a42bd99d4a58db1",
+    "surfaces.json": "76efcfa87b68c5b521162d45933c80c9680608f3dac90c53e14086d8043ad9a5"
+  }
+}

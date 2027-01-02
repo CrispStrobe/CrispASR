@@ -19,6 +19,9 @@
 - The version 14 final-text failure and release gate remain open. Retain
   the reusable binaries and capture the first divergent provider or surface
   output on a failing pair before changing runtime behavior.
+- A second hosted trace found identical VAD, EOU, encoder outputs and raw
+  TDT logits on matched inputs. Decoder invocation times differed and both
+  final paths retained “Ask.” [Decoder receipt](docs/validation/tinyasr-live-decode-20270102.json).
 
 ### TinyASR subtitle export checks (#837, 2027-01-01)
 
@@ -97,10 +100,13 @@
 
 ### TinyASR decoder quantization sensitivity (2027-01-02)
 
-- Compare the English decoder's large matrices at F32, F16, Q8_0 and Q4_K
-  using the same teacher-forced contexts, frozen encoder rows, and F32 Rust
-  reference. Retain the intermediate differences and both output rankings.
-  Keep this diagnostic separate from recognition accuracy and defaults.
+- F32, F16 and Q8_0 passed all 55 stage comparisons and matched all 18 token
+  and duration winners. Q4_K changed two duration winners. Changing the
+  duration head alone reproduced both changes. The Q4_K encoder projection
+  and token head also missed the cosine floor when isolated.
+  [Precision receipt](tools/tinyasr-ggml/cpu-decoder-quants-20270102.json).
+- Connect the decoder matrices to native search before comparing word error,
+  throughput and peak memory on complete recordings.
 
 ### TinyASR English teacher-forced decoder traces (2027-01-01)
 
