@@ -106,6 +106,18 @@ def check_cli(cli, model, wave_path, lang, expected, expected_words):
         return subtitle_cues
 
 
+def reserve_trace(directory):
+    """Claim a trace directory before either live session starts."""
+    for surface in ('session', 'http'):
+        for extension in ('json', 'f32'):
+            if any(directory.glob(f'{surface}-*.{extension}')):
+                raise FileExistsError('Existing TinyASR provider data, use a fresh trace directory')
+    target = directory / 'surfaces.json'
+    with target.open('x', encoding='utf-8') as stream:
+        json.dump({'status': 'incomplete'}, stream)
+    return target
+
+
 def check_http_stream(response, live, partials, evidence, trace=None):
     check(response.headers.get_content_type() == 'text/event-stream', 'HTTP did not stream')
     done = 0
@@ -141,14 +153,14 @@ def main():
     lang = sys.argv[5]
     expected = sys.argv[6]
     evidence = wave_path.parent / 'tinyasr-live-mismatch.json'
-    evidence.unlink(missing_ok=True)
     trace_dir = os.environ.get('CRISPASR_TINYASR_TRACE_DIR')
     trace = None
     server_env = None
     if trace_dir:
-        trace = Path(trace_dir) / 'surfaces.json'
+        trace = reserve_trace(Path(trace_dir))
         os.environ['CRISPASR_TINYASR_TRACE_SURFACE'] = 'session'
         server_env = dict(os.environ, CRISPASR_TINYASR_TRACE_SURFACE='http')
+    evidence.unlink(missing_ok=True)
     with wave.open(str(wave_path)) as stream:
         pcm = np.frombuffer(stream.readframes(stream.getnframes()), dtype='<i2').astype(np.float32)/32768
     with Session(str(model), lib_path=str(lib), n_threads=2, use_gpu=False) as session:
