@@ -1,0 +1,169 @@
+{
+  "issue": 837,
+  "date": "2027-01-02",
+  "scope": "Model-free event replay through archived stock Python Session and CLI loopback HTTP. A test C API v10 library returned provider event JSON from captured calls. No recognition, inference or runtime clock replay.",
+  "v14": {
+    "log_sha256": "ffcdd26c35f69af84435d6ae309492a0c2825f8d3a6baec785ee6aa246ab53a1",
+    "http": "And so my fellow Americans. Ask not what your country can do for you. Ask what you can do for your country.",
+    "session": "And so my fellow Americans. Ask not what your country can do for you. What you can do for your country."
+  },
+  "archive_sha256": "40a0bed0b0c434c8188bac6e9aa5c4615563cd8b4abb0b39bafa36a3ba0b8210",
+  "source": "05c199925a4f01d431c985546af5fed22eb92287",
+  "api_header_sha256": "56637eb7785bbe79e38f97dc445ff47773f4f24ae1aa18bf379d1aec177962d5",
+  "pcm_sha256": "ebd52851100536db02d12c49fddd010372dcdc70243562e057553d476b706ae0",
+  "wav_sha256": "59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e",
+  "upstream": "c2e03f26442ab2e4b9e14c3919a85eede2f86d84",
+  "v14_source": "988f11ce67e33c673b18d8544b554aa839306d16",
+  "archived_binaries_sha256": {
+    "build/bin/crispasr": "946cc637d11fa80077b9089be4f7aa35f639203e827d1b351b89744212a23266",
+    "build/ggml/src/libggml-base.so.1.0.0": "107f7b7dd95eb0bf86c596c124c04faf0788eebb0a7f12fb4fa394dbbd46d2ae",
+    "build/ggml/src/libggml-cpu.so.1.0.0": "a0cd613ba8d9e51b61344420b33c63ae7c40222866c0bb252feec286607dac9c",
+    "build/ggml/src/libggml.so.1.0.0": "8655cdd415d65879b001fe94d2bc98c62c7f455580391bc0ec56d7a12650c9b2",
+    "build/src/libcrispasr.so.0.8.61": "849b1436f1caa8fe5447152ba54465248d87b38e2ecde7f4e3a75bb1f35a3f26"
+  },
+  "driver_sha256": {
+    "drive.py": "bc907f8c868774fe0898d7bfa49c03147f7f9279469165bccb95b2fe98ee4286",
+    "fixture.c": "20e7e903740637e41065f638b362da8a06794cc002fa02c9a085ebc9714e6094",
+    "analyze.py": "7f6014c88c43dcabdfb2ddc70a4a6be1fbb645155a86a8b8568d3927d4b819b0",
+    "prepare.py": "00f52d9f05fd18b44fef7708c6b8de39036c12766b1fdd2418f79798656d8825",
+    "launch.sh": "5846489bceecf79ca3cbf7c0ba46d9720792d4298d4a17dc455fac3b99bdb014",
+    "work/fixture.so": "7186c29ddb2012b171a50fb6c2d897d061ff4a2e6cc94a33cccdb7192ce7a8db"
+  },
+  "controls": {
+    "beam": 4,
+    "threads_requested": 2,
+    "cpu_affinity": 1,
+    "context": null,
+    "language": "en",
+    "pushes": 110,
+    "f32_samples_per_push": 1600,
+    "finish_calls_per_stream": 1,
+    "streams": 12,
+    "pcm_byte_checks": 1320,
+    "replay_process_peak_kib": 74880
+  },
+  "checks": [
+    "Each mock push checked exact PCM bytes before returning captured JSON. Every stream consumed all 111 calls. No file recognition paths were allowed.",
+    "Compared every Session text snapshot, publication counter and feed change to independent provider event reconstruction. Compared every HTTP text delta, replace flag and final completion. The synthetic cancellation has one deliberate terminal mismatch.",
+    "The retained Session feed totals and complete HTTP event sequences matched their original recordings. JSON SHA-256 values for update and state arrays use compact UTF-8 preserving key order."
+  ],
+  "result": "All four archived event streams produced the longer v14 HTTP text on both paths. Session exposed the last update of each feed. Two feeds of the 867 Session trace each published two updates, consistent with the final counter and HTTP sequence.",
+  "controls_result": [
+    "synthetic-what moves the last 866 HTTP commit to finish, removes Ask, capitalizes What and omits the last empty partial. Both paths emitted the shorter v14 Session text.",
+    "synthetic-clear retains the first 24 pushes of 866 HTTP, emits no events for the next 86 pushes and an empty partial on finish with no commits. HTTP explicitly cleared to empty. Session retained its last partial \"And so my fellow Americans.\" because the shared publisher suppresses empty strings. This separate synthetic case does not explain the two nonempty v14 finals."
+  ],
+  "limitation": "v14 lacks matched raw events. Neither actual failing provider output, clock causality nor recognition parity is established. The test excluded the real provider and archived traces were instrumented.",
+  "cases": {
+    "866-session": {
+      "event_lines_sha256": "7d7514ef723b4318576fcba42226eeed9b5e51b1f4c719cec9a023b574f5a196",
+      "source_json_sha256": "37adc8fa1bd28b121276d144de18b16045099d63ae9a01de6e38fc17c0af27a9",
+      "original": true,
+      "commit_calls_1based": [
+        27,
+        110,
+        110
+      ],
+      "http_changes": 19,
+      "http_replacements": 10,
+      "http_done": 1,
+      "session_changed_feeds": 19,
+      "session_final_counter": 19,
+      "both_final_texts_match": true,
+      "multi_update_calls": [],
+      "http_updates_sha256": "bd739da9ca56f42403080fdebc47b9b0cb63014be0a3a5458014b53eca1513f3",
+      "session_states_sha256": "792e140a9974d00e10a7e82582c8c93cf01a99a9006dc8a968c7ed4b68672861"
+    },
+    "866-http": {
+      "event_lines_sha256": "3f5a8e5ed9646283f61f870270453f2c299d7a1f791e97be9a4f4b14fbbad5f0",
+      "source_json_sha256": "04bc5a7356be0e01ab100d2ccacedd65c3d79a42ef0e528ec882e69852254dab",
+      "original": true,
+      "commit_calls_1based": [
+        27,
+        105,
+        110
+      ],
+      "http_changes": 19,
+      "http_replacements": 11,
+      "http_done": 1,
+      "session_changed_feeds": 19,
+      "session_final_counter": 19,
+      "both_final_texts_match": true,
+      "multi_update_calls": [],
+      "http_updates_sha256": "ce245ae6a7e0c68962a9332e5054ae5d9d7cb4ac6c0eeecb9d71a37543a8d145",
+      "session_states_sha256": "dc42c95c98a44579d85ac32474b3dcbe921ccb1812c7ea34d1ea564999639e1d"
+    },
+    "synthetic-what": {
+      "event_lines_sha256": "1ab6f9421e5fa72067c7b32b89f840092e805931e86473844ad241095ab2218a",
+      "source_json_sha256": "04bc5a7356be0e01ab100d2ccacedd65c3d79a42ef0e528ec882e69852254dab",
+      "original": false,
+      "commit_calls_1based": [
+        27,
+        105,
+        111
+      ],
+      "http_changes": 20,
+      "http_replacements": 12,
+      "http_done": 1,
+      "session_changed_feeds": 19,
+      "session_final_counter": 20,
+      "both_final_texts_match": true,
+      "multi_update_calls": [],
+      "http_updates_sha256": "3842f424515788c1b66677aa0ddeab847c16939aaea81ec2157a8b7623fc735f",
+      "session_states_sha256": "0e3a32e38927a955875419d2d2e74351a87c5c9130df8ba38330f37726ed3812"
+    },
+    "synthetic-clear": {
+      "event_lines_sha256": "cb126c4f75298c9d2cf38c3d8dfbf8ed884a683575ec41abd15b7a82635e2cad",
+      "source_json_sha256": "04bc5a7356be0e01ab100d2ccacedd65c3d79a42ef0e528ec882e69852254dab",
+      "original": false,
+      "commit_calls_1based": [],
+      "http_changes": 6,
+      "http_replacements": 4,
+      "http_done": 1,
+      "session_changed_feeds": 5,
+      "session_final_counter": 5,
+      "both_final_texts_match": false,
+      "multi_update_calls": [],
+      "http_updates_sha256": "f7187d7e257e63eff32f5dff430111b1ec42be526ccf630aced9fa0f4af4dc11",
+      "session_states_sha256": "37c06025328bd3bc2beed1db6a1926fcbc6734ac85687356856a3783a0f63f62"
+    },
+    "867-session": {
+      "event_lines_sha256": "c50c78f5fbc0cd423af9ba7a95a0d6303abfe379d1e2c5751abf752ebd6086eb",
+      "source_json_sha256": "8c34a86a7999c9eee6d0cbc1349f3606d6546e6e4474e2675e21ce00a1befb95",
+      "original": true,
+      "commit_calls_1based": [
+        27,
+        110
+      ],
+      "http_changes": 19,
+      "http_replacements": 11,
+      "http_done": 1,
+      "session_changed_feeds": 17,
+      "session_final_counter": 19,
+      "both_final_texts_match": true,
+      "multi_update_calls": [
+        46,
+        108
+      ],
+      "http_updates_sha256": "60a10e114a20d2abc7ff2d067af088449f582ccdaab0cba13c46ea8109c82e6c",
+      "session_states_sha256": "ed425e317f6acb3a6b0ad55c9e4285bcba096b7a0ea0befe3756d9b02b74a8b3"
+    },
+    "867-http": {
+      "event_lines_sha256": "e384c0ba46b7b65457241ef432d97270417f19d28c2a9841a465ac82595ab248",
+      "source_json_sha256": "ea12d679b75fc61522ec44eaa57f4ba2632524f3fa43455ba79ccac08f1afa08",
+      "original": true,
+      "commit_calls_1based": [
+        27,
+        110
+      ],
+      "http_changes": 17,
+      "http_replacements": 9,
+      "http_done": 1,
+      "session_changed_feeds": 17,
+      "session_final_counter": 17,
+      "both_final_texts_match": true,
+      "multi_update_calls": [],
+      "http_updates_sha256": "1e6b56f484f49822e638698abaaf08e9426082d0b228fac7a3ba2bf00f156118",
+      "session_states_sha256": "012fa6f3022c82b72f15d047b83c846e7385893fc25b9444a18869e445be185c"
+    }
+  }
+}

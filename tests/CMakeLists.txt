@@ -7368,6 +7368,11 @@ if(UNIX AND Python3_EXECUTABLE)
         WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     set_tests_properties(test-session-utf8 PROPERTIES LABELS "unit;session" TIMEOUT 60)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_test(NAME test-tinyasr-live
+            COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
+                ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_tinyasr_live.py
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+        set_tests_properties(test-tinyasr-live PROPERTIES LABELS "unit;session;tinyasr" TIMEOUT 60)
         add_test(NAME test-issue829-legacy-json-utf8
             COMMAND ${CMAKE_COMMAND} -E env "CXX=${CMAKE_CXX_COMPILER}"
                 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_issue829_legacy_json_utf8.py

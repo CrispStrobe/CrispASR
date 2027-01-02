@@ -12759,8 +12759,8 @@ CA_EXPORT int crispasr_session_stream_kind(crispasr_session* s) {
     return session_is_offline_asr(s) ? 4 : 0;
 }
 
-static int crispasr_stream_publish(crispasr_stream* w, const std::string& text) {
-    if (text == w->out_text || text.empty())
+static int crispasr_stream_publish(crispasr_stream* w, const std::string& text, bool allow_empty = false) {
+    if (text == w->out_text || (text.empty() && !allow_empty))
         return 0;
     w->out_text = text;
     w->out_t1_s = w->stream_time_s;
@@ -12789,7 +12789,10 @@ CA_EXPORT crispasr_stream* crispasr_session_stream_open(crispasr_session* s, int
         stream->append = [w = stream.get(), native](const float* pcm, int n, bool flush) {
             std::string error;
             int changed = 0;
-            const auto update = [&](const std::string& text, bool) { changed |= crispasr_stream_publish(w, text); };
+            // TinyASR can retract all provisional words, including on the final flush.
+            const auto update = [&](const std::string& text, bool) {
+                changed |= crispasr_stream_publish(w, text, /*allow_empty=*/true);
+            };
             if (!native->append(pcm, n, flush, update, error)) {
                 fprintf(stderr, "crispasr[tinyasr]: %s\n", error.c_str());
                 return -2;
