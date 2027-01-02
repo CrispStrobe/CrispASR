@@ -44,9 +44,9 @@ static const BackendCaps k_backend_caps[] = {
     {"cohere", 28493u,
      "timestamps-native,word-timestamps,token-confidence,diarize,temperature,beam-search,flash-attn,punctuation-toggle,"
      "auto-download,parallel-processors"},
-    {"cohere_v2", 1327645u,
-     "timestamps-native,word-timestamps,token-confidence,language-detect,beam-search,punctuation-native,parallel-"
-     "processors"},
+    {"cohere_v2", 1335837u,
+     "timestamps-native,word-timestamps,token-confidence,language-detect,beam-search,punctuation-native,auto-download,"
+     "parallel-processors"},
     {"confucius4-tts", 205056u, "temperature,auto-download,tts,voice-cloning"},
     {"cosyvoice3-tts", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
     {"cosyvoice3-tts-rl", 210176u, "temperature,flash-attn,src-tgt-language,auto-download,tts,voice-cloning"},
@@ -233,8 +233,8 @@ static const BackendCaps k_backend_caps[] = {
     {"xasr", 270336u, "punctuation-native,auto-download"},
     {"zonos", 75008u, "temperature,flash-attn,auto-download,tts"},
     {"zonos-tts", 75008u, "temperature,flash-attn,auto-download,tts"},
-    {"zonos3", 65792u, "temperature,tts"},
-    {"zonos3-mini", 65792u, "temperature,tts"},
+    {"zonos3", 73984u, "temperature,auto-download,tts"},
+    {"zonos3-mini", 73984u, "temperature,auto-download,tts"},
 };
 
 static const int k_backend_caps_count = (int)(sizeof(k_backend_caps) / sizeof(k_backend_caps[0]));

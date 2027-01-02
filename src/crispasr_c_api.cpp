@@ -3526,7 +3526,7 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     }
 #endif
 #ifdef CA_HAVE_ZONOS3
-    if (s->backend == "zonos3" || s->backend == "zonos3-mini") {
+    if (core_backend::is_zonos3_backend(s->backend)) {
         zonos3_tts_context_params p = zonos3_tts_context_default_params();
         p.n_threads = s->n_threads;
         p.verbosity = g_open_verbosity_tls;
@@ -4188,7 +4188,7 @@ CA_EXPORT crispasr_session* crispasr_session_open_explicit(const char* model_pat
     }
 #endif
 #ifdef CA_HAVE_CSM
-    if (s->backend == "csm" || s->backend == "csm-tts" || s->backend == "sesame" || s->backend == "sesame-csm") {
+    if (core_backend::is_csm_backend(s->backend)) {
         s->backend = "csm";
         csm_tts_context_params p = csm_tts_context_default_params();
         p.n_threads = s->n_threads;

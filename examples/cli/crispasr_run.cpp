@@ -21,6 +21,7 @@
 #include "core/parakeet_gguf.h"
 #include "crispasr_backend.h"
 #include "crispasr_cache.h"
+#include "core/backend_aliases.h"
 #include "crispasr_gap_fill.h"
 #include "crispasr_split_pipeline.h"
 #include "tada_encoder.h"
@@ -4456,7 +4457,9 @@ int crispasr_run_backend(const whisper_params& params_in) {
             // triggering the resolve → download-prompt path:
             //   1. next to the model file (sibling directory)
             //   2. in the cache dir / well-known search dirs
-            bool companion_found = false;
+            const bool zonos3 = core_backend::is_zonos3_backend(backend_name);
+            const char* zonos3_codec = zonos3 ? std::getenv("CRISPASR_ZONOS3_CODEC") : nullptr;
+            bool companion_found = zonos3_codec && *zonos3_codec;
             // Converted Moonshine GGUFs carry a model-specific sidecar to
             // avoid sharing incompatible language vocabularies.
             if (backend_name == "moonshine" || backend_name == "moonshine-streaming") {
@@ -4466,28 +4469,36 @@ int crispasr_run_backend(const whisper_params& params_in) {
                     companion_found = true;
                 }
             }
-            {
+            if (!companion_found) {
                 const auto sep = params.model.find_last_of("/\\");
-                if (sep != std::string::npos) {
-                    const std::string sibling = params.model.substr(0, sep + 1) + entry.companion_filename;
+                if (zonos3 || sep != std::string::npos) {
+                    const std::string dir = sep == std::string::npos ? "" : params.model.substr(0, sep + 1);
+                    const std::string sibling = dir + entry.companion_filename;
                     FILE* f = fopen(sibling.c_str(), "rb");
                     if (f) {
                         fclose(f);
                         companion_found = true;
                     }
+                    if (zonos3 && !companion_found)
+                        companion_found = crispasr_cache::file_present(dir + "zac.gguf");
                 }
             }
             if (!companion_found) {
                 const std::string cached =
                     crispasr_cache::probe_cached_file(entry.companion_filename, params.cache_dir);
-                if (!cached.empty())
+                if (!cached.empty()) {
                     companion_found = true;
+                    if (zonos3)
+                        params.tts_codec_model = cached;
+                }
             }
 
             if (!companion_found) {
                 const std::string resolved_companion = crispasr_resolve_model_cli(
                     entry.companion_filename, backend_name, params.no_prints, params.cache_dir, params.auto_download,
                     params.tts_codec_quant.empty() ? params.model_quant : params.tts_codec_quant);
+                if (zonos3 && crispasr_cache::file_present(resolved_companion))
+                    params.tts_codec_model = resolved_companion;
                 if (params.verbose) {
                     fprintf(stderr, "crispasr[verbose]: resolved companion = '%s'\n", resolved_companion.c_str());
                 }

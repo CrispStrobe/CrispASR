@@ -1167,6 +1167,14 @@ Caveats, because these numbers are easy to over-read:
 from Zyphra's own GGUFs, with no conversion step. The runtime in `src/zonos3/` is vendored from Zyphra's MIT
 ggml server (`servers/ggml`), and the upstream binary is the diff oracle (`tools/zonos3_diff.py`).
 
+```sh
+crispasr --backend zonos3 -m auto --auto-download --tts "Hello there." --tts-output out.wav
+```
+
+The registry downloads the official backbone and its `zac-keep2.gguf` decoder
+into the same directory. To use a named voice, get its speaker embedding and
+provide it as shown below.
+
 ```bash
 H=path/to/ZONOS3-Mini          # hf download Zyphra/ZONOS3-Mini --include "gguf/backbone-ptq.gguf" "gguf/zac-keep2.gguf" "gguf/voices/*"
 crispasr --backend zonos3 -m $H/gguf/backbone-ptq.gguf --codec-model $H/gguf/zac-keep2.gguf \

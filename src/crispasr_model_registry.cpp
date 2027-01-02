@@ -49,6 +49,9 @@ struct ExtraList {
     const ExtraCompanion* items; // NULL-terminated
 };
 
+// Only profiles with exact published files and a recorded parity entry.
+constexpr const char* k_cohere_v2_quants = ",f16,q8_0,q6_k,q5_k,q5_0,q4_k,";
+
 // Keep entries aligned with what the CLI-only registry used to ship.
 // Adding a new backend: one row here + a PUBLIC-link in src/CMakeLists.txt.
 // clang-format off
@@ -526,6 +529,46 @@ constexpr Entry k_registry[] = {
     {"cohere", "cohere-transcribe-arabic-q8_0.gguf",
      "https://huggingface.co/cstr/cohere-transcribe-arabic-07-2026-GGUF/resolve/main/cohere-transcribe-arabic-q8_0.gguf",
      "~2.4 GB", nullptr, nullptr},
+    // Transcribe 2 and Nano use their own runtime and default to Q8_0.
+    {"cohere_v2", "cohere-transcribe-2-q8_0.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-q8_0.gguf", "~2.31 GB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere_v2", "cohere-transcribe-2-q6_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-q6_k.gguf", "~1.80 GB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere_v2", "cohere-transcribe-2-q5_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-q5_k.gguf", "~1.52 GB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere_v2", "cohere-transcribe-2-q5_0.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-q5_0.gguf", "~1.52 GB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere_v2", "cohere-transcribe-2-q4_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-q4_k.gguf", "~1.25 GB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere_v2", "cohere-transcribe-2-f16.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-f16.gguf", "~4.30 GB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere-v2-nano", "cohere-transcribe-2-nano-q8_0.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/"
+     "cohere-transcribe-2-nano-q8_0.gguf", "~504 MB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere-v2-nano", "cohere-transcribe-2-nano-q6_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/"
+     "cohere-transcribe-2-nano-q6_k.gguf", "~398 MB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere-v2-nano", "cohere-transcribe-2-nano-q5_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/"
+     "cohere-transcribe-2-nano-q5_k.gguf", "~339 MB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere-v2-nano", "cohere-transcribe-2-nano-q5_0.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/"
+     "cohere-transcribe-2-nano-q5_0.gguf", "~339 MB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere-v2-nano", "cohere-transcribe-2-nano-q4_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/"
+     "cohere-transcribe-2-nano-q4_k.gguf", "~284 MB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere-v2-nano", "cohere-transcribe-2-nano-f16.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/e6ea048e799a67d0d41085ccb48d72f34a6aaecb/"
+     "cohere-transcribe-2-nano-f16.gguf", "~919 MB", nullptr, nullptr, nullptr, "Apache-2.0", k_cohere_v2_quants},
+    {"cohere_v2", "cohere-transcribe-2-q4_k-down-q5_k.gguf",
+     "https://huggingface.co/cstr/cohere-transcribe-2.0-GGUF/resolve/22225efed010d41d55c7b6e188111088fab07be4/"
+     "cohere-transcribe-2-q4_k-down-q5_k.gguf", "~1.31 GB", nullptr, nullptr, nullptr, "Apache-2.0", ""},
     {"wav2vec2", "wav2vec2-xlsr-en-q4_k.gguf",
      "https://huggingface.co/cstr/wav2vec2-large-xlsr-53-english-GGUF/resolve/main/wav2vec2-xlsr-en-q4_k.gguf",
      "~212 MB", nullptr, nullptr},
@@ -2067,6 +2110,12 @@ constexpr Entry k_registry[] = {
      "dac-44khz-f16.gguf",
      "https://huggingface.co/cstr/dac-44khz-GGUF/resolve/main/dac-44khz-f16.gguf",
      "~104 MB"},
+    // Qualified upstream mixed-precision backbone and adjacent decoder.
+    {"zonos3", "zonos3-mini-backbone-ptq.gguf",
+     "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/"
+     "gguf/backbone-ptq.gguf", "~663 MB", "zac-keep2.gguf",
+     "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/2921b8821772b0bd10a04456863d21abf9d2f283/"
+     "gguf/zac-keep2.gguf", "~452 MB", "Apache-2.0", ""},
 };
 
 // Multi-companion extras. When a backend needs >1 auxiliary file the
@@ -2306,6 +2355,14 @@ const Entry* find_by_backend(const std::string& backend) {
         return find_by_backend("gigaam-multilingual-v2");
     if (backend == "tinyasr-en-ru-uk")
         return find_by_backend("tinyasr");
+    if (backend == "cohere-v2" || backend == "cohere-transcribe-2" || backend == "cohere-transcribe-2.0")
+        return find_by_backend("cohere_v2");
+    if (backend == "cohere_v2_nano" || backend == "cohere-transcribe-2-nano" || backend == "cohere-transcribe-2.0-nano")
+        return find_by_backend("cohere-v2-nano");
+    if (backend != "csm" && core_backend::is_csm_backend(backend))
+        return find_by_backend("csm");
+    if (backend != "zonos3" && core_backend::is_zonos3_backend(backend))
+        return find_by_backend("zonos3");
     // Fallback: the CLI passes the raw `--backend` alias (e.g. the short
     // `cosyvoice3` / `voxcpm2`) while the registry keys the canonical
     // `cosyvoice3-tts` / `voxcpm2-tts`. When the exact alias has no entry,
@@ -2691,7 +2748,7 @@ bool crispasr_registry_blocks_default_fallback(const std::string& model_arg) {
     const std::string base = basename_of(model_arg);
     return base.rfind("granite-speech-5.0-2b-", 0) == 0 || base.rfind("nemotron-3.5-asr-streaming-0.6b-", 0) == 0 ||
            base.rfind("moss-transcribe-diarize-ja-nsfw-", 0) == 0 || base == "moss-diarize-ja-nsfw" ||
-           base.rfind("piper-", 0) == 0;
+           base.rfind("piper-", 0) == 0 || base.rfind("cohere-transcribe-2-", 0) == 0;
 }
 
 bool crispasr_registry_lookup(const std::string& backend, CrispasrRegistryEntry& out,

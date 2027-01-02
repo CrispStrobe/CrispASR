@@ -10,15 +10,22 @@
   or runtime result.
 - [Evidence and qualification scope](docs/validation/windows-cuda-cpu-portability-20261229.md).
 
+### Verified model registry gaps (2027-01-02)
+
+- The pinned Hugging Face Cohere Transcribe 2 and Nano artifacts match the
+  SHA-256 values in the parity manifest for all 13 registry profiles. The
+  Q8_0 headers identify `cohere-transcribe-v2` with 48 and 24 encoder layers.
+  Both registry defaults use Q8_0.
+- Zonos3 resolves the qualified upstream backbone with its adjacent codec.
+  CSM aliases select the existing canonical entry. Registry unit tests,
+  C ABI bundle tests and model-free CLI resolution passed.
+
 ### TinyASR GGUF publication and registry (2027-01-02)
 
 - Published two provider bundles and two diagnostic F32 exports at
   `cstr/TinyASR-GGUF` revision `65b690cb`. Both bundles matched the source TZFs
   on 22 English and 15 Korean timed words through the focused Linux CPU CLI
   and Session smoke. [Publication and validation](docs/validation/tinyasr-gguf-20270102.json).
-- The catalog review found published candidates for Cohere Transcribe 2 and
-  Nano and the official Zonos3 Mini backbone and codec. CSM's `csm-tts`
-  alias lacks a default lookup. Those catalog entries remain open.
 
 ### TinyASR English live provider trace (#837, 2027-01-02)
 

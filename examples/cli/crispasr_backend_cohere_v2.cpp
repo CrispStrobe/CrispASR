@@ -36,7 +36,8 @@ public:
 
     uint32_t capabilities() const override {
         return CAP_TIMESTAMPS_NATIVE | CAP_WORD_TIMESTAMPS | CAP_LANGUAGE_DETECT | CAP_TOKEN_CONFIDENCE |
-               CAP_PUNCTUATION_NATIVE | CAP_INTERNAL_CHUNKING | CAP_BEAM_SEARCH | CAP_PARALLEL_PROCESSORS;
+               CAP_PUNCTUATION_NATIVE | CAP_INTERNAL_CHUNKING | CAP_BEAM_SEARCH | CAP_PARALLEL_PROCESSORS |
+               CAP_AUTO_DOWNLOAD;
     }
 
     bool init(const whisper_params& p) override {
