@@ -1,4 +1,4 @@
-"""Capture the pinned TinyASR search over the retained English encoder frames."""
+"""Capture the pinned TinyASR search over frozen English or Korean encoder frames."""
 
 import argparse
 import json
@@ -41,18 +41,32 @@ def insert_trace_hooks(code):
     return code[:beam_start] + beam + greedy + code[greedy_end:]
 
 
+def search_fixture(language):
+    if language == 'en':
+        return json.loads(FIXTURE.read_text(encoding='utf-8'))
+    if language == 'ko':
+        return {
+            'pack_sha256': 'e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b',
+            'v2_packed_encoder_reference_sha256': '0e7594c996bf77b4563f1315b1dc33c01a01221e72a557a18f70216f0afc9ddd',
+            'language': {'code': 'ko'},
+        }
+    raise ValueError('unsupported TinyASR search language')
+
+
 def encoder_frames(path, fixture):
+    language = fixture['language']['code']
+    count = {'en': 273, 'ko': 80}[language]
     if sha256(path) != fixture['v2_packed_encoder_reference_sha256']:
-        raise ValueError('expected the exact packed English v2 encoder reference')
+        raise ValueError(f"expected the exact packed {language} v2 encoder reference")
     archive = GGUFReader(path)
     for name, value in (('tinyasr_revision', REVISION), ('tinyasr_source_sha256', fixture['pack_sha256']),
-                        ('tinyasr_language', 'en')):
+                        ('tinyasr_language', language)):
         field = archive.get_field('crispasr.ref.' + name)
         if field is None or field.contents() != value:
             raise ValueError(f'unexpected encoder metadata: {name}')
     encoded = next(t for t in archive.tensors if t.name == 'encoder_output')
-    if tuple(encoded.shape) != (WIDTH, 273) or encoded.tensor_type != GGMLQuantizationType.F32:
-        raise ValueError('invalid English encoder output shape or type')
+    if tuple(encoded.shape) != (WIDTH, count) or encoded.tensor_type != GGMLQuantizationType.F32:
+        raise ValueError('invalid encoder output shape or type')
     frames = np.asarray(encoded.data, dtype='<f4', order='C')
     if not np.isfinite(frames).all():
         raise ValueError('nonfinite encoder output')
@@ -65,12 +79,13 @@ def main():
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--encoder-reference', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--language', choices=('en', 'ko'), default='en')
     parser.add_argument('--decoder-precision', choices=('packed', 'f32'), default='packed')
     args = parser.parse_args()
     model = args.model.resolve(strict=True)
-    fixture = json.loads(FIXTURE.read_text(encoding='utf-8'))
+    fixture = search_fixture(args.language)
     if sha256(model) != fixture['pack_sha256']:
-        raise ValueError('expected the exact uncompressed English TinyASR pack')
+        raise ValueError(f'expected the exact uncompressed {args.language} TinyASR pack')
     frames = encoder_frames(args.encoder_reference, fixture)
     with tempfile.TemporaryDirectory(prefix='tinyasr-search-', dir=args.output.parent) as tmp:
         work = Path(tmp)
@@ -96,7 +111,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         subprocess.run([str(binary), str(model)], check=True, cwd=work)
         report = {'rust_revision': REVISION, 'encoder_reference_sha256': sha256(args.encoder_reference),
                   'pack_sha256': fixture['pack_sha256'], 'frames': len(frames),
-                  'decoder_precision': args.decoder_precision}
+                  'decoder_precision': args.decoder_precision, 'language': args.language}
         args.output.mkdir()
         for name in ('beam-1.tsv', 'beam-4.tsv'):
             report[name] = sha256(work / name)

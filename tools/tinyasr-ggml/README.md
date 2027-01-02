@@ -446,6 +446,8 @@ reference. [Frozen CPU evidence](../../docs/validation/tinyasr-native-search-202
 The receipt covers a single decoder boundary. Full-file WER, CER,
 real-time factor and peak memory are pending.
 
+### WAV frontend and encoder
+
 The encoder probe can build the frontend and encoder in one ggml graph from
 a matching 16 kHz PCM16 WAV. Export its encoder output to feed the native
 decoder while keeping the Rust search capture fixed.
@@ -463,9 +465,54 @@ build/tinyasr-graph/tinyasr-tdt-diff --search \
 ```
 
 The WAV probe uses the reference language slot and evaluates one utterance
-on its encoder clock. File-mode VAD,
-segmentation, text assembly and timestamp remapping still require their own
-comparison.
+on its encoder clock. File-mode VAD, segmentation, text assembly and
+timestamp remapping still require their own comparison.
+
+### Korean search on frozen encoder frames
+
+Use the [Korean encoder fixture](cpu-zapformer-encoder-20270101.json) and
+the [unmodified version 2 archive](cpu-zapformer-20270101.json).
+`TINYASR_SOURCE` must point to the pinned Rust source tree. Put the
+uncompressed `ko.tzf`, the complete diagnostic F32 GGUF and the packed
+encoder reference under `build/tinyasr/`. The diagnostic GGUF exposes
+the predictor tensors. The smaller provider bundle stores opaque model
+bytes and cannot run this graph.
+
+```sh
+python -m tools.reference_backends.tinyasr_search \
+  --language ko --decoder-precision f32 --source "$TINYASR_SOURCE" \
+  --model build/tinyasr/ko.tzf \
+  --encoder-reference build/tinyasr/ko-packed-ref.gguf \
+  --output build/tinyasr/ko-search-f32
+cmake -S tools/tinyasr-ggml -B build/tinyasr-graph -DGGML_NATIVE=OFF -DGGML_BLAS=OFF
+cmake --build build/tinyasr-graph --target tinyasr-tdt-diff
+for beam in 1 4; do
+  build/tinyasr-graph/tinyasr-tdt-diff --search \
+    build/tinyasr/tinyasr-ko-diagnostic-f32.gguf \
+    build/tinyasr/ko-packed-ref.gguf \
+    "build/tinyasr/ko-search-f32/beam-$beam.tsv" || exit 1
+done
+```
+
+The [F32 search comparison](../../docs/validation/tinyasr-ko-native-search-20270102.json)
+used the same 80 unprojected encoder frames in Rust and ggml. Korean uses
+a [six-token convolutional predictor](../../docs/validation/tinyasr-ko-predictor.md)
+and all 3,104 global IDs in order. The Rust capture verifies the exact
+archive and pack hashes. The native probe checks the Korean preset,
+language, pack, upstream revision and frame shape. A separate encoder
+export marked `crispasr.ref.tinyasr_encoder_input=wav` can be compared
+against these traces if it retains that lineage. Keep such comparisons
+separate from this frozen-input result.
+
+| Search | Matched token winners | Matched duration winners | Matched transitions | Matched final IDs and frames |
+| --- | ---: | ---: | ---: | ---: |
+| Greedy | 21/21 | 21/21 | 21/21 | 12/12 |
+| Beam 4 | 297/297 | 297/297 | 1,188/1,188 | 12/12 |
+
+Both searches rendered `내일 오전에 회의 자료를 보내주세요.` from the saved
+tokenizer pieces. The 12 tokens are distinct from the 15 timed character
+units from the file API. Segmentation, pause compression, frame remapping,
+packed decoder arithmetic and final file timings remain unverified here.
 
 ### Colab CPU result on 2027-01-01
 

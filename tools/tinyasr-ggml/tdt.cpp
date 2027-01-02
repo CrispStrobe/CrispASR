@@ -26,6 +26,26 @@ std::string value(const gguf_context* file, const char* key) {
     return gguf_get_val_str(file, index);
 }
 
+void require_korean_preset(const gguf_context* model, const gguf_context* reference) {
+    const auto number = [&](const char* key) {
+        const auto index = gguf_find_key(model, key);
+        require(index >= 0 && gguf_get_kv_type(model, index) == GGUF_TYPE_UINT32, std::string("missing uint32 ") + key);
+        return gguf_get_val_u32(model, index);
+    };
+    const auto vocab = gguf_find_key(model, "tokenizer.ggml.tokens");
+    require(
+        value(model, "tinyasr.source_sha256") == "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b" &&
+            value(reference, "crispasr.ref.tinyasr_revision") == "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" &&
+            value(model, "tinyasr.source_format") == "TZF7" && value(model, "tinyasr.encoder_type") == "zapformer" &&
+            value(model, "tinyasr.lang.0") == "ko" && value(model, "tinyasr.lang.0.units") == "char" &&
+            number("tinyasr.n_langs") == 1 && number("tinyasr.context") == 6 && number("tinyasr.dec_conv2_k") == 4 &&
+            number("tinyasr.lang_size") == 0 && number("tinyasr.shared") == core_tinyasr::tdt_vocabulary &&
+            vocab >= 0 && gguf_get_kv_type(model, vocab) == GGUF_TYPE_ARRAY &&
+            gguf_get_arr_type(model, vocab) == GGUF_TYPE_STRING &&
+            gguf_get_arr_n(model, vocab) == core_tinyasr::tdt_vocabulary,
+        "expected the pinned Korean TinyASR decoder preset");
+}
+
 struct TestCase {
     const char* name;
     std::vector<int32_t> emitted;
@@ -56,15 +76,22 @@ int main(int argc, char** argv) {
             gguf_init_from_file(argv[base], {false, &weight_context}), gguf_free);
         std::unique_ptr<ggml_context, decltype(&ggml_free)> weights(weight_context, ggml_free);
         require(model && weights && value(model.get(), "general.architecture") == "tinyasr",
-                "expected TinyASR hybrid predictor and TDT weights");
+                "expected TinyASR predictor and TDT weights");
         ggml_context* reference_context = nullptr;
         std::unique_ptr<gguf_context, decltype(&gguf_free)> ref_file(
             gguf_init_from_file(argv[base + 1], {true, &reference_context}), gguf_free);
         std::unique_ptr<ggml_context, decltype(&ggml_free)> metadata(reference_context, ggml_free);
-        require(ref_file && metadata && value(ref_file.get(), "crispasr.ref.tinyasr_language") == "en" &&
+        require(ref_file && metadata, "could not load TinyASR reference metadata");
+        const auto language = value(ref_file.get(), "crispasr.ref.tinyasr_language");
+        const bool korean = language == "ko";
+        require((language == "en" || (search && korean)) &&
                     value(model.get(), "tinyasr.source_sha256") ==
                         value(ref_file.get(), "crispasr.ref.tinyasr_source_sha256"),
-                "model pack and English reference differ");
+                "TinyASR pack and reference language or source differ");
+        if (korean) {
+            require(type == GGML_TYPE_F32 && argc <= type_arg + 1, "Korean search requires F32 weights");
+            require_korean_preset(model.get(), ref_file.get());
+        }
         std::unique_ptr<ggml_context, decltype(&ggml_free)> ctx(ggml_init({128u * 1024u * 1024u, nullptr, false}),
                                                                 ggml_free);
         require(ctx != nullptr, "could not allocate TDT diagnostic");
@@ -77,12 +104,22 @@ int main(int argc, char** argv) {
         const auto* encoder_shape = ggml_get_tensor(metadata.get(), input_name);
         require(encoder_shape && encoder_shape->ne[0] == width && encoder_shape->ne[1] > 0 &&
                     encoder_shape->ne[1] <= 4096 && encoder_shape->ne[2] == 1 && encoder_shape->ne[3] == 1 &&
-                    (search || encoder_shape->ne[1] == rows),
+                    (search || encoder_shape->ne[1] == rows) &&
+                    (!korean || (encoder_shape->ne[1] == 80 && encoder_shape->type == GGML_TYPE_F32)),
                 "invalid encoder frame shape");
         const auto encoder = reference.get_f32(input_name);
-        require(encoder.first && encoder.second == size_t(ggml_nelements(encoder_shape)), "invalid encoder frame input");
+        require(encoder.first && encoder.second == size_t(ggml_nelements(encoder_shape)),
+                "invalid encoder frame input");
         auto* frames = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, width, encoder_shape->ne[1]);
         std::memcpy(frames->data, encoder.first, ggml_nbytes(frames));
+        if (korean) {
+            const auto find = [&](const std::string& name) {
+                auto* weight = ggml_get_tensor(weights.get(), name.c_str());
+                require(weight && weight->type == GGML_TYPE_F32, "missing Korean F32 tensor " + name);
+                return weight;
+            };
+            return compare_native_search(ctx.get(), frames, find, argv[trace_arg], true) ? 0 : 2;
+        }
         auto* zero = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_F32, width);
         std::memset(zero->data, 0, ggml_nbytes(zero));
         const auto indices = [&](const int32_t* ids, size_t count) {
